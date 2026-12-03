@@ -1,44 +1,36 @@
-# Lila
+# Lila 领域词表（v2）
 
-Lila 是以 Pi 为内核的个人 Agent 桌面应用。本词表定义客户端和 core 共享的领域语言。
+Lila 是一款以**“一个工作域 = 一个永续 AI 工作群”**为核心范式的桌面端 AI 工作助理。本词表定义客户端、Core 与插件层共享的领域语言。完整产品规格见 [docs/v2/product-vision.md](./docs/v2/product-vision.md)。
 
 ## Language
 
-**Project**:
-用户添加的本地目录。会话在这个目录里工作；添加即表示信任它的 `.pi` 资源。
-_Avoid_: Workspace（仅在指代仓库结构或项目级重载操作时使用）。
+**Group（工作群）**:
+一个独立的上下文与权限边界（工作域），永续存在、无“新建会话”概念。耦合的多项目合并在一个工作群内，仅在隐私或业务边界需隔离时另建群。
+_Avoid_: Session、Thread、Conversation。
 
-**Session**:
-Pi 的一个会话文件及其在 Lila 里的显示。Lila 和 `pi` 命令行看到的是同一个会话。
-_Avoid_: Thread、Conversation。
+**Topic（群内主题 / 项目）**:
+工作群内部的轻量分类维度（如 `项目 A`、`项目 B`、`日常通用`）。用于对任务板、长期记忆和定时简报分组筛选，不拆分主群聊流。
 
-**Run**:
-从一条用户消息开始，到 Pi 不再自动继续（`agent_settled`）为止的一轮执行。
-_Avoid_: Task（用于规划或 issue）。
+**Lead Bot（总管 Bot）**:
+工作群内唯一的主对接人。负责日常对话、轻查询直办、跨项目统筹、定时简报汇报与向专业 Bot 拆单派发异步任务。
 
-**Transcript item**:
-core 把 Pi 会话条目投影成的界面条目：用户消息、助手消息、工具调用、扩展消息、提示以及 Run 结束状态标记。Lila 不单独存储它们。
-_Avoid_: Event（旧版自存的事件日志已取消）。
+**Worker Bot（专业 Bot）**:
+工作群内的专业执行角色（如工程师、事务专员、运营、设计师）。默认静默不刷屏，各自在隔离的 Task 上下文中干活，仅在阻塞或需高风险确认时发声。
 
-**Pending request**:
-等待用户回答的请求：工具审批、Pi 扩展的 select/confirm/input/editor 对话框、`ask_user` 提问。只在 core 内存里。
-_Avoid_: Prompt、Dialog。
+**Task（任务工单）**:
+总管派给专业 Bot 的独立异步执行单元，持有持久化状态机（`queued` / `running` / `waiting_user` / `completed` / `failed` / `cancelled` / `interrupted`）与隔离步骤轨迹，不污染主群聊上下文。
 
-**Approval mode**:
-会话级工具审批配置。请求批准（`ask-all`）审查项目外写入、联网和范围不明的调用；帮我批准（`ask-exec`）同时放行可识别的低风险 MCP 调用；完全访问权限（`auto`）跳过 Lila 审批。前两档允许内置文件工具进行只读访问及项目内写入。
-_Avoid_: Permission level、Security mode。
+**Pending Item（待拍板项）**:
+需要用户介入才能继续的持久化挂起请求，包含“阻塞提问”与“外部写操作 / 高风险命令确认卡片”。
 
-**Sandbox mode**:
-与审批方式正交的会话/定时任务级 OS 进程沙箱边界（`off` / `workspace-write`）。开启 `workspace-write` 时由操作系统内核（macOS Seatbelt / Linux bubblewrap）强制限制 `bash` 子进程树仅可写入项目目录与临时目录，并屏蔽敏感凭据读取。普通会话默认 `off`，后台定时任务默认 `workspace-write`。
+**Group Memory（群长期记忆）**:
+按 Group 隔离（可挂 Topic）的 L3 结构化事实、决策、联系人映射与规则偏好，在界面中对用户完全透明且可直接手动编辑纠偏。
 
-**Steer / Follow-up**:
-Run 进行中发送的消息。Steer 在当前工具轮次后插入，Follow-up 等 Run 结束后开始下一轮。
+**Connector（外部连接器 / 插件）**:
+外部系统或本地工作区的标准化接入单元（WhatsApp、Email、Asana、GitHub、本地工作区、MCP 桥接），统一包含认证、Scope 发现、主动采集与分级动作四类能力。
 
-**Rewind / Fork**:
-基于某条历史用户消息的两种回溯方式。Rewind 将当前会话回退到该消息之前并把原内容放回输入框编辑重发；Fork 从该消息（或已完成的子会话）分叉出一条新的独立会话。
+**Scope（关注范围）**:
+某连接器下的具体资源子集（如仓库、Asana Project、WhatsApp 聊天、邮箱文件夹、本地目录）。账号全局授权一次，Scope 按群勾选绑定。
 
-**Sub-agent**:
-由 `Agent` 工具派出、在独立上下文与独立 Pi 会话文件里工作的子会话（`pi-subagents`）。
-
-**Memory**:
-跨会话持久化的长期记忆（`@amaster.ai/pi-memory`），分为 `MEMORY.md`（Agent 笔记）和 `USER.md`（用户画像），存放在 `~/.pi/agent/memories/`，会话启动时冻结注入快照，并支持后台自动整理（Dreaming）。
+**External Event（外部事件）**:
+连接器经长连接推送或定时轮询采集入库的标准化增量记录（按账号与源 ID 严格去重）。默认静默入库并由总管定时汇总，仅高优规则实时提醒。

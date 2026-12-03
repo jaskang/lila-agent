@@ -2,4 +2,8 @@ node_modules
 dist
 out
 *.jsonl
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo
 .DS_Store
