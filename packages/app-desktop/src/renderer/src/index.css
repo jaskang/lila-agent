@@ -46,26 +46,26 @@
 }
 
 .dark {
-  --background: var(--color-slate-900);
-  --foreground: var(--color-slate-50);
-  --card: var(--color-slate-800);
-  --card-foreground: var(--color-slate-50);
-  --popover: var(--color-slate-800);
-  --popover-foreground: var(--color-slate-50);
-  --primary: var(--color-slate-100);
-  --primary-foreground: var(--color-slate-900);
-  --secondary: var(--color-slate-800);
-  --secondary-foreground: var(--color-slate-100);
-  --muted: var(--color-slate-800);
-  --muted-foreground: var(--color-slate-400);
-  --accent: var(--color-slate-700);
-  --accent-foreground: var(--color-slate-50);
+  --background: var(--color-zinc-900);
+  --foreground: var(--color-zinc-50);
+  --card: var(--color-zinc-800);
+  --card-foreground: var(--color-zinc-50);
+  --popover: var(--color-zinc-800);
+  --popover-foreground: var(--color-zinc-50);
+  --primary: var(--color-zinc-100);
+  --primary-foreground: var(--color-zinc-900);
+  --secondary: var(--color-zinc-800);
+  --secondary-foreground: var(--color-zinc-100);
+  --muted: var(--color-zinc-800);
+  --muted-foreground: var(--color-zinc-400);
+  --accent: var(--color-zinc-700);
+  --accent-foreground: var(--color-zinc-50);
   --destructive: var(--color-red-400);
-  --destructive-foreground: var(--color-slate-950);
+  --destructive-foreground: var(--color-zinc-950);
   --info: var(--color-blue-400);
-  --info-foreground: var(--color-slate-950);
+  --info-foreground: var(--color-zinc-950);
   --success: var(--color-emerald-400);
-  --success-foreground: var(--color-slate-950);
+  --success-foreground: var(--color-zinc-950);
   --warning: var(--color-amber-400);
   --warning-foreground: var(--color-amber-950);
   --border: color-mix(in oklch, var(--color-white) 13%, transparent);
@@ -76,12 +76,12 @@
   --chart-3: var(--color-amber-400);
   --chart-4: var(--color-indigo-400);
   --chart-5: var(--color-rose-400);
-  --sidebar: var(--color-slate-950);
-  --sidebar-foreground: var(--color-slate-50);
-  --sidebar-primary: var(--color-slate-100);
-  --sidebar-primary-foreground: var(--color-slate-900);
-  --sidebar-accent: var(--color-slate-800);
-  --sidebar-accent-foreground: var(--color-slate-50);
+  --sidebar: var(--color-zinc-950);
+  --sidebar-foreground: var(--color-zinc-50);
+  --sidebar-primary: var(--color-zinc-100);
+  --sidebar-primary-foreground: var(--color-zinc-900);
+  --sidebar-accent: var(--color-zinc-800);
+  --sidebar-accent-foreground: var(--color-zinc-50);
   --sidebar-border: color-mix(in oklch, var(--color-white) 12%, transparent);
   --sidebar-ring: color-mix(in oklch, var(--color-blue-400) 42%, transparent);
 }

@@ -22,7 +22,7 @@ export interface ModelProfileBinding {
   temperature?: number;
 }
 
-export interface Group {
+export interface Space {
   id: string;
   name: string;
   templateId: string | null;
@@ -31,9 +31,9 @@ export interface Group {
   createdAt: string;
 }
 
-export interface GroupTopic {
+export interface SpaceTopic {
   id: string;
-  groupId: string;
+  spaceId: string;
   name: string;
   color: string;
   description: string | null;
@@ -44,7 +44,7 @@ export type BotStatus = "idle" | "busy";
 
 export interface Bot {
   id: string;
-  groupId: string;
+  spaceId: string;
   roleKey: string;
   name: string;
   isLead: boolean;
@@ -56,9 +56,9 @@ export interface Bot {
 export type MessageSenderType = "user" | "lead" | "worker" | "system";
 export type MessageKind = "chat" | "digest" | "task_report" | "pending_notice";
 
-export interface GroupMessage {
+export interface SpaceMessage {
   id: string;
-  groupId: string;
+  spaceId: string;
   topicId: string | null;
   senderType: MessageSenderType;
   senderBotId: string | null;
@@ -71,9 +71,9 @@ export interface GroupMessage {
 
 export type MemoryCategory = "fact" | "decision" | "contact" | "preference" | "rule";
 
-export interface GroupMemory {
+export interface SpaceMemory {
   id: string;
-  groupId: string;
+  spaceId: string;
   topicId: string | null;
   category: MemoryCategory;
   title: string;
@@ -95,7 +95,7 @@ export type TaskStatus =
 
 export interface Task {
   id: string;
-  groupId: string;
+  spaceId: string;
   topicId: string | null;
   botId: string;
   title: string;
@@ -112,7 +112,7 @@ export type PendingStatus = "pending" | "approved" | "edited_approved" | "reject
 
 export interface PendingItem {
   id: string;
-  groupId: string;
+  spaceId: string;
   topicId: string | null;
   taskId: string | null;
   botId: string;
@@ -123,12 +123,12 @@ export interface PendingItem {
   createdAt: string;
 }
 
-export interface GroupSnapshot {
-  group: Group;
-  topics: GroupTopic[];
+export interface SpaceSnapshot {
+  space: Space;
+  topics: SpaceTopic[];
   bots: Bot[];
-  messages: GroupMessage[];
+  messages: SpaceMessage[];
   tasks: Task[];
   pendingItems: PendingItem[];
-  memories: GroupMemory[];
+  memories: SpaceMemory[];
 }

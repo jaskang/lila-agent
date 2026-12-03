@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Group, GroupSnapshot } from "@lila/protocol";
+import type { Space, SpaceSnapshot } from "@lila/protocol";
 
-interface GroupRow {
+interface SpaceRow {
   id: string;
   name: string;
   template_id: string | null;
@@ -11,7 +11,7 @@ interface GroupRow {
   created_at: string;
 }
 
-function mapGroupRow(row: GroupRow): Group {
+function mapSpaceRow(row: SpaceRow): Space {
   return {
     id: row.id,
     name: row.name,
@@ -22,31 +22,31 @@ function mapGroupRow(row: GroupRow): Group {
   };
 }
 
-export class GroupRepository {
+export class SpaceRepository {
   private readonly db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
   }
 
-  list(): Group[] {
+  list(): Space[] {
     const rows = this.db
       .prepare(
         `SELECT id, name, template_id, description, archived_at, created_at
-         FROM groups
+         FROM spaces
          WHERE archived_at IS NULL
          ORDER BY created_at ASC`,
       )
-      .all() as unknown as GroupRow[];
-    return rows.map(mapGroupRow);
+      .all() as unknown as SpaceRow[];
+    return rows.map(mapSpaceRow);
   }
 
-  create(input: { name: string; templateId?: string; description?: string }): Group {
+  create(input: { name: string; templateId?: string; description?: string }): Space {
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO groups (id, name, template_id, description, created_at)
+        `INSERT INTO spaces (id, name, template_id, description, created_at)
          VALUES (?, ?, ?, ?, ?)`,
       )
       .run(id, input.name, input.templateId ?? null, input.description ?? null, now);
@@ -61,21 +61,21 @@ export class GroupRepository {
     };
   }
 
-  openSnapshot(groupId: string): GroupSnapshot | null {
+  openSnapshot(spaceId: string): SpaceSnapshot | null {
     const row = this.db
       .prepare(
         `SELECT id, name, template_id, description, archived_at, created_at
-         FROM groups
+         FROM spaces
          WHERE id = ?`,
       )
-      .get(groupId) as unknown as GroupRow | undefined;
+      .get(spaceId) as unknown as SpaceRow | undefined;
 
     if (!row) {
       return null;
     }
 
     return {
-      group: mapGroupRow(row),
+      space: mapSpaceRow(row),
       topics: [],
       bots: [],
       messages: [],

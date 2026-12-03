@@ -10,7 +10,7 @@ import {
   type ServerResponse,
 } from "@lila/protocol";
 import { WebSocket, WebSocketServer } from "ws";
-import type { GroupRepository } from "../storage/groups.js";
+import type { SpaceRepository } from "../storage/spaces.js";
 
 const SUBPROTOCOL_PREFIX = "lila.";
 
@@ -65,7 +65,7 @@ function tokensEqual(a: string, b: string): boolean {
 export interface CoreServerOptions {
   port: number;
   token: string;
-  groups: GroupRepository;
+  spaces: SpaceRepository;
   connectors: ConnectorRegistry;
 }
 
@@ -73,11 +73,11 @@ export class CoreWsServer {
   private readonly wss: WebSocketServer;
   private readonly readyPromise: Promise<number>;
   private readonly startedAt = Date.now();
-  private readonly groups: GroupRepository;
+  private readonly spaces: SpaceRepository;
   private readonly connectors: ConnectorRegistry;
 
   constructor(options: CoreServerOptions) {
-    this.groups = options.groups;
+    this.spaces = options.spaces;
     this.connectors = options.connectors;
 
     this.wss = new WebSocketServer({
@@ -211,17 +211,17 @@ export class CoreWsServer {
         });
         return;
 
-      case "group.list":
+      case "space.list":
         this.send(ws, {
           kind: "response",
           reqId: cmd.reqId,
           ok: true,
-          data: { groups: this.groups.list() },
+          data: { spaces: this.spaces.list() },
         });
         return;
 
-      case "group.create": {
-        const group = this.groups.create({
+      case "space.create": {
+        const space = this.spaces.create({
           name: cmd.name,
           templateId: cmd.templateId,
           description: cmd.description,
@@ -230,20 +230,20 @@ export class CoreWsServer {
           kind: "response",
           reqId: cmd.reqId,
           ok: true,
-          data: { group },
+          data: { space },
         });
-        this.broadcast({ kind: "event", type: "group.updated", group });
+        this.broadcast({ kind: "event", type: "space.updated", space });
         return;
       }
 
-      case "group.open": {
-        const snapshot = this.groups.openSnapshot(cmd.groupId);
+      case "space.open": {
+        const snapshot = this.spaces.openSnapshot(cmd.spaceId);
         if (!snapshot) {
           this.send(ws, {
             kind: "response",
             reqId: cmd.reqId,
             ok: false,
-            error: { code: "NOT_FOUND", message: `Group not found: ${cmd.groupId}` },
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
           });
           return;
         }

@@ -4,7 +4,7 @@ const SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE IF NOT EXISTS groups (
+CREATE TABLE IF NOT EXISTS spaces (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   template_id TEXT,
@@ -14,9 +14,9 @@ CREATE TABLE IF NOT EXISTS groups (
   created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS group_topics (
+CREATE TABLE IF NOT EXISTS space_topics (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   color TEXT NOT NULL DEFAULT '#3b82f6',
   description TEXT,
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS group_topics (
 
 CREATE TABLE IF NOT EXISTS bots (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
   role_key TEXT NOT NULL,
   name TEXT NOT NULL,
   is_lead INTEGER NOT NULL DEFAULT 0,
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS bots (
 
 CREATE TABLE IF NOT EXISTS message_summaries (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
   topic_ids_json TEXT NOT NULL DEFAULT '[]',
   first_message_id TEXT NOT NULL,
   last_message_id TEXT NOT NULL,
@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS message_summaries (
 
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   sender_type TEXT NOT NULL,
   sender_bot_id TEXT REFERENCES bots(id) ON DELETE SET NULL,
   kind TEXT NOT NULL DEFAULT 'chat',
@@ -60,12 +60,12 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_group_created ON messages(group_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_space_created ON messages(space_id, created_at);
 
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   category TEXT NOT NULL,
   title TEXT NOT NULL,
   content TEXT NOT NULL,
@@ -77,8 +77,8 @@ CREATE TABLE IF NOT EXISTS memories (
 
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   brief_json TEXT NOT NULL,
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   finished_at TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_tasks_group_status ON tasks(group_id, status);
+CREATE INDEX IF NOT EXISTS idx_tasks_space_status ON tasks(space_id, status);
 
 CREATE TABLE IF NOT EXISTS task_steps (
   id TEXT PRIMARY KEY,
@@ -105,8 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_task_steps_task_seq ON task_steps(task_id, seq);
 
 CREATE TABLE IF NOT EXISTS pending_items (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS pending_items (
   created_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_pending_group_status ON pending_items(group_id, status);
+CREATE INDEX IF NOT EXISTS idx_pending_space_status ON pending_items(space_id, status);
 
 CREATE TABLE IF NOT EXISTS connector_accounts (
   id TEXT PRIMARY KEY,
@@ -132,11 +132,11 @@ CREATE TABLE IF NOT EXISTS connector_accounts (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS group_scopes (
+CREATE TABLE IF NOT EXISTS space_scopes (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
   account_id TEXT NOT NULL REFERENCES connector_accounts(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   scope_external_id TEXT NOT NULL,
   scope_name TEXT NOT NULL,
   scope_type TEXT NOT NULL,
@@ -149,9 +149,9 @@ CREATE TABLE IF NOT EXISTS group_scopes (
 CREATE TABLE IF NOT EXISTS external_events (
   id TEXT PRIMARY KEY,
   account_id TEXT NOT NULL REFERENCES connector_accounts(id) ON DELETE CASCADE,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  scope_id TEXT NOT NULL REFERENCES group_scopes(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  scope_id TEXT NOT NULL REFERENCES space_scopes(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   connector_id TEXT NOT NULL,
   external_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
@@ -166,11 +166,11 @@ CREATE TABLE IF NOT EXISTS external_events (
   UNIQUE(account_id, external_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_events_group_occurred ON external_events(group_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_space_occurred ON external_events(space_id, occurred_at);
 
 CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   cron_expr TEXT NOT NULL,
   timezone TEXT NOT NULL,
@@ -183,8 +183,8 @@ CREATE TABLE IF NOT EXISTS schedules (
 
 CREATE TABLE IF NOT EXISTS artifacts (
   id TEXT PRIMARY KEY,
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  topic_id TEXT REFERENCES group_topics(id) ON DELETE SET NULL,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  topic_id TEXT REFERENCES space_topics(id) ON DELETE SET NULL,
   task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
   kind TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -195,14 +195,14 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   message_id UNINDEXED,
-  group_id UNINDEXED,
+  space_id UNINDEXED,
   content,
   tokenize = 'unicode61'
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS external_events_fts USING fts5(
   event_id UNINDEXED,
-  group_id UNINDEXED,
+  space_id UNINDEXED,
   title,
   body,
   author,

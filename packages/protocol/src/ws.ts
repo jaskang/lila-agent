@@ -1,11 +1,11 @@
 import { z } from "zod";
 import type {
   BotStatus,
-  Group,
-  GroupMemory,
-  GroupMessage,
-  GroupSnapshot,
   PendingItem,
+  Space,
+  SpaceMemory,
+  SpaceMessage,
+  SpaceSnapshot,
   Task,
 } from "./domain.js";
 
@@ -18,24 +18,24 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
-    type: z.literal("group.list"),
+    type: z.literal("space.list"),
   }),
   z.object({
     reqId: z.string().min(1),
-    type: z.literal("group.create"),
+    type: z.literal("space.create"),
     name: z.string().min(1).max(80),
     templateId: z.string().optional(),
     description: z.string().max(400).optional(),
   }),
   z.object({
     reqId: z.string().min(1),
-    type: z.literal("group.open"),
-    groupId: z.string().min(1),
+    type: z.literal("space.open"),
+    spaceId: z.string().min(1),
   }),
   z.object({
     reqId: z.string().min(1),
     type: z.literal("message.send"),
-    groupId: z.string().min(1),
+    spaceId: z.string().min(1),
     topicId: z.string().nullable().optional(),
     content: z.string().min(1),
   }),
@@ -78,46 +78,46 @@ export type ServerEvent =
     }
   | {
       kind: "event";
-      type: "group.updated";
-      group: Group;
+      type: "space.updated";
+      space: Space;
     }
   | {
       kind: "event";
       type: "message.created";
-      groupId: string;
-      message: GroupMessage;
+      spaceId: string;
+      message: SpaceMessage;
     }
   | {
       kind: "event";
       type: "message.delta";
-      groupId: string;
+      spaceId: string;
       messageId: string;
       delta: string;
     }
   | {
       kind: "event";
       type: "bot.status_changed";
-      groupId: string;
+      spaceId: string;
       botId: string;
       status: BotStatus;
     }
   | {
       kind: "event";
       type: "task.updated";
-      groupId: string;
+      spaceId: string;
       task: Task;
     }
   | {
       kind: "event";
       type: "pending.updated";
-      groupId: string;
+      spaceId: string;
       item: PendingItem;
     }
   | {
       kind: "event";
       type: "memory.updated";
-      groupId: string;
-      memory: GroupMemory;
+      spaceId: string;
+      memory: SpaceMemory;
     };
 
 export type ServerFrame = ServerResponse | ServerEvent;
@@ -128,8 +128,8 @@ export interface HealthPingResult {
   uptimeMs: number;
 }
 
-export interface GroupListResult {
-  groups: Group[];
+export interface SpaceListResult {
+  spaces: Space[];
 }
 
-export type GroupOpenResult = GroupSnapshot;
+export type SpaceOpenResult = SpaceSnapshot;

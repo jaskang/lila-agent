@@ -1,6 +1,6 @@
 # 核心技术架构设计（v2）
 
-本文档定义新产品的核心运行架构、模块边界与关键工程选型，彻底摆脱历史单会话编程客户端的束缚，围绕**“永续工作群 + 插件化外部连接器 + 多 Bot 异步编排 + 本地工程师执行”**从零构建。
+本文档定义新产品的核心运行架构、模块边界与关键工程选型，彻底摆脱历史单会话编程客户端的束缚，围绕**“永续空间（Space）+ 插件化外部连接器 + 多 Bot 异步编排 + 本地工程师执行”**从零构建。
 
 ---
 
@@ -14,7 +14,7 @@
 | **前端界面**         | React 19 + Tailwind CSS v4 + **shadcn/ui（Base UI）** + Zustand               | 复用成熟基础组件与 AI 组件，富文本/Markdown/Diff/扫码向导/表单卡片迭代效率最高                                                                                                                 |
 | **本地后台常驻引擎** | **独立常驻 Node Core 进程**（`ELECTRON_RUN_AS_NODE=1`）                       | 关闭窗口后保持个人 WhatsApp 长连接、定时巡检与后台任务不断线；UI 与 Core 通过 WebSocket 解耦，未来可无缝扩展移动端或企业内网部署                                                               |
 | **模型抽象层**       | **Vercel AI SDK（`ai`）**                                                     | TS 生态最成熟的多厂商统一抽象：原生一套代码覆盖 DeepSeek、国内 OpenAI 兼容网关（火山引擎/阿里云百炼/硅基流动/私有部署）及海外 Claude / GPT / Gemini，内置流式、Tool Calling 与强类型结构化输出 |
-| **本地持久化**       | **SQLite（`better-sqlite3`）+ Drizzle ORM + FTS5**                            | 单文件零运维、强事务保证 Task 状态机与外部事件去重不乱、原生毫秒级全文检索（支撑永续群聊回溯）                                                                                                 |
+| **本地持久化**       | **SQLite（`better-sqlite3`）+ Drizzle ORM + FTS5**                            | 单文件零运维、强事务保证 Task 状态机与外部事件去重不乱、原生毫秒级全文检索（支撑永续对话回溯）                                                                                                 |
 | **凭据安全**         | Electron `safeStorage` / OS 钥匙串（macOS Keychain / Windows DPAPI）          | API Key、OAuth Token、IMAP 密码全部加密存储，不落明文到 SQLite 或配置文件                                                                                                                      |
 | **定时调度**         | `croner`                                                                      | 轻量、支持时区与持久化 Cron 表达式，驱动插件轮询与总管早/午/晚报                                                                                                                               |
 | **工程师 OS 沙箱**   | `@anthropic-ai/sandbox-runtime`（macOS Seatbelt / Linux bwrap）+ 显式命令闸门 | 内核级限制命令写入范围与敏感目录读取；Windows 端通过显式命令审批与工作区路径守卫兜底                                                                                                           |
@@ -36,7 +36,7 @@
 ┌───────────────────────────────▼────────────────────────────────────┐
 │  Local Core（独立常驻 Node 进程）                                   │
 │  ├─ WsServer          ：鉴权、Snapshot 推送、增量事件广播、命令分发 │
-│  ├─ GroupOrchestrator ：总管调度、Worker Task 池、Pending 状态机    │
+│  ├─ SpaceOrchestrator ：总管调度、Worker Task 池、Pending 状态机    │
 │  ├─ ContextEngine     ：4 层上下文组装、后台滚动压缩、长期记忆提炼   │
 │  ├─ PluginHost        ：账号管理、Scope 路由、轮询调度、写操作闸门  │
 │  ├─ EventRouter       ：去重入库、高优紧急规则匹配、定时简报触发     │
@@ -56,12 +56,12 @@ UI 完全不直接碰数据库、模型 SDK 或外部插件，只消费 Core 的
 
 ---
 
-## 3. 核心引擎一：群编排引擎（Group Orchestrator）
+## 3. 核心引擎一：空间编排引擎（Space Orchestrator）
 
 ### 3.1 并发与执行模型
 
-- **总管（Lead Bot）按 Group 串行**：同一工作群内的用户新消息、定时汇总触发、高优事件唤醒进入该群的 **Lead Turn 队列** 顺序执行，避免总管自己并发回复互相打架。
-- **专业 Bot（Worker Bot）按 Task 并行**：总管可以一次派发多个 `Task`（例如：同时让工程师排查 Bug + 让事务专员整理本周 Asana 延期清单），每个 `Task` 在**完全隔离的上下文**中异步执行，主群聊立即释放，用户可继续聊其他话题。
+- **总管（Lead Bot）按 Space 串行**：同一空间内的用户新消息、定时汇总触发、高优事件唤醒进入该空间的 **Lead Turn 队列** 顺序执行，避免总管自己并发回复互相打架。
+- **专业 Bot（Worker Bot）按 Task 并行**：总管可以一次派发多个 `Task`（例如：同时让工程师排查 Bug + 让事务专员整理本周 Asana 延期清单），每个 `Task` 在**完全隔离的上下文**中异步执行，主对话流立即释放，用户可继续聊其他话题。
 
 ### 3.2 总管直办 vs 异步派单的判定机制
 
@@ -69,15 +69,15 @@ UI 完全不直接碰数据库、模型 SDK 或外部插件，只消费 Core 的
 
 1. **直办只读工具**（秒级执行，不派单）：
    - `query_events`：按插件/时间/联系人/Topic 查询本地已同步的 WhatsApp、Email、Asana、GitHub 事件
-   - `search_group_history`：通过 SQLite FTS5 检索已被压缩归档的历史原话与旧任务档案
+   - `search_space_history`：通过 SQLite FTS5 检索已被压缩归档的历史原话与旧任务档案
    - `read_plugin_detail`：必要时对单个对象发起实时只读查询（如拉取某个 PR 的最新 Diff 或单条 Asana 详情）
 2. **快捷动作提议工具**：
    - `propose_action`：针对简单明确的外部写操作（如“帮我回张三一条 WhatsApp 说 4 点前上线”），直接生成 `PendingItem` 确认卡片供用户一键审批，无需劳师动众起子任务。
 3. **异步派单与管理工具**：
    - `dispatch_task`：向指定专业 Bot（如 `engineer`、`ops`、`researcher`）下发结构化任务简报（含目标、Topic、背景摘要、允许使用的插件 Scope 列表）。
-   - `steer_task` / `cancel_task`：当用户在群里补充要求或叫停某个进行中任务时，向运行中的 Worker 注入纠偏指令或中止。
+   - `steer_task` / `cancel_task`：当用户在空间里补充要求或叫停某个进行中任务时，向运行中的 Worker 注入纠偏指令或中止。
 4. **记忆维护工具**：
-   - `upsert_memory`：将用户明确交代的新规则、联系人关系或关键决策即时写入群长期记忆。
+   - `upsert_memory`：将用户明确交代的新规则、联系人关系或关键决策即时写入空间长期记忆。
 
 ### 3.3 Task 与 Pending 状态机
 
@@ -88,7 +88,7 @@ Task 生命周期：
                 │  用户回答/批准│
                 └─────────────┘
                 │
-                ├──▶ completed（产 summary + artifacts，通知总管入群汇报）
+                ├──▶ completed（产 summary + artifacts，通知总管入空间汇报）
                 ├──▶ failed（记录错误原因，通知总管告知用户）
                 ├──▶ cancelled（用户主动取消）
                 └──▶ interrupted（Core 异常退出重启后自动标记，支持一键继续）
@@ -101,33 +101,33 @@ Task 生命周期：
 
 ## 4. 核心引擎二：永续上下文与三层记忆引擎（Context Engine）
 
-解决“永续群聊聊几个月不爆上下文、在 DeepSeek 上依然清醒不失忆”的核心是**分层定额组装 + 后台规则压缩 + 全文索引兜底**。
+解决“永续对话聊几个月不爆上下文、在 DeepSeek 上依然清醒不失忆”的核心是**分层定额组装 + 后台规则压缩 + 全文索引兜底**。
 
 ### 4.1 每次总管响应的 4 层 Context Assembler
 
 总管每次推理前，Core 按固定 Token 预算（默认目标窗口 **16k ~ 28k tokens**，可按模型上限微调）确定性组装上下文：
 
-1. **L0：身份、群边界与当前时间（~1.5k tokens）**
-   - 总管角色设定、当前日期时间、群内定义的 `Topics` 清单、本群绑定的外部 `Scopes` 清单、群内可用 `Worker Bots` 能力目录。
-2. **L3：长期群记忆（~2k ~ 4k tokens，永远优先注入）**
-   - 从 SQLite 读取本群的置顶记忆与高权重结构化记忆，按 `Topic` 分组呈现（例如：`[通用/联系人]`、`[项目 A/关键决策]`、`[项目 B/排期约束]`）。
+1. **L0：身份、空间边界与当前时间（~1.5k tokens）**
+   - 总管角色设定、当前日期时间、空间内定义的 `Topics` 清单、当前空间绑定的外部 `Scopes` 清单、空间内可用 `Worker Bots` 能力目录。
+2. **L3：长期空间记忆（~2k ~ 4k tokens，永远优先注入）**
+   - 从 SQLite 读取当前空间的置顶记忆与高权重结构化记忆，按 `Topic` 分组呈现（例如：`[通用/联系人]`、`[项目 A/关键决策]`、`[项目 B/排期约束]`）。
    - **可纠偏性**：侧栏展示的就是这份真实数据，用户改完下一轮对话立刻生效。
 3. **L2：归档摘要 + 活跃任务活页板（~3k ~ 6k tokens）**
    - 最近若干段历史对话的滚动归档摘要（`message_summaries`）；
-   - 当前群内所有 `running` / `waiting_user` 以及近 24 小时 `completed` 的 `Task` 精简状态摘要，让总管天然掌握全局进展。
-4. **L1：近期原始群聊流（~8k ~ 15k tokens）**
+   - 当前空间内所有 `running` / `waiting_user` 以及近 24 小时 `completed` 的 `Task` 精简状态摘要，让总管天然掌握全局进展。
+4. **L1：近期原始对话流（~8k ~ 15k tokens）**
    - 尚未被归档的最新原始消息（保留完整上下文连贯性）。
 
 ### 4.2 规则驱动的后台滚动压缩（用户完全无感）
 
 压缩绝不在用户等待回复的主路径上同步卡住，而是由后台异步作业触发：
 
-- **触发阈值**：当某群未归档的 L1 原始消息超过 **40 条** 或累计超过 **12,000 tokens** 时，触发后台压缩任务。
+- **触发阈值**：当某空间未归档的 L1 原始消息超过 **40 条** 或累计超过 **12,000 tokens** 时，触发后台压缩任务。
 - **窗口切片**：保留最新的 **15 条** 原始消息留在 L1（确保当下话题连续），将更早的那一批（约 25 条）切为一个压缩批次。
 - **结构化归档（采用强 Schema `generateObject`）**：
   - 生成一条 `message_summary` 记录：包含覆盖的时间范围、涉及的 `Topic`、关键结论、未完事项、关联的 `Task ID`；
   - 同步抽取值得长期保留的事实/决策/偏好候选，与现有 L3 长期记忆做去重合并（新建或更新条目，记录来源消息 ID 以便溯源）。
-- **原文永不销毁**：原始消息标记 `archived_in_summary_id` 后退出 L1 窗口，但永久保留在 SQLite 与 **FTS5 全文索引** 中。任何历史细节都可由总管通过 `search_group_history` 随时精准召回。
+- **原文永不销毁**：原始消息标记 `archived_in_summary_id` 后退出 L1 窗口，但永久保留在 SQLite 与 **FTS5 全文索引** 中。任何历史细节都可由总管通过 `search_space_history` 随时精准召回。
 
 ---
 
@@ -146,14 +146,14 @@ Task 生命周期：
 
 | Profile 档位                            | 适用场景                                                            | 推荐默认（国内示例）     | 推荐默认（海外示例）       |
 | :-------------------------------------- | :------------------------------------------------------------------ | :----------------------- | :------------------------- |
-| **`lead`（总管对话）**                  | 日常群聊、轻查询、意图拆解与汇报（要求快、工具调用稳）              | DeepSeek-V3（Chat）      | Claude Sonnet / GPT-4o     |
+| **`lead`（总管对话）**                  | 日常对话、轻查询、意图拆解与汇报（要求快、工具调用稳）              | DeepSeek-V3（Chat）      | Claude Sonnet / GPT-4o     |
 | **`worker_reasoning`（深度分析/规划）** | 复杂多源事务梳理、跨项目冲突分析、长文档研读                        | DeepSeek-R1 / V3         | Claude Sonnet / Gemini Pro |
 | **`worker_coding`（工程师 Bot）**       | 读代码库、定位 Bug、写代码与修测试                                  | DeepSeek-V3 / 强代码模型 | Claude Sonnet / Opus       |
 | **`utility`（后台压缩/摘要/分类）**     | 定时简报初筛、消息滚动压缩、Topic 自动归类（要求便宜、快、JSON 稳） | DeepSeek-V3 / Qwen-Plus  | GPT-4o-mini / Gemini Flash |
 
 ### 5.3 针对国产模型的工程容错措施
 
-1. **工具精简暴露**：每次调用只注入当前群/当前 Task 真正需要的少量工具（通常控制在 5~12 个以内），大幅降低 DeepSeek 在大工具集下的误调率。
+1. **工具精简暴露**：每次调用只注入当前空间/当前 Task 真正需要的少量工具（通常控制在 5~12 个以内），大幅降低 DeepSeek 在大工具集下的误调率。
 2. **结构化输出修复循环**：压缩、记忆提炼与派单参数均通过 Zod 校验，解析失败时自动带校验错误反馈重试最多 2 次，兜底退化为安全文本摘要，不中断主流程。
 3. **死循环与成本熔断**：单个 Worker Task 设置最大步数上限（如 25 步，工程师 Bot 可放宽至 50 步）与连续同类报错检测，超限自动挂起向用户求助而非空烧 Token。
 
@@ -161,12 +161,12 @@ Task 生命周期：
 
 ## 6. 核心引擎四：工程师 Bot 执行引擎与安全边界（Phase 1 必含）
 
-Phase 1 将**工程师 Bot**作为群内的一等专业角色纳入，使其能够结合 GitHub Issue、Asana 任务和 WhatsApp 客户反馈，直接在本地代码仓库中排查、修改并验证代码。
+Phase 1 将**工程师 Bot**作为空间内的一等专业角色纳入，使其能够结合 GitHub Issue、Asana 任务和 WhatsApp 客户反馈，直接在本地代码仓库中排查、修改并验证代码。
 
 ### 6.1 工作区绑定（统一纳入 Scope 体系）
 
-- 本地代码仓库目录作为一种标准连接器 **`local-workspace`** 挂载到工作群的 Scope 中（同一个工作群可绑定 1~N 个本地项目目录，并分别关联到群内的 `Topic`）。
-- 工程师 Bot 仅能访问该群已绑定（且本次 Task 简报授权）的本地目录，默认无法越界读取用户电脑上的其他隐私目录。
+- 本地代码仓库目录作为一种标准连接器 **`local-workspace`** 挂载到空间的 Scope 中（同一个空间可绑定 1~N 个本地项目目录，并分别关联到空间内的 `Topic`）。
+- 工程师 Bot 仅能访问该空间已绑定（且本次 Task 简报授权）的本地目录，默认无法越界读取用户电脑上的其他隐私目录。
 
 ### 6.2 能力工具集与三级安全闸门
 
@@ -183,10 +183,10 @@ Phase 1 将**工程师 Bot**作为群内的一等专业角色纳入，使其能�
 
 ### 6.3 执行后端实现与插拔设计（`CodingExecutor`）
 
-工程师 Bot 的执行循环抽象为独立的 `CodingExecutor` 接口，**只服务于工程师 Bot 这一个岗位，绝不反向绑架整个产品的群聊模型、存储格式或用户配置**：
+工程师 Bot 的执行循环抽象为独立的 `CodingExecutor` 接口，**只服务于工程师 Bot 这一个岗位，绝不反向绑架整个产品的空间对话模型、存储格式或用户配置**：
 
 - **Phase 1 默认后端：`PiCodingExecutor`（原版 `pi-coding-agent` SDK）**：
   - 纯 Node/TS 库，直接运行在 Electron 自带 Node 进程内，零额外运行时/二进制打包负担；
   - 默认仅暴露精简核心工具，避免工具膨胀对 DeepSeek 造成干扰，同时免费获得经过实战打磨的精准代码编辑、超大命令输出截断、长任务中途自动 Compaction、原生 `AGENTS.md`/Skills 加载与运行中 `Steer`；
-  - 每次派单创建隔离任务实例，Core 将 `ModelGateway` 配置注入，并通过钩子接管 `tool_call`（桥接 OS 沙箱、`gh` 写子命令与越界操作的 `PendingItem` 确认）及流式事件（映射写入 `task_steps` 与右侧“Bot 实时工位”）；任务结束提取总结与 Git Diff Artifact 回传主群聊后释放实例。
+  - 每次派单创建隔离任务实例，Core 将 `ModelGateway` 配置注入，并通过钩子接管 `tool_call`（桥接 OS 沙箱、`gh` 写子命令与越界操作的 `PendingItem` 确认）及流式事件（映射写入 `task_steps` 与左侧“团队”列表）；任务结束提取总结与 Git Diff Artifact 回传主对话流后释放实例。
 - **未来扩展口**：保持 `CodingExecutor` 抽象干净，后续可按需增加 **ACP（Agent Client Protocol）** 适配器（一键挂接 OpenCode / Claude Code / Codex / Gemini CLI）或海外专用后端，主架构零改动。

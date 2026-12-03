@@ -1,6 +1,6 @@
 export interface CodingTaskBrief {
   taskId: string;
-  groupId: string;
+  spaceId: string;
   topicId: string | null;
   workspaceDir: string;
   objective: string;

@@ -12,5 +12,5 @@
 
 - `packages/protocol`（`@lila/protocol`）：领域类型、统一 `ConnectorDefinition` 契约、Zod 校验 WebSocket 协议
 - `packages/plugins`（`@lila/plugins`）：`ConnectorRegistry` 与内置连接器（`local-workspace` / `github` / `asana` / `email` / `whatsapp` / `mcp-bridge`）
-- `packages/core`（`@lila/core`）：独立常驻 Node Core（原生 `node:sqlite` + FTS5、Vercel AI SDK `ModelGateway`、群编排与三层记忆、`CodingExecutor` 封装原版 `pi-coding-agent`、WebSocket 鉴权服务）
+- `packages/core`（`@lila/core`）：独立常驻 Node Core（原生 `node:sqlite` + FTS5、Vercel AI SDK `ModelGateway`、空间编排与三层记忆、`CodingExecutor` 封装原版 `pi-coding-agent`、WebSocket 鉴权服务）
 - `packages/app-desktop`（`@lila/desktop`）：Electron + React 19 + Tailwind CSS v4 + shadcn/ui（Base UI）桌面壳

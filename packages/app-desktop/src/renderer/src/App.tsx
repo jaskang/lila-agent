@@ -1,11 +1,11 @@
-import type { Group, ServerFrame } from "@lila/protocol";
+import type { ServerFrame, Space } from "@lila/protocol";
 import { useEffect, useState } from "react";
 
 type ConnectionState = "connecting" | "connected" | "disconnected";
 
 export function App() {
   const [state, setState] = useState<ConnectionState>("connecting");
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [spaces, setSpaces] = useState<Space[]>([]);
   const [connectorCount, setConnectorCount] = useState(0);
 
   useEffect(() => {
@@ -23,16 +23,16 @@ export function App() {
       ws.onopen = () => {
         if (!active) return;
         setState("connected");
-        ws?.send(JSON.stringify({ reqId: "init-groups", type: "group.list" }));
+        ws?.send(JSON.stringify({ reqId: "init-spaces", type: "space.list" }));
       };
       ws.onmessage = (event) => {
         if (!active) return;
         const frame = JSON.parse(String(event.data)) as ServerFrame;
         if (frame.kind === "event" && frame.type === "core.hello") {
           setConnectorCount(frame.connectors.length);
-        } else if (frame.kind === "response" && frame.reqId === "init-groups" && frame.ok) {
-          const data = frame.data as { groups: Group[] };
-          setGroups(data.groups);
+        } else if (frame.kind === "response" && frame.reqId === "init-spaces" && frame.ok) {
+          const data = frame.data as { spaces: Space[] };
+          setSpaces(data.spaces);
         }
       };
       ws.onclose = () => {
@@ -61,11 +61,10 @@ export function App() {
           </span>
         </div>
         <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-          M0 工程骨架已搭建完成。待高保真 UI 原型评审定稿后，将基于 shadcn/ui
-          落地完整三栏工作群界面。
+          M0 工程骨架已搭建完成。待高保真 UI 原型评审定稿后，将基于 shadcn/ui 落地完整三栏空间界面。
         </p>
         <div className="mt-4 space-y-2 border-t border-neutral-100 pt-4 text-xs text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
-          <div>已加载工作群：{groups.map((g) => g.name).join("、") || "等待连接"}</div>
+          <div>已加载空间：{spaces.map((s) => s.name).join("、") || "等待连接"}</div>
           <div>已注册连接器槽位：{connectorCount}</div>
         </div>
       </section>

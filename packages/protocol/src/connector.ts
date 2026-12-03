@@ -13,7 +13,7 @@ export interface ScopeDescriptor {
 
 export interface BoundScope {
   id: string;
-  groupId: string;
+  spaceId: string;
   accountId: string;
   topicId: string | null;
   externalId: string;
@@ -62,7 +62,7 @@ export interface AuthResult {
 
 export interface ActionContext {
   accountId: string;
-  groupId: string;
+  spaceId: string;
   secret: DecryptedSecret;
   boundScopes: BoundScope[];
 }

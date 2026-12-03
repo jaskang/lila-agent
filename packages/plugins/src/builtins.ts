@@ -29,7 +29,7 @@ export const builtinConnectors: ConnectorDefinition[] = [
   createPlannedConnector({
     id: "local-workspace",
     displayName: "本地工作区",
-    description: "挂载本地代码仓库与办公文档目录，供工程师 Bot 与总管按群边界访问。",
+    description: "挂载本地代码仓库与办公文档目录，供工程师 Bot 与总管按空间边界访问。",
     authMode: "local_path",
     ingestMode: "none",
   }),
