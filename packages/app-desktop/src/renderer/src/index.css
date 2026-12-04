@@ -43,6 +43,17 @@
   --sidebar-accent-foreground: var(--color-slate-900);
   --sidebar-border: color-mix(in oklch, var(--color-slate-900) 8%, transparent);
   --sidebar-ring: color-mix(in oklch, var(--color-blue-500) 35%, transparent);
+
+  /* Derived surfaces for borderless hierarchy */
+  --card-inset: var(--color-slate-100);
+  --surface-warning: color-mix(in oklch, var(--warning) 4.5%, var(--background));
+  --surface-warning-hover: color-mix(in oklch, var(--warning) 8.5%, var(--background));
+  --surface-user: color-mix(in oklch, var(--info) 11%, var(--background));
+  --ring-pane: 0 0 0 1px var(--border), 0 1px 2px color-mix(in oklch, var(--color-slate-900) 3%, transparent);
+  --ring-control: 0 0 0 1px var(--input);
+  --ring-focus: 0 0 0 1px color-mix(in oklch, var(--info) 55%, transparent), 0 0 0 3.5px var(--ring);
+  --ease-out-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .dark {
@@ -84,6 +95,13 @@
   --sidebar-accent-foreground: var(--color-zinc-50);
   --sidebar-border: color-mix(in oklch, var(--color-white) 12%, transparent);
   --sidebar-ring: color-mix(in oklch, var(--color-blue-400) 42%, transparent);
+
+  --card-inset: color-mix(in oklch, var(--color-zinc-900) 78%, var(--color-zinc-800));
+  --surface-warning: color-mix(in oklch, var(--warning) 6%, var(--background));
+  --surface-warning-hover: color-mix(in oklch, var(--warning) 10%, var(--background));
+  --surface-user: color-mix(in oklch, var(--info) 22%, var(--background));
+  --ring-pane: 0 0 0 1px var(--border), inset 0 1px 0 color-mix(in oklch, var(--color-white) 6%, transparent);
+  --ring-control: 0 0 0 1px var(--input);
 }
 
 @theme inline {
@@ -129,13 +147,133 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-card-inset: var(--card-inset);
+  --color-surface-warning: var(--surface-warning);
+  --color-surface-warning-hover: var(--surface-warning-hover);
+  --color-surface-user: var(--surface-user);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
   body {
     @apply bg-sidebar text-foreground antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   }
+}
+
+/* Electron macOS draggable titlebar helpers */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Tern inset pane grid + responsive 52px icon rail at <= 1120px */
+.lila-panes-grid {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr) 256px;
+  gap: 7px;
+  transition: grid-template-columns 200ms var(--ease-out-ui);
+}
+.lila-panes-grid.left-closed {
+  grid-template-columns: 0px minmax(0, 1fr) 256px;
+}
+.lila-panes-grid.subview {
+  grid-template-columns: 188px minmax(0, 1fr);
+}
+.lila-panes-grid.left-closed.subview {
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+.lila-panes-grid.left-closed .lila-left-pane {
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+.lila-panes-grid.subview .lila-right-pane {
+  display: none;
+}
+
+.lila-left-slot {
+  width: 188px;
+  transition: width 200ms var(--ease-out-ui);
+}
+.lila-left-slot.left-closed {
+  width: 120px;
+}
+
+@media (max-width: 1120px) {
+  .lila-left-slot,
+  .lila-left-slot.left-closed {
+    width: auto;
+  }
+  .lila-panes-grid {
+    grid-template-columns: 52px minmax(0, 1fr) 256px;
+  }
+  .lila-panes-grid.subview {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .lila-left-pane .lila-nav-hide-rail {
+    display: none;
+  }
+  .lila-left-pane .lila-nav-section {
+    padding: 8px 6px;
+    align-items: center;
+    gap: 4px;
+  }
+  .lila-left-pane .lila-nav-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 9px;
+  }
+  .lila-left-pane .lila-nav-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+  .lila-left-pane .lila-nav-dot-rail {
+    display: block;
+  }
+}
+
+.lila-pane {
+  border-radius: 10px;
+  background: var(--background);
+  box-shadow: var(--ring-pane);
+}
+
+.lila-composer-ring {
+  box-shadow: var(--ring-control);
+}
+.lila-composer-ring:focus-within {
+  box-shadow: var(--ring-focus);
+}
+
+/* Thin subtle scrollbars (consistent across light & dark modes) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 22%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--muted-foreground) 22%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
 }

@@ -1049,15 +1049,21 @@
         margin-left: auto;
       }
 
-      .msg-end { align-items: flex-end; }
+      .msg-end {
+        align-items: flex-end;
+        gap: 4px;
+      }
       .bubble-user {
-        max-width: 78%;
+        max-width: 72%;
         padding: 10px 15px;
         border-radius: 14px 14px 4px 14px;
-        background: var(--muted);
+        background: color-mix(in oklch, var(--info) 11%, var(--background));
         color: var(--foreground);
         font-size: 14px;
         line-height: 1.65;
+      }
+      .dark .bubble-user {
+        background: color-mix(in oklch, var(--info) 22%, var(--background));
       }
 
       .prose {
@@ -1475,7 +1481,7 @@
       .btn-ghost { color: var(--muted-foreground); }
       .btn-ghost:hover { background: var(--muted); color: var(--foreground); }
 
-      /* Composer (Borderless soft inset pill, ring only on focus) */
+      /* Composer (Clean transparent surface with crisp control ring) */
       .composer-dock {
         padding: 10px 24px 18px;
         flex-shrink: 0;
@@ -1486,13 +1492,13 @@
       }
       .composer-box {
         border-radius: 14px;
-        background: var(--card-inset);
+        background: transparent;
+        box-shadow: var(--ring-control);
         display: flex;
         flex-direction: column;
-        transition: box-shadow 140ms ease, background-color 140ms ease;
+        transition: box-shadow 140ms ease;
       }
       .composer-box:focus-within {
-        background: var(--card);
         box-shadow: var(--ring-focus);
       }
       .composer-ta {

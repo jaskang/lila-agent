@@ -1,13 +1,26 @@
-import type { ServerFrame, Space } from "@lila/protocol";
-import { useEffect, useState } from "react";
-
-type ConnectionState = "connecting" | "connected" | "disconnected";
+import type { ServerFrame } from "@lila/protocol";
+import { useEffect } from "react";
+import { ChatView } from "@/components/chat/chat-view";
+import { LeftNav } from "@/components/layout/left-nav";
+import { RightPane } from "@/components/layout/right-pane";
+import { TopTitlebar } from "@/components/layout/top-titlebar";
+import { TaskTraceSheet } from "@/components/overlays/task-trace-sheet";
+import { WorkspaceDialogs } from "@/components/overlays/workspace-dialogs";
+import { AppSettingsView } from "@/components/views/app-settings-view";
+import { FeedView } from "@/components/views/feed-view";
+import { MemoriesView } from "@/components/views/memories-view";
+import { ScopesView } from "@/components/views/scopes-view";
+import { SpaceSettingsView } from "@/components/views/space-settings-view";
+import { cn } from "@/lib/utils";
+import { useWorkspaceStore } from "@/store/workspace-store";
 
 export function App() {
-  const [state, setState] = useState<ConnectionState>("connecting");
-  const [spaces, setSpaces] = useState<Space[]>([]);
-  const [connectorCount, setConnectorCount] = useState(0);
+  const view = useWorkspaceStore((s) => s.view);
+  const leftClosed = useWorkspaceStore((s) => s.leftClosed);
+  const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
+  const setCoreStatus = useWorkspaceStore((s) => s.setCoreStatus);
 
+  // Sync with local Electron Core daemon when running inside Electron
   useEffect(() => {
     let active = true;
     let ws: WebSocket | null = null;
@@ -15,28 +28,30 @@ export function App() {
     async function connect() {
       const info = await window.lila?.getCoreConnectionInfo();
       if (!active || !info?.token) {
-        setState("disconnected");
+        setCoreStatus("standalone");
         return;
       }
 
+      setCoreStatus("connecting");
       ws = new WebSocket(info.wsUrl, [`lila.${info.token}`]);
       ws.onopen = () => {
         if (!active) return;
-        setState("connected");
+        setCoreStatus("connected");
         ws?.send(JSON.stringify({ reqId: "init-spaces", type: "space.list" }));
       };
       ws.onmessage = (event) => {
         if (!active) return;
-        const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.kind === "event" && frame.type === "core.hello") {
-          setConnectorCount(frame.connectors.length);
-        } else if (frame.kind === "response" && frame.reqId === "init-spaces" && frame.ok) {
-          const data = frame.data as { spaces: Space[] };
-          setSpaces(data.spaces);
+        try {
+          const frame = JSON.parse(String(event.data)) as ServerFrame;
+          if (frame.kind === "event" && frame.type === "core.hello") {
+            setCoreStatus("connected");
+          }
+        } catch {
+          // Ignore malformed frames
         }
       };
       ws.onclose = () => {
-        if (active) setState("disconnected");
+        if (active) setCoreStatus("standalone");
       };
     }
 
@@ -45,29 +60,49 @@ export function App() {
       active = false;
       ws?.close();
     };
-  }, []);
+  }, [setCoreStatus]);
+
+  // Global ⌘K shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setActiveDialog("cmd");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setActiveDialog]);
+
+  const isSubview = view !== "chat";
 
   return (
-    <main className="flex min-h-screen items-center justify-center p-8">
-      <section className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-6 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-center justify-between">
-          <h1 className="text-base font-semibold tracking-tight">Lila v2 底座已就绪</h1>
-          <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {state === "connected"
-              ? "Core 已连接"
-              : state === "connecting"
-                ? "连接中…"
-                : "未连接 Core"}
-          </span>
-        </div>
-        <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-          M0 工程骨架已搭建完成。待高保真 UI 原型评审定稿后，将基于 shadcn/ui 落地完整三栏空间界面。
-        </p>
-        <div className="mt-4 space-y-2 border-t border-neutral-100 pt-4 text-xs text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
-          <div>已加载空间：{spaces.map((s) => s.name).join("、") || "等待连接"}</div>
-          <div>已注册连接器槽位：{connectorCount}</div>
-        </div>
-      </section>
-    </main>
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-sidebar text-foreground">
+      <TopTitlebar />
+
+      <div
+        className={cn(
+          "lila-panes-grid min-h-0 flex-1 px-[7px] pb-[7px]",
+          leftClosed && "left-closed",
+          isSubview && "subview",
+        )}
+      >
+        <LeftNav />
+
+        <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
+          {view === "chat" && <ChatView />}
+          {view === "feed" && <FeedView />}
+          {view === "memories" && <MemoriesView />}
+          {view === "scopes" && <ScopesView />}
+          {view === "space-settings" && <SpaceSettingsView />}
+          {view === "app-settings" && <AppSettingsView />}
+        </main>
+
+        <RightPane />
+      </div>
+
+      <TaskTraceSheet />
+      <WorkspaceDialogs />
+    </div>
   );
 }
