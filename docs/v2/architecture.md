@@ -181,12 +181,26 @@ Phase 1 将**工程师 Bot**作为空间内的一等专业角色纳入，使其�
 
 > **GitHub 交互优先策略**：检测到本机已安装并登录 `gh` CLI 时，工程师 Bot 在本地仓库上下文中优先使用 `gh` CLI（极省 Token、原生覆盖 CI 日志与 PR Review 长尾能力）；同时总管与定时早报继续走轻量 `@octokit/rest` 插件，确保普通无 CLI 环境的员工与后台增量同步同样可用。
 
-### 6.3 执行后端实现与插拔设计（`CodingExecutor`）
+### 6.3 执行后端实现与插拔设计（`CodingExecutor` 多后端）
 
-工程师 Bot 的执行循环抽象为独立的 `CodingExecutor` 接口，**只服务于工程师 Bot 这一个岗位，绝不反向绑架整个产品的空间对话模型、存储格式或用户配置**：
+专业 Bot（尤其是工程师 Bot、代码评审员等本地执行型 Worker Bot）的执行循环抽象为独立的 `CodingExecutor` 接口，**只服务于隔离的 Worker Task，绝不反向绑架总管 Bot（Lead Bot）的空间永续上下文模型、存储格式或记忆机制**：
 
-- **Phase 1 默认后端：`PiCodingExecutor`（原版 `pi-coding-agent` SDK）**：
-  - 纯 Node/TS 库，直接运行在 Electron 自带 Node 进程内，零额外运行时/二进制打包负担；
-  - 默认仅暴露精简核心工具，避免工具膨胀对 DeepSeek 造成干扰，同时免费获得经过实战打磨的精准代码编辑、超大命令输出截断、长任务中途自动 Compaction、原生 `AGENTS.md`/Skills 加载与运行中 `Steer`；
-  - 每次派单创建隔离任务实例，Core 将 `ModelGateway` 配置注入，并通过钩子接管 `tool_call`（桥接 OS 沙箱、`gh` 写子命令与越界操作的 `PendingItem` 确认）及流式事件（映射写入 `task_steps` 与左侧“团队”列表）；任务结束提取总结与 Git Diff Artifact 回传主对话流后释放实例。
-- **未来扩展口**：保持 `CodingExecutor` 抽象干净，后续可按需增加 **ACP（Agent Client Protocol）** 适配器（一键挂接 OpenCode / Claude Code / Codex / Gemini CLI）或海外专用后端，主架构零改动。
+- **成员级后端路由（`bots.executor_kind`）**：
+  - **总管 Bot（Lead Bot）**：固定走 `builtin`（`ModelGateway` + Vercel AI SDK），保证 4 层上下文组装、后台滚动压缩、FTS5 历史召回与 L3 长期记忆由 Core 100% 确定性掌控。
+  - **专业 Bot（Worker Bot）**：默认走 `builtin`（通用事务/调研）或 `pi_coding`（默认工程师），并允许用户在空间内按成员自由选用 **`agy_acp`** 或 **`codex_app_server`**。同一空间内可混编多个不同后端的成员（例如总管用 DeepSeek API、工程师 A 用 `agy acp`、工程师 B 用 `codex app-server`）。
+- **Phase 1 M2 内置三大代码执行后端**：
+  1. **默认开箱即用后端：`PiCodingExecutor`（`pi_coding`，原版 `pi-coding-agent` SDK）**：
+     - 纯 Node/TS 库，直接运行在 Electron 自带 Node 进程内，零外部 CLI 安装门槛，适合所有团队成员（含非研发或未订阅外部编程 CLI 的用户）；
+     - 默认仅暴露精简核心工具，避免工具膨胀对 DeepSeek 造成干扰，同时免费获得精准代码编辑、超大命令输出截断、长任务中途自动 Compaction、原生 `AGENTS.md`/Skills 加载与运行中 `Steer`；
+     - Core 将 `ModelGateway` 配置注入，并通过钩子接管 `tool_call`（桥接 OS 沙箱、`gh` 写子命令与越界操作的 `PendingItem` 确认）及流式事件。
+  2. **Antigravity CLI 后端：`AgyAcpExecutor`（`agy_acp`，基于 `agy acp --stdio`）**：
+     - 通过标准 **ACP（Agent Client Protocol）stdio JSON-RPC** 协议连接本机已登录的 `agy` CLI（按需启用 `--sandbox`、`--add-dir`、`--process-per-session`），直接复用用户本机的 Antigravity 订阅额度、模型、Skills 与 Hooks；
+     - **双向事件与审批桥接**：将 ACP 流式思考与工具调用实时映射为 `task_steps`，将 ACP 的工具权限请求拦截转为 Lila 统一的 `PendingItem`（待我拍板卡片），支持中途取消（cancel）、运行中纠偏（steer）及按 `external_session_id` 续跑；
+     - **生态复利**：作为标准 ACP 客户端实现，后续扩展其他支持 ACP 的 Agent CLI（如 Gemini CLI / OpenCode / Claude Code 适配器）可复用同一协议层。
+  3. **OpenAI Codex CLI 后端：`CodexAppServerExecutor`（`codex_app_server`，基于 `codex app-server --stdio`）**：
+     - 通过 Codex 原生面向 IDE/桌面端的 **`codex app-server --stdio`** 双向 JSON-RPC 协议接入本机已登录的 `codex` CLI（支持默认 `workspace-write` 沙箱、`-C <workspaceDir>` 目录约束及可选模型覆盖）；
+     - 同样将流式执行轨迹映射至 `task_steps`，将 Codex 的命令/文件审批请求桥接为 Lila 的 `PendingItem` 确认卡片，支持运行中 `steer` 与会话续跑，杜绝非交互模式下的静默越权或后台卡死。
+- **外部引擎统一约束**：
+  - **可用性探测**：Core 自动探测本机 `agy` / `codex` 安装与登录状态，未就绪时在团队成员配置界面明确提示安装/登录指引，不阻塞默认 `pi_coding` 使用；
+  - **工作区与安全底线**：启动 `agy acp` / `codex app-server` 时严格限定在当前空间绑定的 `local-workspace` 目录范围，默认启用各自内置沙箱，禁止自动开启 `--dangerously-*` 裸奔模式；
+  - **上下文喂入与演进**：M2 阶段由总管在派单 `TaskBrief` 中注入目标、Topic 与相关空间记忆摘要；后续阶段可由 Core 暴露只读本地 MCP Server 挂接给 `agy` / `codex`，使其按空间权限主动查询历史与外部连接器只读数据。

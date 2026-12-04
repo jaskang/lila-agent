@@ -42,6 +42,17 @@ export interface SpaceTopic {
 
 export type BotStatus = "idle" | "busy";
 
+export type CodingExecutorKind = "pi_coding" | "agy_acp" | "codex_app_server";
+export type BotExecutorKind = "builtin" | CodingExecutorKind;
+
+export interface BotExecutorConfig {
+  binaryPath?: string;
+  model?: string;
+  reasoningEffort?: string;
+  sandboxMode?: "read-only" | "workspace-write";
+  extraArgs?: string[];
+}
+
 export interface Bot {
   id: string;
   spaceId: string;
@@ -50,6 +61,8 @@ export interface Bot {
   isLead: boolean;
   systemPrompt: string;
   modelProfile: ModelProfileKey;
+  executorKind: BotExecutorKind;
+  executorConfig: BotExecutorConfig | null;
   status: BotStatus;
 }
 
@@ -99,6 +112,7 @@ export interface Task {
   topicId: string | null;
   botId: string;
   title: string;
+  externalSessionId: string | null;
   status: TaskStatus;
   progressText: string | null;
   resultSummary: string | null;

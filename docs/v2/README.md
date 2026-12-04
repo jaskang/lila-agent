@@ -7,7 +7,7 @@
 - **产品形态**：面向企业员工与个人用户的桌面端 AI 工作助理（Electron + 独立常驻 Node Core）。
 - **核心范式**：**一个工作域 = 一个永续 AI 空间（Space）**。抛弃孤立多会话与死板收件箱，由**总管 Bot**负责日常沟通、轻查询直办、定时汇总与跨项目统筹，**专业 Bot**（含 Phase 1 即纳入的本地**工程师 Bot**）在隔离任务上下文中静默异步干活，遇阻塞或写操作通过**待拍板卡片**向用户确认。
 - **插件体系**：全局一次授权（凭据存系统钥匙串）+ 按空间绑定关注范围（Scope）；统一支持轮询型（GitHub / Asana / Email）、常驻长连接型（个人 WhatsApp，独立子进程隔离）、本地工作区与 MCP 桥接；默认静默入库 + 定时汇总 + 高优即时提醒。
-- **模型与执行策略**：面向中国大陆场景深度打磨 **DeepSeek** 等国产模型与国内兼容网关，同时基于 Vercel AI SDK（`ToolLoopAgent`）保持厂商中立，随时无缝扩展 **Claude / GPT / Gemini** 等海外主流模型；工程师 Bot 底层通过独立的 `CodingExecutor` 接口默认封装原版 `pi-coding-agent` SDK（并在本机可用时优先使用 `gh` CLI），既不重复造代码编辑轮子，也不反向绑架主产品架构。
+- **模型与执行策略**：面向中国大陆场景深度打磨 **DeepSeek** 等国产模型与国内兼容网关，同时基于 Vercel AI SDK（`ToolLoopAgent`）保持厂商中立，随时无缝扩展 **Claude / GPT / Gemini** 等海外主流模型；专业 Bot（如工程师 Bot）底层通过独立的 `CodingExecutor` 接口默认封装原版 `pi-coding-agent` SDK（并在本机可用时优先使用 `gh` CLI），同时在 Phase 1 M2 原生支持按成员挂接本机 **`agy acp`**（Antigravity CLI）与 **`codex app-server`**（OpenAI Codex CLI），既不重复造代码编辑轮子，也不反向绑架主产品架构。
 
 ## 文档导航
 

@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS bots (
   is_lead INTEGER NOT NULL DEFAULT 0,
   system_prompt TEXT NOT NULL,
   model_profile TEXT NOT NULL DEFAULT 'lead',
+  executor_kind TEXT NOT NULL DEFAULT 'builtin',
+  executor_config_json TEXT NOT NULL DEFAULT '{}',
   allowed_tools_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'idle'
 );
@@ -82,6 +84,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   brief_json TEXT NOT NULL,
+  external_session_id TEXT,
   status TEXT NOT NULL,
   progress_text TEXT,
   result_summary TEXT,

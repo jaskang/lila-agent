@@ -35,8 +35,12 @@ Phase 1 的核心目标不是做全所有企业功能，而是**用垂直切片�
   - `SpaceOrchestrator`：Lead 串行队列 + Worker Task 并发池 + `Task` / `PendingItem` 持久化状态机（支持 `steer` / `cancel` / 重启后 `resume`）。
   - 左侧栏「团队」与右侧置顶「待我拍板」队列（支持展开查看 Task 步骤轨迹与产出物）。
   - `local-workspace` 连接器：按空间挂载 1~N 个本地目录（可关联 Topic）。
-  - 工程师 Bot 执行器（`PiCodingExecutor`，封装原版 `pi-coding-agent` SDK）：隔离任务实例、自动检测本机 `gh` CLI、Git 状态与 Diff Artifact 渲染、`@anthropic-ai/sandbox-runtime` 命令沙箱与越界/高风险命令（含 `git push`、`gh` 写子命令）审批卡片。
-- **验收标准**：在「工作」空间里让总管安排工程师去修复某个本地仓库 Bug，同时在主对话里继续和总管聊另一件事；工程师卡壳提问或要执行危险命令时弹出待拍板卡片，批准后顺利完成并由总管汇报 Diff 总结。
+  - 工程师 Bot 多后端执行引擎（统一 `CodingExecutor` 抽象，按团队成员 `executor_kind` 路由）：
+    - **默认内置后端 `PiCodingExecutor`**（封装原版 `pi-coding-agent` SDK）：隔离任务实例、自动检测本机 `gh` CLI、Git 状态与 Diff Artifact 渲染、`@anthropic-ai/sandbox-runtime` 命令沙箱与越界/高风险命令（含 `git push`、`gh` 写子命令）审批卡片；
+    - **外部 Agent 后端 `AgyAcpExecutor`**（`agy acp --stdio`）：通过 ACP stdio JSON-RPC 接入本机 Antigravity CLI（启用沙箱与绑定工作区目录），双向桥接流式步骤轨迹、`PendingItem` 审批卡片、运行中 `steer` 与会话续跑；
+    - **外部 Agent 后端 `CodexAppServerExecutor`**（`codex app-server --stdio`）：通过 Codex 原生 `app-server` stdio JSON-RPC 接入本机 Codex CLI（限定绑定目录与 `workspace-write` 沙箱），双向桥接流式步骤、审批卡片、`steer` 与会话续跑；
+    - **本机 CLI 可用性探测与成员配置**：在空间设置 → 团队成员中可为工程师/研发类 Worker Bot 选择执行引擎（`pi_coding` / `agy_acp` / `codex_app_server`），并展示本机 CLI 安装与登录就绪状态。
+- **验收标准**：在「工作」空间里让总管安排工程师去修复某个本地仓库 Bug（可分别切换 `pi_coding`、`agy acp` 与 `codex app-server` 三种后端验证），同时在主对话里继续和总管聊另一件事；工程师卡壳提问或触发权限审批时弹出统一待拍板卡片，批准后顺利完成并由总管汇报 Diff 总结。
 
 ### M3：统一插件宿主 + 轮询型插件（GitHub / Asana / Email）与定时汇报
 
@@ -82,6 +86,7 @@ Phase 1 的核心目标不是做全所有企业功能，而是**用垂直切片�
 | :------------------------------- | :--------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
 | **个人 WhatsApp 协议波动与风控** | 断线、偶发重连失败或触发账号风控                     | 运行在独立子进程防拖垮 Core；只读采集 + 严禁自动群发 + 100% 人工确认发信；会话掉线时在连接中心清晰提示重新扫码                           |
 | **DeepSeek 复杂多步调用波动**    | 工程师 Bot 死循环或记忆压缩 JSON 格式错误            | 精简每次暴露的工具数；结构化输出带 Zod 校验重试与安全降级；Task 设置步数与连续报错熔断；关键写操作 100% 由 Core 硬拦截而非靠 Prompt 约束 |
+| **外部 CLI（`agy` / `codex`）环境或协议差异** | 未安装/未登录导致派单失败，或 CLI 版本升级带来协议字段变动 | Core 启动与成员配置时做健康探测，未就绪清晰提示并支持一键回退 `pi_coding`；`agy acp` 遵循标准 ACP 协议、`codex app-server` 在适配器内做严格协议版本/字段容错与异常重启隔离，绝不拖垮 Core 主进程 |
 | **Windows 端工程师沙箱差异**     | `@anthropic-ai/sandbox-runtime` 原生聚焦 macOS/Linux | Phase 1 在 macOS 启用完整内核沙箱；Windows 端采用工作区路径强校验 + 显式命令审批白名单 + 明确风险提示，后续视需要引入 WSL/容器沙箱       |
 | **单空间多项目混杂导致噪音**     | 两个项目消息与记忆混在一起难检索                     | 通过空间内 `Topic` 维度对对话流、待拍板项、长期记忆和定时简报分组呈现，支持一键按项目过滤                                                |
 
