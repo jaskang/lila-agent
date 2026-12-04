@@ -482,6 +482,67 @@
         display: none;
       }
 
+      /* Responsive: collapse left nav into a clean 52px icon rail on narrower windows */
+      @media (max-width: 1120px) {
+        .desktop-stage {
+          padding: 36px 16px 16px;
+        }
+        .desktop-window {
+          width: min(1340px, calc(100vw - 32px));
+          height: min(830px, calc(100vh - 52px));
+        }
+        .win-left-slot,
+        .win-titlebar.left-closed .win-left-slot {
+          width: auto;
+          padding-right: 4px;
+          gap: 10px;
+        }
+        .panes-grid {
+          grid-template-columns: 52px minmax(0, 1fr) 256px;
+        }
+        .panes-grid.subview {
+          grid-template-columns: 52px minmax(0, 1fr);
+        }
+        .left-pane .left-nav-label,
+        .left-pane .list-row-text,
+        .left-pane .list-row-right {
+          display: none;
+        }
+        .left-pane .left-nav-scroll,
+        .left-pane .left-nav-bottom {
+          padding: 8px 6px;
+          align-items: center;
+          gap: 4px;
+        }
+        .left-pane .list-row {
+          position: relative;
+          width: 36px;
+          height: 36px;
+          padding: 0;
+          border-radius: 9px;
+          justify-content: center;
+        }
+        .left-pane .list-row-left {
+          gap: 0;
+          justify-content: center;
+        }
+        .left-pane .list-row svg {
+          width: 16px;
+          height: 16px;
+        }
+        .left-pane .list-row[data-nav="feed"]::after {
+          content: "";
+          position: absolute;
+          top: 7px;
+          right: 7px;
+          width: 5px;
+          height: 5px;
+          border-radius: 50%;
+          background: var(--info);
+          box-shadow: 0 0 0 1.5px var(--background);
+        }
+      }
+
       .left-nav-scroll {
         flex: 1;
         overflow-y: auto;
@@ -1996,26 +2057,26 @@
           <aside class="pane pane-side left-pane">
             <div class="left-nav-scroll">
               <div class="left-nav-label" id="leftSpaceLabel">工作空间</div>
-              <button class="list-row active" data-nav="chat">
+              <button class="list-row active" data-nav="chat" title="对话">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                   <span class="list-row-text">对话</span>
                 </span>
               </button>
-              <button class="list-row" data-nav="feed">
+              <button class="list-row" data-nav="feed" title="动态与简报">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
                   <span class="list-row-text">动态与简报</span>
                 </span>
                 <span class="list-row-right" id="navFeedCount">6</span>
               </button>
-              <button class="list-row" data-nav="memories">
+              <button class="list-row" data-nav="memories" title="空间记忆">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
                   <span class="list-row-text">空间记忆</span>
                 </span>
               </button>
-              <button class="list-row" data-nav="scopes">
+              <button class="list-row" data-nav="scopes" title="数据源">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
                   <span class="list-row-text">数据源</span>
@@ -2024,13 +2085,13 @@
             </div>
 
             <div class="left-nav-bottom">
-              <button class="list-row" data-nav="space-settings">
+              <button class="list-row" data-nav="space-settings" title="空间设置">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
                   <span class="list-row-text">空间设置</span>
                 </span>
               </button>
-              <button class="list-row" data-nav="app-settings">
+              <button class="list-row" data-nav="app-settings" title="应用设置">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
                   <span class="list-row-text">应用设置</span>
