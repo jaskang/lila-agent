@@ -93,6 +93,8 @@
 
         /* Derived surface & hairline ring helpers */
         --card-inset: var(--color-slate-100);
+        --surface-warning: color-mix(in oklch, var(--warning) 4.5%, var(--background));
+        --surface-warning-hover: color-mix(in oklch, var(--warning) 8.5%, var(--background));
         --ring-pane: 0 0 0 1px var(--border), 0 1px 2px color-mix(in oklch, var(--color-slate-900) 3%, transparent);
         --ring-card: 0 0 0 1px var(--border), 0 1px 3px color-mix(in oklch, var(--color-slate-900) 4%, transparent);
         --ring-control: 0 0 0 1px var(--input);
@@ -101,6 +103,8 @@
 
         --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
         --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
       }
 
       .dark {
@@ -142,6 +146,8 @@
         --sidebar-ring: color-mix(in oklch, var(--color-blue-400) 42%, transparent);
 
         --card-inset: color-mix(in oklch, var(--color-zinc-900) 78%, var(--color-zinc-800));
+        --surface-warning: color-mix(in oklch, var(--warning) 6%, var(--background));
+        --surface-warning-hover: color-mix(in oklch, var(--warning) 10%, var(--background));
         --ring-pane: 0 0 0 1px var(--border), inset 0 1px 0 color-mix(in oklch, var(--color-white) 6%, transparent);
         --ring-card: 0 0 0 1px var(--border), inset 0 1px 0 color-mix(in oklch, var(--color-white) 7%, transparent), 0 4px 12px rgb(0 0 0 / 0.24);
         --ring-control: 0 0 0 1px var(--input);
@@ -183,10 +189,13 @@
           color 140ms ease,
           box-shadow 140ms ease,
           opacity 140ms ease,
-          transform 80ms ease;
+          transform 120ms var(--ease-out);
       }
       button:active {
         transform: scale(0.98);
+      }
+      .switch:active {
+        transform: none;
       }
 
       code {
@@ -435,18 +444,18 @@
         min-height: 0;
         padding: 0 7px 7px;
         display: grid;
-        grid-template-columns: 188px minmax(0, 1fr) 306px;
+        grid-template-columns: 188px minmax(0, 1fr) 256px;
         gap: 7px;
         transition: grid-template-columns 200ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .panes-grid.left-closed {
-        grid-template-columns: 0px minmax(0, 1fr) 306px;
+        grid-template-columns: 0px minmax(0, 1fr) 256px;
       }
       .panes-grid.subview {
-        grid-template-columns: 188px minmax(0, 1fr) 0px;
+        grid-template-columns: 188px minmax(0, 1fr);
       }
       .panes-grid.left-closed.subview {
-        grid-template-columns: 0px minmax(0, 1fr) 0px;
+        grid-template-columns: 0px minmax(0, 1fr);
       }
 
       .pane {
@@ -464,11 +473,13 @@
         background: var(--background);
       }
 
-      .panes-grid.left-closed .left-pane,
-      .panes-grid.subview .right-pane {
+      .panes-grid.left-closed .left-pane {
         opacity: 0;
         pointer-events: none;
         box-shadow: none;
+      }
+      .panes-grid.subview .right-pane {
+        display: none;
       }
 
       .left-nav-scroll {
@@ -494,37 +505,100 @@
         box-shadow: inset 0 1px 0 var(--border);
       }
 
-      /* Right pane compact team header bar (Group Avatar) */
-      .right-team-bar {
-        padding: 10px 12px;
+      /* Right pane inline team list (always expanded, integrated with background tasks) */
+      .team-member-row {
+        width: 100%;
+        padding: 7px 8px;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        text-align: left;
+        color: var(--muted-foreground);
+      }
+      .team-member-row:hover {
+        background: var(--muted);
+        color: var(--foreground);
+      }
+      .team-member-row.has-task {
+        padding: 9px 10px;
+        background: var(--card-inset);
+      }
+      .team-member-row.has-task:hover {
+        background: var(--accent);
+      }
+      .team-member-row.has-task.task-warning {
+        background: var(--surface-warning);
+      }
+      .team-member-row.has-task.task-warning:hover {
+        background: var(--surface-warning-hover);
+      }
+      .team-member-row.has-task .avatar:not(.avatar-lead) {
+        background: var(--background);
+      }
+      .dark .team-member-row.has-task .avatar:not(.avatar-lead) {
+        background: color-mix(in oklch, var(--color-white) 10%, transparent);
+      }
+      .team-member-row.has-task:active {
+        transform: scale(0.99);
+      }
+      .team-member-top {
+        width: 100%;
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        flex-shrink: 0;
-        box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--border) 75%, transparent);
       }
-      .right-team-trigger {
-        flex: 1;
-        min-width: 0;
-        padding: 4px 6px;
-        margin-left: -6px;
-        border-radius: 8px;
+      .team-task-inline {
+        width: 100%;
+        padding-top: 2px;
+        padding-left: 30px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .team-task-title-row {
         display: flex;
         align-items: center;
-        gap: 9px;
-        text-align: left;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
       }
-      .right-team-trigger:hover,
-      .right-team-trigger.open {
+      .team-task-chevron {
+        flex-shrink: 0;
+        color: var(--muted-foreground);
+        opacity: 0.65;
+        transition: transform 140ms var(--ease-out), opacity 140ms ease;
+      }
+      .team-member-row.has-task:hover .team-task-chevron {
+        opacity: 1;
+        transform: translateX(1.5px);
+      }
+      .insp-head-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .insp-head-btn {
+        height: 22px;
+        padding: 0 6px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted-foreground);
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .insp-head-btn:hover {
         background: var(--muted);
+        color: var(--foreground);
       }
 
       .feed-card {
         padding: 13px 15px;
         border-radius: 10px;
-        background: var(--card);
-        box-shadow: var(--ring-card);
+        background: var(--card-inset);
         display: flex;
         flex-direction: column;
         gap: 6px;
@@ -599,51 +673,11 @@
         color: var(--muted-foreground);
       }
 
-      /* Header compact team cluster + topic select + popover */
+      /* Header compact topic select + popover */
       .popover-anchor {
         position: relative;
         display: inline-flex;
         align-items: center;
-      }
-
-      .team-chip {
-        height: 28px;
-        padding: 0 9px 0 5px;
-        border-radius: 8px;
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        font-size: 12px;
-        color: var(--muted-foreground);
-        background: var(--muted);
-      }
-      .team-chip:hover,
-      .team-chip.open {
-        background: var(--accent);
-        color: var(--foreground);
-      }
-      .avatar-stack {
-        display: inline-flex;
-        align-items: center;
-      }
-      .avatar-mini {
-        width: 20px;
-        height: 20px;
-        border-radius: 6px;
-        background: var(--background);
-        color: var(--foreground);
-        box-shadow: 0 0 0 1.5px var(--muted), 0 0 0 2px var(--border);
-        font-size: 10px;
-        font-weight: 600;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .avatar-mini + .avatar-mini { margin-left: -4px; }
-      .avatar-mini.lead {
-        background: var(--primary);
-        color: var(--primary-foreground);
-        box-shadow: 0 0 0 1.5px var(--muted);
       }
 
       .select-btn {
@@ -706,14 +740,25 @@
         color: var(--popover-foreground);
         box-shadow: var(--shadow-float);
         z-index: 18;
-        display: none;
+        display: flex;
         flex-direction: column;
         gap: 2px;
+        opacity: 0;
+        transform: scale(0.96);
+        transform-origin: top right;
+        pointer-events: none;
+        transition:
+          opacity 150ms var(--ease-out),
+          transform 150ms var(--ease-out);
       }
-      .popover-menu.open { display: flex; }
-      .popover-menu.align-left { left: 0; min-width: 268px; }
-      .popover-menu.align-right { right: 0; }
-      .popover-menu.align-right-wide { right: 0; min-width: 274px; }
+      .popover-menu.open {
+        opacity: 1;
+        transform: scale(1);
+        pointer-events: auto;
+      }
+      .popover-menu.align-left { left: 0; min-width: 268px; transform-origin: top left; }
+      .popover-menu.align-right { right: 0; transform-origin: top right; }
+      .popover-menu.align-right-wide { right: 0; min-width: 274px; transform-origin: top right; }
       .popover-head {
         padding: 4px 8px 6px;
         display: flex;
@@ -737,8 +782,7 @@
         align-self: flex-start;
         padding: 5px 10px;
         border-radius: 7px;
-        background: transparent;
-        box-shadow: inset 0 0 0 1px var(--border);
+        background: var(--muted);
         display: inline-flex;
         align-items: center;
         gap: 7px;
@@ -746,7 +790,7 @@
         color: var(--muted-foreground);
       }
       .mem-inline-hint:hover {
-        background: var(--muted);
+        background: var(--accent);
         color: var(--foreground);
       }
 
@@ -879,7 +923,7 @@
       .scroller {
         flex: 1;
         overflow-y: auto;
-        padding: 28px 24px 20px;
+        padding: 20px 24px 20px;
         scroll-behavior: smooth;
       }
       .thread {
@@ -887,7 +931,7 @@
         margin: 0 auto;
         display: flex;
         flex-direction: column;
-        gap: 28px;
+        gap: 22px;
       }
 
       /* Marker */
@@ -962,7 +1006,7 @@
         padding-left: 30px;
       }
 
-      /* Soft Ring Card (Zero hard borders, no box-inside-box) */
+      /* Borderless Digest & Soft Cards */
       .soft-card {
         margin-left: 30px;
         border-radius: 12px;
@@ -970,14 +1014,201 @@
         box-shadow: var(--ring-card);
         overflow: hidden;
       }
-      .soft-card-warning {
-        box-shadow:
-          0 0 0 1px color-mix(in oklch, var(--warning) 30%, var(--border)),
-          0 2px 8px -2px oklch(0.2 0.02 252 / 5%);
+      .soft-card-digest {
+        background: transparent;
+        box-shadow: none;
+        overflow: visible;
       }
-      .soft-card.resolved {
-        opacity: 0.72;
-        box-shadow: var(--ring-card);
+      .soft-card-digest .soft-card-head {
+        padding: 2px 0 10px;
+        align-items: center;
+      }
+      .soft-card-digest .soft-card-body {
+        padding: 0;
+        gap: 8px;
+      }
+      .soft-card-digest-foot {
+        padding-top: 8px;
+        font-size: 11.5px;
+        color: var(--muted-foreground);
+      }
+      /* Inset Tray Action Preview Card (Native, cool-toned, non-generic) */
+      .action-card {
+        margin-left: 30px;
+        padding: 6px;
+        border-radius: 13px;
+        background: var(--card-inset);
+        display: flex;
+        flex-direction: column;
+        transition: opacity 160ms ease;
+      }
+      .dark .action-card {
+        background: color-mix(in oklch, var(--color-zinc-800) 76%, var(--color-zinc-900));
+      }
+      .action-card.resolved {
+        opacity: 0.64;
+      }
+      .action-head {
+        padding: 4px 8px 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .action-head-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex-wrap: wrap;
+      }
+      .action-brand {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        background: color-mix(in oklch, var(--foreground) 7%, transparent);
+        color: var(--foreground);
+      }
+      .action-brand.brand-whatsapp {
+        background: color-mix(in oklch, var(--success) 13%, transparent);
+        color: var(--success);
+      }
+      .action-title {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--foreground);
+      }
+      .action-meta {
+        font-size: 12px;
+        color: var(--muted-foreground);
+      }
+      .action-branch {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 5px;
+        background: color-mix(in oklch, var(--foreground) 6%, transparent);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--muted-foreground);
+      }
+      .action-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--muted-foreground);
+        flex-shrink: 0;
+      }
+      .action-surface {
+        border-radius: 9px;
+        background: var(--background);
+        box-shadow: 0 1px 2px color-mix(in oklch, var(--color-slate-900) 5%, transparent);
+        overflow: hidden;
+        transition: box-shadow 140ms ease;
+      }
+      .dark .action-surface {
+        background: var(--color-zinc-900);
+        box-shadow: inset 0 1px 0 color-mix(in oklch, var(--color-white) 5%, transparent);
+      }
+      .action-surface:focus-within {
+        box-shadow: var(--ring-focus);
+      }
+      .action-editor {
+        width: 100%;
+        display: block;
+        border: none;
+        background: transparent;
+        outline: none;
+        resize: none;
+        padding: 12px 14px;
+        font-size: 13.5px;
+        line-height: 1.65;
+        color: var(--foreground);
+      }
+      .action-pr-head {
+        padding: 11px 14px 4px;
+      }
+      .action-pr-title {
+        width: 100%;
+        border: none;
+        background: transparent;
+        outline: none;
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--foreground);
+      }
+      .action-pr-body {
+        width: 100%;
+        display: block;
+        border: none;
+        background: transparent;
+        outline: none;
+        resize: none;
+        padding: 2px 14px 11px;
+        font-size: 12.5px;
+        line-height: 1.6;
+        color: var(--muted-foreground);
+      }
+      .action-diff-bar {
+        width: 100%;
+        padding: 8px 14px;
+        background: color-mix(in oklch, var(--foreground) 3%, transparent);
+        box-shadow: inset 0 1px 0 color-mix(in oklch, var(--border) 80%, transparent);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+        color: var(--muted-foreground);
+        text-align: left;
+      }
+      .action-diff-bar:hover {
+        background: color-mix(in oklch, var(--foreground) 6%, transparent);
+        color: var(--foreground);
+      }
+      .action-diff-bar:active {
+        transform: none;
+      }
+      .action-diff-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        flex-wrap: wrap;
+      }
+      .action-diff-file {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--foreground);
+      }
+      .action-diff-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: 11.5px;
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+      .action-foot {
+        padding: 8px 4px 3px 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .action-hint {
+        font-size: 11.5px;
+        color: var(--muted-foreground);
       }
 
       .soft-card-head {
@@ -985,7 +1216,8 @@
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 12px;
+        flex-wrap: wrap;
+        gap: 8px 12px;
       }
       .soft-card-title {
         font-size: 14px;
@@ -996,6 +1228,7 @@
         font-size: 12px;
         color: var(--muted-foreground);
         margin-top: 2px;
+        white-space: nowrap;
       }
       .soft-card-body {
         padding: 0 18px 16px;
@@ -1030,29 +1263,48 @@
         list-style: none;
         display: flex;
         flex-direction: column;
-        gap: 5px;
+        gap: 6px;
       }
       .digest-ul li {
         font-size: 13.5px;
-        line-height: 1.65;
+        line-height: 1.6;
         color: var(--muted-foreground);
-        padding-left: 12px;
-        position: relative;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
       }
-      .digest-ul li::before {
-        content: "";
-        position: absolute;
-        left: 0;
-        top: 9px;
-        width: 4px;
-        height: 4px;
-        border-radius: 50%;
-        background: var(--muted-foreground);
-        opacity: 0.5;
+      .digest-src-icon {
+        width: 16px;
+        height: 16px;
+        margin-top: 3px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        color: var(--muted-foreground);
+      }
+      .digest-src-icon.urgent {
+        color: var(--warning);
       }
       .digest-ul strong {
         color: var(--foreground);
         font-weight: 500;
+      }
+      .digest-source-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        background: var(--muted);
+        color: var(--muted-foreground);
+      }
+      .digest-source-badge svg {
+        width: 12.5px;
+        height: 12.5px;
       }
 
       /* Borderless TraceLine (soft muted surface, zero border) */
@@ -1162,7 +1414,7 @@
       .btn-ghost { color: var(--muted-foreground); }
       .btn-ghost:hover { background: var(--muted); color: var(--foreground); }
 
-      /* Composer (Ring-only soft pill box) */
+      /* Composer (Borderless soft inset pill, ring only on focus) */
       .composer-dock {
         padding: 10px 24px 18px;
         flex-shrink: 0;
@@ -1173,8 +1425,7 @@
       }
       .composer-box {
         border-radius: 14px;
-        background: var(--card);
-        box-shadow: var(--ring-control);
+        background: var(--card-inset);
         display: flex;
         flex-direction: column;
         transition: box-shadow 140ms ease, background-color 140ms ease;
@@ -1242,7 +1493,7 @@
       .insp-scroll {
         flex: 1;
         overflow-y: auto;
-        padding: 6px 10px 20px;
+        padding: 12px 10px 20px;
         display: flex;
         flex-direction: column;
         gap: 20px;
@@ -1263,43 +1514,72 @@
         color: var(--muted-foreground);
       }
 
-      /* Pending item: elevated card surface + subtle ring */
+      /* Pending item: borderless soft warm tint */
       .pending-row {
-        padding: 10px 11px;
+        padding: 9px 10px;
         border-radius: 9px;
-        background: var(--card);
-        box-shadow: var(--ring-card);
+        background: var(--surface-warning);
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        transition: background-color 140ms ease, transform 120ms var(--ease-out);
+      }
+      .pending-row:hover {
+        background: var(--surface-warning-hover);
+      }
+      .pending-row:active {
+        transform: scale(0.99);
+      }
+      .pending-icon {
+        width: 18px;
+        height: 18px;
+        margin-top: 1px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        color: color-mix(in oklch, var(--warning-foreground) 72%, transparent);
+      }
+      .dark .pending-icon {
+        color: color-mix(in oklch, var(--warning) 88%, var(--foreground));
+      }
+
+      /* Neutral borderless dialog option */
+      .dialog-option {
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: var(--card-inset);
         cursor: pointer;
         display: flex;
         flex-direction: column;
         gap: 3px;
-        transition: box-shadow 140ms ease, background-color 140ms ease;
+        text-align: left;
+        transition: background-color 140ms ease, transform 120ms var(--ease-out);
       }
-      .pending-row:hover {
-        box-shadow: 0 0 0 1px color-mix(in oklch, var(--warning) 42%, var(--border)), 0 2px 6px oklch(0.2 0.02 252 / 5%);
+      .dialog-option:hover {
+        background: var(--accent);
       }
-
-      /* Bot row: completely borderless! */
-      .bot-item {
-        padding: 8px 8px;
-        border-radius: 8px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-      .bot-item.clickable { cursor: pointer; }
-      .bot-item.clickable:hover { background: var(--accent); }
 
       .progress-line {
+        display: block;
+        width: 100%;
         height: 3px;
         border-radius: 999px;
         background: color-mix(in oklch, var(--foreground) 8%, transparent);
         overflow: hidden;
       }
-      .progress-line > div {
+      .progress-line > span {
+        display: block;
         height: 100%;
         background: var(--info);
         border-radius: 999px;
+      }
+      .progress-line.warning > span {
+        background: var(--warning);
+      }
+      .progress-line.done > span {
+        background: var(--success);
       }
 
       /* Memory row: completely borderless, separated by calm spacing & hover */
@@ -1403,8 +1683,7 @@
       .setting-row {
         padding: 13px 15px;
         border-radius: 10px;
-        background: var(--card);
-        box-shadow: var(--ring-card);
+        background: var(--card-inset);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1413,8 +1692,7 @@
       .mem-card {
         padding: 13px 15px;
         border-radius: 10px;
-        background: var(--card);
-        box-shadow: var(--ring-card);
+        background: var(--card-inset);
         display: flex;
         flex-direction: column;
         gap: 7px;
@@ -1440,8 +1718,7 @@
       .conn-card {
         padding: 16px;
         border-radius: 11px;
-        background: var(--card);
-        box-shadow: var(--ring-card);
+        background: var(--card-inset);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -1498,7 +1775,7 @@
         flex-direction: column;
         overflow: hidden;
         transform: translateX(calc(100% + 14px));
-        transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 280ms var(--ease-drawer);
         z-index: 25;
       }
       .sheet.open { transform: translateX(0); }
@@ -1610,6 +1887,26 @@
         display: flex;
         align-items: center;
         gap: 8px;
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 220ms var(--ease-out);
+      }
+      @starting-style {
+        .toast-item {
+          opacity: 0;
+          transform: translateY(8px) scale(0.97);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
       }
 
       .hidden { display: none !important; }
@@ -1655,7 +1952,6 @@
           <span>窗口</span>
         </div>
         <div class="menubar-right">
-          <span>DeepSeek-V3</span>
           <span>12月3日 周四 17:02</span>
         </div>
       </div>
@@ -1691,9 +1987,6 @@
             <button class="tool-btn" id="themeBtn" title="切换浅色 / 深色">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
             </button>
-            <button class="tool-btn" id="appSettingsBtn" title="应用设置（全局账号、模型与外观）">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-            </button>
           </div>
         </header>
 
@@ -1721,14 +2014,12 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
                   <span class="list-row-text">空间记忆</span>
                 </span>
-                <span class="list-row-right" id="navMemCount">3</span>
               </button>
               <button class="list-row" data-nav="scopes">
                 <span class="list-row-left">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
                   <span class="list-row-text">数据源</span>
                 </span>
-                <span class="list-row-right" id="navScopeCount">5</span>
               </button>
             </div>
 
@@ -1746,13 +2037,6 @@
                 </span>
               </button>
             </div>
-
-            <div class="pane-foot">
-              <button class="pane-foot-btn" id="coreStatusBtn" title="查看 Core 常驻状态与存储">
-                <span class="dot dot-success"></span>Core 运行中
-              </button>
-              <span>FTS5</span>
-            </div>
           </aside>
 
           <!-- MAIN STAGE PANE -->
@@ -1762,7 +2046,6 @@
               <div class="main-head">
                 <div class="main-head-left">
                   <span class="main-title" id="activeSpaceTitle">工作</span>
-                  <span class="main-meta">永续对话</span>
                 </div>
 
                 <!-- Compact Topic Filter Select -->
@@ -1783,7 +2066,7 @@
                       id="composerInput"
                       class="composer-ta"
                       rows="1"
-                      placeholder="和总管对话，或 @成员 交代任务（Enter 发送，Shift+Enter 换行）…"
+                      placeholder="和 Lila 对话，或 @成员 交代任务…"
                     ></textarea>
                     <div class="composer-bar">
                       <div class="sugg-row">
@@ -1816,7 +2099,7 @@
                   <span class="main-title" id="feedTitle">动态与简报</span>
                   <span class="badge badge-muted">默认静默入库</span>
                 </div>
-                <button class="btn btn-sm btn-primary" id="feedSummarizeBtn">让总管汇总未读</button>
+                <button class="btn btn-sm btn-primary" id="feedSummarizeBtn">让 Lila 汇总未读</button>
               </div>
               <div id="feedContent" class="settings-content"></div>
             </div>
@@ -1878,15 +2161,6 @@
 
           <!-- RIGHT ACTION & TEAM PANE -->
           <aside class="pane pane-side right-pane">
-            <!-- Top Team Group Avatar Bar -->
-            <div class="right-team-bar popover-anchor" style="display:flex;">
-              <button class="right-team-trigger" id="teamChipBtn" title="点击查看空间团队成员与状态"></button>
-              <button class="tool-btn" id="rightAddBotBtn" style="width:24px;height:24px;" title="添加团队成员">
-                <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M12 5v14"/></svg>
-              </button>
-              <div id="teamPopover" class="popover-menu" style="left:10px;right:10px;min-width:0;"></div>
-            </div>
-
             <div id="inspectorBody" class="insp-scroll"></div>
           </aside>
         </div>
@@ -1901,7 +2175,7 @@
                 <strong style="font-size:14px;">修复商城登录态刷新超时 Bug</strong>
               </div>
               <div style="font-size:12px;color:var(--muted-foreground);margin-top:3px;">
-                工程师 Bot（pi-coding-agent · OS 沙箱） · ~/code/commerce-app
+                工程师 · ~/code/commerce-app
               </div>
             </div>
             <button class="tool-btn" id="closeSheetBtn" title="关闭">
@@ -1911,12 +2185,12 @@
 
           <div class="sheet-body">
             <div style="display:flex;flex-direction:column;gap:10px;">
-              <div style="font-size:12px;font-weight:600;color:var(--muted-foreground);">执行轨迹（隔离上下文）</div>
+              <div style="font-size:12px;font-weight:600;color:var(--muted-foreground);">执行轨迹</div>
               <div id="sheetSteps" style="display:flex;flex-direction:column;gap:8px;"></div>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:10px;">
-              <div style="font-size:12px;font-weight:600;color:var(--muted-foreground);">代码变更（Git Diff）</div>
+              <div style="font-size:12px;font-weight:600;color:var(--muted-foreground);">代码变更</div>
               <div class="codeblock">
                 <div class="codeblock-head">
                   <span>src/auth/token-refresh.ts</span>
@@ -1937,8 +2211,8 @@
           </div>
 
           <div class="sheet-foot">
-            <input id="steerInput" class="input" style="flex:1;" type="text" placeholder="中途纠偏（Steer）：直接向工程师补充要求…" />
-            <button class="btn btn-primary" id="steerBtn">注入指令</button>
+            <input id="steerInput" class="input" style="flex:1;" type="text" placeholder="给工程师补充要求…" />
+            <button class="btn btn-primary" id="steerBtn">发送</button>
           </div>
         </section>
 
@@ -1975,6 +2249,9 @@
         sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`,
         fileDiff: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 13h6"/><path d="M12 10v6"/></svg>`,
         sparkle: `<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9Z"/></svg>`,
+        whatsapp: `<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21"/><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1"/></svg>`,
+        github: `<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>`,
+        asana: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="7.5" r="3.4"/><circle cx="6.6" cy="16.5" r="3.4"/><circle cx="17.4" cy="16.5" r="3.4"/></svg>`,
       };
 
       const state = {
@@ -1983,7 +2260,7 @@
         spaceSettingsTab: "team", // "team" | "schedules" | "general"
         appSettingsTab: "accounts", // "accounts" | "models" | "appearance"
         feedFilter: "all",
-        openPopover: null, // null | "team" | "topic"
+        openPopover: null, // null | "topic"
         activeSpaceId: "work",
         activeTopic: "all",
         leftClosed: false,
@@ -2022,39 +2299,44 @@
               { id: "s3", name: "高优联系人即时提醒", cron: "实时触发", desc: "仅当陈总等标记的高优联系人发来 WhatsApp 或邮件时立刻提醒，其余静默入库", enabled: true },
             ],
             bots: [
-              { id: "lead", name: "总管", role: "Lead · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "总", progress: null },
+              { id: "lead", name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null },
               { id: "eng", name: "工程师", role: "pi-coding-agent · 沙箱", status: "待确认 PR", tone: "warning", busy: true, taskTitle: "修复商城登录态刷新超时 Bug", taskDesc: "单测通过 14/14 · 等待确认推送 PR", avatar: "工", progress: 88 },
               { id: "ops", name: "事务专员", role: "DeepSeek-R1 · 梳理", status: "空闲", tone: "muted", busy: false, avatar: "事", progress: null },
             ],
             artifacts: [
-              { id: "art-1", topic: "mall", title: "src/auth/token-refresh.ts", meta: "Git Diff · +4 / -2", action: "sheet" },
-              { id: "art-2", topic: "all", title: "今日跨系统事务简报", meta: "09:30 早报 · 8 条重点", action: "jump:msg-m-digest" },
+              { id: "art-1", topic: "mall", title: "src/auth/token-refresh.ts", metaHtml: `<span style="color:var(--success);">+4</span> <span style="color:var(--destructive);">-2</span>`, action: "sheet" },
+              { id: "art-2", topic: "all", title: "今日跨系统事务简报", meta: "09:30", action: "jump:msg-m-digest" },
             ],
             messages: [
               {
                 id: "m-digest",
                 topic: "all",
                 kind: "digest",
-                author: "总管",
+                author: "Lila",
                 tag: "定时早报",
                 time: "09:30",
-                sources: ["WhatsApp 3", "Asana 2", "Email 2", "GitHub 1"],
+                sources: [
+                  { icon: "whatsapp", label: "WhatsApp", count: 3 },
+                  { icon: "asana", label: "Asana", count: 2 },
+                  { icon: "mail", label: "Email", count: 2 },
+                  { icon: "github", label: "GitHub", count: 1 },
+                ],
                 sections: [
                   {
                     topic: "mall",
                     topicName: "商城改版",
                     items: [
-                      "<strong>WhatsApp（陈总·高优）</strong>：测试环境并发刷新偶尔掉登录态，希望确认今天能否修复上线。",
-                      "<strong>GitHub #418</strong>：<code>commerce-app</code> CI 通过，等待合入登录后置修复分支。",
-                      "<strong>Asana</strong>：「支付回调压测」截止时间提前至明天 18:00，与看板导出共用后端排期。",
+                      { icon: "whatsapp", label: "WhatsApp", urgent: true, html: "<strong>陈总</strong>：测试环境并发刷新偶尔掉登录态，希望确认今天能否修复上线。" },
+                      { icon: "github", label: "GitHub", html: "<strong>#418</strong>：<code>commerce-app</code> CI 通过，等待合入登录后置修复分支。" },
+                      { icon: "asana", label: "Asana", html: "「支付回调压测」截止时间提前至明天 18:00，与看板导出共用后端排期。" },
                     ],
                   },
                   {
                     topic: "bi",
                     topicName: "数据看板",
                     items: [
-                      "<strong>Email（林楠）</strong>：发来新版指标口径表格，需确认「复购率」是否剔除测试单。",
-                      "<strong>Asana</strong>：周报导出接口状态已更新为「待评审」。",
+                      { icon: "mail", label: "Email", html: "<strong>林楠</strong>：发来新版指标口径表格，需确认「复购率」是否剔除测试单。" },
+                      { icon: "asana", label: "Asana", html: "周报导出接口状态已更新为「待评审」。" },
                     ],
                   },
                 ],
@@ -2070,7 +2352,7 @@
                 id: "m-l1",
                 topic: "mall",
                 kind: "lead",
-                author: "总管",
+                author: "Lila",
                 tag: "已派单",
                 time: "10:08",
                 content: "已同步安排两件事：<br/>1. 派发后台任务给 <strong>工程师 Bot</strong> 排查 <code>commerce-app</code> 的并发刷新逻辑并跑完单测；<br/>2. 已起草给陈总的 WhatsApp 回复，你可以在下方直接微调文字后一键发送。",
@@ -2092,21 +2374,36 @@
               {
                 id: "p-wa-1",
                 topic: "mall",
+                kind: "message",
+                icon: "whatsapp",
                 channel: "WhatsApp（个人号）",
-                title: "发送 WhatsApp 回复给 陈总（VIP）",
-                target: "陈总 · 客户对接群",
+                title: "回复陈总（VIP）",
+                shortTitle: "回复陈总（VIP）",
+                shortMeta: "客户对接群",
+                target: "客户对接群",
                 draft: "陈总您好，测试环境并发刷新掉登录态的原因已定位，正在修复并回归测试，预计今天 16:00 前上线，上线后我第一时间在群里同步您。",
-                warning: "外部发送动作 · 由 Core 硬性拦截，确认发出后不可撤回",
+                warning: "发出后不可撤回",
                 status: "pending",
               },
               {
                 id: "p-gh-1",
                 topic: "mall",
+                kind: "pr",
+                icon: "github",
                 channel: "GitHub（gh CLI）",
-                title: "推送分支并创建 PR：fix/session-refresh-race",
-                target: "acme/commerce-app -> main",
-                draft: "gh pr create --title \"fix(auth): deduplicate concurrent token refresh\" --body \"合并并发刷新请求并修正缓存过期偏移，14 项单测全部通过。\"",
-                warning: "工程师已完成本地修改与测试，待你审阅 Diff 后执行远程写操作",
+                title: "创建 Pull Request",
+                shortTitle: "推送登录修复并创建 PR",
+                shortMeta: "commerce-app",
+                target: "acme/commerce-app",
+                branch: "fix/session-refresh-race",
+                baseBranch: "main",
+                prTitle: "fix(auth): deduplicate concurrent token refresh",
+                draft: "合并并发刷新请求并修正缓存过期偏移，14 项单测全部通过。",
+                diffFile: "src/auth/token-refresh.ts",
+                diffAdd: 4,
+                diffDel: 2,
+                diffTests: "14/14 单测通过",
+                warning: "acme/commerce-app",
                 status: "pending",
                 hasDiff: true,
               },
@@ -2137,7 +2434,7 @@
               { id: "sp-1", name: "每日晨间行程提醒", cron: "08:30", desc: "梳理今日航班、账单与个人邮箱重要来信", enabled: true },
             ],
             bots: [
-              { id: "lead-p", name: "私人总管", role: "Lead · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "私", progress: null },
+              { id: "lead-p", name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null },
             ],
             artifacts: [],
             messages: [
@@ -2145,7 +2442,7 @@
                 id: "mp-1",
                 topic: "life",
                 kind: "lead",
-                author: "私人总管",
+                author: "Lila",
                 tag: "每日简报",
                 time: "08:30",
                 content: "早安。个人邮箱昨晚收到 1 封值机提醒（明晚 19:20 航班），已记入行程；本空间数据与公司「工作」空间完全隔离，不会互通上下文。",
@@ -2177,7 +2474,7 @@
           { id: "mcp", name: "MCP 桥接", icon: "plug", badge: "badge-muted", statusLabel: "未配置", mode: "标准 stdio / HTTP MCP Server", scopes: "可按需挂载企业内部或社区 MCP 工具" },
         ],
         modelProfiles: [
-          { label: "总管对话（Lead）", model: "DeepSeek-V3 (deepseek-chat)", desc: "日常对话、轻查询直办与派单" },
+          { label: "Lila 主对话", model: "DeepSeek-V3 (deepseek-chat)", desc: "日常对话、轻查询直办与任务调度" },
           { label: "深度分析（Reasoning）", model: "DeepSeek-R1 (deepseek-reasoner)", desc: "跨项目排期分析与复杂文档梳理" },
           { label: "工程师 Bot（Coding）", model: "DeepSeek-V3 · pi-coding-agent", desc: "本地仓库排查、编辑与沙箱测试" },
           { label: "后台归档（Utility）", model: "DeepSeek-V3 / 兼容网关", desc: "滚动摘要压缩与定时早报初筛" },
@@ -2246,8 +2543,6 @@
 
         $("#leftSpaceLabel").textContent = `${s.name}空间`;
         $("#navFeedCount").textContent = s.events.length;
-        $("#navMemCount").textContent = s.memories.length;
-        $("#navScopeCount").textContent = s.scopes.filter((x) => x.enabled).length;
 
         document.querySelectorAll("[data-nav]").forEach((btn) => {
           btn.classList.toggle("active", btn.dataset.nav === state.view);
@@ -2281,10 +2576,7 @@
       }
 
       function renderPopovers() {
-        const teamOpen = state.openPopover === "team";
         const topicOpen = state.openPopover === "topic";
-        $("#teamChipBtn").classList.toggle("open", teamOpen);
-        $("#teamPopover").classList.toggle("open", teamOpen);
         $("#topicSelectBtn").classList.toggle("open", topicOpen);
         $("#topicPopover").classList.toggle("open", topicOpen);
       }
@@ -2292,76 +2584,6 @@
       function renderMainHead() {
         const s = activeSpace();
         $("#activeSpaceTitle").textContent = s.name;
-
-        // Right pane top Group Avatar team trigger
-        const busyBot = s.bots.find((b) => b.busy);
-        const avatarsHtml = s.bots
-          .slice(0, 4)
-          .map((b) => `<span class="avatar-mini ${b.id.startsWith("lead") ? "lead" : ""}">${b.avatar}</span>`)
-          .join("");
-
-        $("#teamChipBtn").innerHTML = `
-          <span class="avatar-stack">${avatarsHtml}</span>
-          <span style="min-width:0;display:flex;flex-direction:column;">
-            <span style="font-size:12.5px;font-weight:600;color:var(--foreground);display:inline-flex;align-items:center;gap:5px;">
-              团队 · ${s.bots.length}
-              ${busyBot ? `<span class="dot dot-${busyBot.tone}"></span>` : ""}
-            </span>
-            <span style="font-size:11px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-              ${busyBot ? `${busyBot.name}${busyBot.status}` : "全员待命 · 点击查看"}
-            </span>
-          </span>
-        `;
-
-        // Team popover content
-        $("#teamPopover").innerHTML = `
-          <div class="popover-head">
-            <span>空间团队（${s.bots.length}）</span>
-            <span style="font-weight:400;">点击可 @ 或看轨迹</span>
-          </div>
-          ${s.bots
-            .map(
-              (b) => `
-            <button class="list-row" ${b.taskTitle ? 'data-pop-sheet="1"' : `data-pop-mention="${b.name}"`}>
-              <span class="list-row-left">
-                <span class="avatar ${b.id.startsWith("lead") ? "avatar-lead" : ""}" style="width:20px;height:20px;font-size:10px;">${b.avatar}</span>
-                <span style="display:flex;flex-direction:column;min-width:0;">
-                  <span style="font-size:12.5px;font-weight:500;color:var(--foreground);">${b.name}</span>
-                  <span style="font-size:11px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.taskTitle || b.role}</span>
-                </span>
-              </span>
-              <span class="list-row-right"><span class="dot dot-${b.tone}"></span>${b.status}</span>
-            </button>
-          `,
-            )
-            .join("")}
-          <div class="popover-foot">
-            <button class="btn btn-sm btn-ghost" style="flex:1;" data-pop-add-bot="1">+ 添加成员</button>
-            <button class="btn btn-sm btn-ghost" style="flex:1;" data-pop-space-team="1">管理团队</button>
-          </div>
-        `;
-
-        $("#teamPopover").querySelectorAll("[data-pop-sheet]").forEach((b) => {
-          b.onclick = () => { closePopovers(); openSheet(); };
-        });
-        $("#teamPopover").querySelectorAll("[data-pop-mention]").forEach((b) => {
-          b.onclick = () => {
-            const name = b.dataset.popMention;
-            closePopovers();
-            const input = $("#composerInput");
-            if (!name.includes("总管")) {
-              input.value = `@${name} ${input.value.replace(/^@\S+\s*/, "")}`;
-            }
-            input.focus();
-          };
-        });
-        $("#teamPopover").querySelector("[data-pop-add-bot]")?.addEventListener("click", () => {
-          closePopovers();
-          openAddBotDialog();
-        });
-        $("#teamPopover").querySelector("[data-pop-space-team]")?.addEventListener("click", () => {
-          openSpaceSettings("team");
-        });
 
         // Topic Filter Select button
         const topicObj = s.topics.find((t) => t.id === state.activeTopic) || s.topics[0];
@@ -2410,52 +2632,72 @@
 
       function renderApproval(item) {
         const resolved = item.status !== "pending";
-        const badgeCls =
-          item.status === "approved"
-            ? "badge-success"
-            : item.status === "rejected"
-              ? "badge-muted"
-              : "badge-warning";
         const dotCls =
           item.status === "approved"
             ? "dot-success"
             : item.status === "rejected"
               ? "dot-muted"
               : "dot-warning";
-        const label =
+        const statusLabel =
           item.status === "approved"
-            ? "已确认执行"
+            ? item.kind === "pr"
+              ? "已创建 PR"
+              : "已发送"
             : item.status === "rejected"
               ? "已驳回"
-              : `待拍板 · ${item.channel}`;
+              : "待确认";
+
+        const isPr = item.kind === "pr";
+        const brandCls = item.icon === "whatsapp" ? "brand-whatsapp" : "";
 
         return `
           <div class="msg-row" id="card-${item.id}">
-            <div class="soft-card ${resolved ? "resolved" : "soft-card-warning"}">
-              <div class="soft-card-head">
-                <div>
-                  <div class="soft-card-title">${item.title}</div>
-                  <div class="soft-card-desc">${item.target}</div>
+            <div class="action-card ${resolved ? "resolved" : ""}">
+              <div class="action-head">
+                <div class="action-head-left">
+                  <span class="action-brand ${brandCls}" title="${item.channel}">${ICONS[item.icon] || ICONS.shield}</span>
+                  <span class="action-title">${item.title}</span>
+                  ${
+                    isPr
+                      ? `<span class="action-branch">${item.branch} → ${item.baseBranch}</span>`
+                      : `<span class="action-meta">${item.target}</span>`
+                  }
                 </div>
-                <span class="badge ${badgeCls}"><span class="dot ${dotCls}"></span>${label}</span>
+                <span class="action-status"><span class="dot ${dotCls}"></span>${statusLabel}</span>
               </div>
-              <div class="soft-card-body">
-                <div style="display:flex;flex-direction:column;gap:5px;">
-                  <label style="font-size:12px;color:var(--muted-foreground);font-weight:500;">${item.hasDiff ? "待执行命令" : "发送草稿（可直接编辑）"}</label>
-                  <textarea class="textarea" data-draft="${item.id}" ${resolved ? "disabled" : ""}>${item.draft}</textarea>
-                </div>
-                <div style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted-foreground);">
-                  ${ICONS.shield}<span>${item.warning}</span>
-                </div>
+
+              <div class="action-surface">
+                ${
+                  isPr
+                    ? `
+                      <div class="action-pr-head">
+                        <input class="action-pr-title" data-pr-title="${item.id}" value="${item.prTitle}" ${resolved ? "disabled" : ""} />
+                      </div>
+                      <textarea class="action-pr-body" rows="1" data-draft="${item.id}" ${resolved ? "disabled" : ""}>${item.draft}</textarea>
+                      <button class="action-diff-bar" data-open-sheet="1">
+                        <span class="action-diff-left">
+                          ${ICONS.fileDiff}
+                          <span class="action-diff-file">${item.diffFile}</span>
+                          <span style="color:var(--success);font-weight:500;">+${item.diffAdd}</span>
+                          <span style="color:var(--destructive);font-weight:500;">-${item.diffDel}</span>
+                          <span>· ${item.diffTests}</span>
+                        </span>
+                        <span class="action-diff-cta">查看变更${ICONS.chevronRight}</span>
+                      </button>
+                    `
+                    : `
+                      <textarea class="action-editor" rows="2" data-draft="${item.id}" ${resolved ? "disabled" : ""}>${item.draft}</textarea>
+                    `
+                }
               </div>
+
               ${
                 !resolved
-                  ? `<div class="soft-card-foot">
-                      <span style="font-size:11.5px;color:var(--muted-foreground);">幂等执行保护 · SQLite 持久化</span>
+                  ? `<div class="action-foot">
+                      <span class="action-hint">${item.warning}</span>
                       <div style="display:flex;gap:6px;">
-                        ${item.hasDiff ? `<button class="btn btn-sm btn-ring" data-open-sheet="1">审阅 Git Diff</button>` : ""}
                         <button class="btn btn-sm btn-ghost" data-resolve="rejected" data-pid="${item.id}">驳回</button>
-                        <button class="btn btn-sm btn-primary" data-resolve="approved" data-pid="${item.id}">${item.hasDiff ? "确认推送并建 PR" : "确认发送"}</button>
+                        <button class="btn btn-sm btn-primary" data-resolve="approved" data-pid="${item.id}">${isPr ? "推送并创建 PR" : "确认发送"}</button>
                       </div>
                     </div>`
                   : ""
@@ -2474,7 +2716,7 @@
 
         const thread = $("#thread");
         thread.innerHTML =
-          `<div class="marker">今天 · 永续时间线（历史已归档至 FTS5）</div>` +
+          `<div class="marker">今天</div>` +
           items
             .map((m) => {
               if (m.kind === "digest") {
@@ -2486,19 +2728,21 @@
                 return `
                   <div class="msg-row" id="msg-${m.id}">
                     <div class="msg-meta">
-                      <span class="avatar avatar-lead">总</span>
+                      <span class="avatar avatar-lead">L</span>
                       <span class="msg-name">${m.author}</span>
                       <span class="badge badge-muted">${m.tag}</span>
                       <span class="msg-time">${m.time}</span>
                     </div>
-                    <div class="soft-card">
+                    <div class="soft-card soft-card-digest">
                       <div class="soft-card-head">
-                        <div>
-                          <div class="soft-card-title">今日跨系统事务简报</div>
-                          <div class="soft-card-desc">默认静默入库 · 仅汇总需关注事项</div>
-                        </div>
+                        <div class="soft-card-title">今日跨系统事务简报</div>
                         <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
-                          ${m.sources.map((src) => `<span class="badge badge-muted">${src}</span>`).join("")}
+                          ${m.sources
+                            .map(
+                              (src) =>
+                                `<span class="digest-source-badge" title="${src.label}">${ICONS[src.icon] || ""}<span>${src.count}</span></span>`,
+                            )
+                            .join("")}
                         </div>
                       </div>
                       <div class="soft-card-body">
@@ -2511,15 +2755,18 @@
                               <button class="btn btn-sm btn-ghost" data-ask="展开说说「${sec.topicName}」今天最需要优先处理的事">追问细节</button>
                             </div>
                             <ul class="digest-ul">
-                              ${sec.items.map((it) => `<li>${it}</li>`).join("")}
+                              ${sec.items
+                                .map(
+                                  (it) =>
+                                    `<li><span class="digest-src-icon ${it.urgent ? "urgent" : ""}" title="${it.label}">${ICONS[it.icon] || ""}</span><span>${it.html}</span></li>`,
+                                )
+                                .join("")}
                             </ul>
                           </div>`,
                           )
                           .join("")}
                       </div>
-                      <div class="soft-card-foot">
-                        <span style="font-size:11.5px;color:var(--muted-foreground);">其余 14 条非紧急外部通知已静默归档，随时可在输入框检索</span>
-                      </div>
+                      <div class="soft-card-digest-foot">另有 14 条非紧急动态已归档</div>
                     </div>
                   </div>
                 `;
@@ -2538,7 +2785,7 @@
                 return `
                   <div class="msg-row" id="msg-${m.id}">
                     <div class="msg-meta">
-                      <span class="avatar avatar-lead">总</span>
+                      <span class="avatar avatar-lead">L</span>
                       <span class="msg-name">${m.author}</span>
                       <span class="badge badge-muted">${m.tag}</span>
                       <span class="msg-time">${m.time}</span>
@@ -2587,6 +2834,12 @@
         thread.querySelectorAll("[data-jump-mem]").forEach((b) => {
           b.onclick = () => openMemoriesView(b.dataset.jumpMem);
         });
+        thread.querySelectorAll("[data-pr-title]").forEach((inp) => {
+          inp.oninput = () => {
+            const p = s.pendingItems.find((x) => x.id === inp.dataset.prTitle);
+            if (p) p.prTitle = inp.value;
+          };
+        });
         thread.querySelectorAll("[data-draft]").forEach((ta) => {
           ta.oninput = () => {
             const p = s.pendingItems.find((x) => x.id === ta.dataset.draft);
@@ -2609,7 +2862,7 @@
                 id: "m-done-" + Date.now(),
                 topic: "mall",
                 kind: "lead",
-                author: "总管",
+                author: "Lila",
                 tag: "任务完结",
                 time: "刚刚",
                 content: "工程师已完成任务：分支已推送并创建 <strong>GitHub PR #419</strong>。",
@@ -2631,13 +2884,55 @@
         const pending = s.pendingItems.filter(
           (p) => p.status === "pending" && (state.activeTopic === "all" || p.topic === state.activeTopic),
         );
-        const activeTasks = s.bots.filter((b) => b.taskTitle);
         const artifacts = s.artifacts.filter(
           (a) => state.activeTopic === "all" || a.topic === "all" || a.topic === state.activeTopic,
         );
 
         const body = $("#inspectorBody");
         body.innerHTML = `
+          <div class="insp-group">
+            <div class="insp-group-head">
+              <span>空间团队</span>
+              <button class="tool-btn" style="width:22px;height:22px;" data-team-add="1" title="添加团队成员">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M12 5v14"/></svg>
+              </button>
+            </div>
+            <div class="list-stack" style="gap:4px;">
+              ${s.bots
+                .map(
+                  (b) => `
+                <button
+                  class="team-member-row ${b.taskTitle ? `has-task ${b.tone === "warning" ? "task-warning" : ""}` : ""}"
+                  ${b.taskTitle ? 'data-team-sheet="1"' : `data-team-mention="${b.name}"`}
+                  title="${b.taskTitle ? "点击查看执行轨迹与 Diff" : b.id.startsWith("lead") ? "点击聚焦对话输入框" : `点击 @${b.name}`}"
+                >
+                  <span class="team-member-top">
+                    <span class="list-row-left">
+                      <span class="avatar ${b.id.startsWith("lead") ? "avatar-lead" : ""}">${b.avatar}</span>
+                      <span style="font-size:12.5px;font-weight:500;color:var(--foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.name}</span>
+                    </span>
+                    <span class="list-row-right">
+                      ${b.tone !== "muted" ? `<span class="dot dot-${b.tone}"></span>` : ""}${b.status}
+                    </span>
+                  </span>
+                  ${
+                    b.taskTitle
+                      ? `<span class="team-task-inline">
+                          <span class="team-task-title-row">
+                            <span style="font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.taskTitle}</span>
+                            <span class="team-task-chevron">${ICONS.chevronRight}</span>
+                          </span>
+                          ${b.tone === "info" && b.progress !== null ? `<span class="progress-line" style="margin-top:2px;"><span style="width:${b.progress}%;"></span></span>` : ""}
+                        </span>`
+                      : ""
+                  }
+                </button>
+              `,
+                )
+                .join("")}
+            </div>
+          </div>
+
           <div class="insp-group">
             <div class="insp-group-head">
               <span style="display:inline-flex;align-items:center;gap:6px;">
@@ -2652,11 +2947,11 @@
                     .map(
                       (p) => `
                   <div class="pending-row" data-jump="card-${p.id}">
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      <span class="dot dot-warning"></span>
-                      <span style="font-size:12.5px;font-weight:500;">${p.title}</span>
+                    <div style="display:flex;align-items:flex-start;gap:7px;">
+                      <span class="pending-icon" title="${p.channel}">${ICONS[p.icon] || ICONS.shield}</span>
+                      <span style="font-size:12.5px;font-weight:500;line-height:1.45;overflow-wrap:anywhere;">${p.shortTitle || p.title}</span>
                     </div>
-                    <div style="font-size:11.5px;color:var(--muted-foreground);padding-left:12px;">${p.channel}</div>
+                    <div style="font-size:11.5px;color:var(--muted-foreground);padding-left:25px;">${p.shortMeta || p.target}</div>
                   </div>
                 `,
                     )
@@ -2666,40 +2961,7 @@
 
           <div class="insp-group">
             <div class="insp-group-head">
-              <span>后台任务</span>
-              <span>${activeTasks.length}</span>
-            </div>
-            ${
-              activeTasks.length === 0
-                ? '<div class="empty-hint">当前无后台执行中的任务</div>'
-                : activeTasks
-                    .map(
-                      (b) => `
-                  <div class="bot-item clickable" data-open-sheet="1">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                        <span class="avatar">${b.avatar}</span>
-                        <div style="min-width:0;">
-                          <div style="font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.taskTitle}</div>
-                          <div style="font-size:11.5px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.name} · ${b.taskDesc || b.role}</div>
-                        </div>
-                      </div>
-                      <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted-foreground);white-space:nowrap;">
-                        <span class="dot dot-${b.tone}"></span>${b.status}
-                      </span>
-                    </div>
-                    ${b.progress !== null ? `<div class="progress-line"><div style="width:${b.progress}%;"></div></div>` : ""}
-                  </div>
-                `,
-                    )
-                    .join("")
-            }
-          </div>
-
-          <div class="insp-group">
-            <div class="insp-group-head">
               <span>最近产出</span>
-              <span>${artifacts.length}</span>
             </div>
             ${
               artifacts.length === 0
@@ -2712,7 +2974,7 @@
                       ${ICONS.fileDiff}
                       <span style="min-width:0;display:flex;flex-direction:column;">
                         <span class="list-row-text" style="font-size:12.5px;font-weight:500;color:var(--foreground);">${a.title}</span>
-                        <span style="font-size:11px;color:var(--muted-foreground);">${a.meta}</span>
+                        <span style="font-size:11px;color:var(--muted-foreground);display:inline-flex;gap:5px;">${a.metaHtml || a.meta}</span>
                       </span>
                     </span>
                     ${ICONS.chevronRight}
@@ -2724,15 +2986,42 @@
           </div>
         `;
 
-        body.querySelectorAll("[data-jump]").forEach((c) => {
-          c.onclick = () => document.getElementById(c.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        body.querySelector("[data-team-add]")?.addEventListener("click", () => openAddBotDialog());
+        body.querySelectorAll("[data-team-sheet]").forEach((b) => {
+          b.onclick = () => openSheet();
         });
-        body.querySelectorAll("[data-open-sheet]").forEach((c) => { c.onclick = () => openSheet(); });
+        body.querySelectorAll("[data-team-mention]").forEach((b) => {
+          b.onclick = () => {
+            const name = b.dataset.teamMention;
+            if (state.view !== "chat") {
+              state.view = "chat";
+              renderAll();
+            }
+            const input = $("#composerInput");
+            if (name !== "Lila") {
+              input.value = `@${name} ${input.value.replace(/^@\S+\s*/, "")}`;
+            }
+            input.focus();
+          };
+        });
+        body.querySelectorAll("[data-jump]").forEach((c) => {
+          c.onclick = () => {
+            if (state.view !== "chat") {
+              state.view = "chat";
+              renderAll();
+            }
+            document.getElementById(c.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          };
+        });
         body.querySelectorAll("[data-art-action]").forEach((btn) => {
           btn.onclick = () => {
             const act = btn.dataset.artAction;
             if (act === "sheet") openSheet();
             else if (act.startsWith("jump:")) {
+              if (state.view !== "chat") {
+                state.view = "chat";
+                renderAll();
+              }
               document.getElementById(act.slice(5))?.scrollIntoView({ behavior: "smooth", block: "center" });
             }
           };
@@ -2782,7 +3071,7 @@
                         <strong style="color:var(--foreground);font-weight:500;">${ev.author}</strong>：${ev.body}
                       </div>
                       <div style="display:flex;justify-content:flex-end;padding-left:32px;">
-                        <button class="btn btn-sm btn-ghost" data-feed-ask="帮我跟进这条 ${ev.source} 动态：「${ev.title}」">回对话追问总管</button>
+                        <button class="btn btn-sm btn-ghost" data-feed-ask="帮我跟进这条 ${ev.source} 动态：「${ev.title}」">回对话问 Lila</button>
                       </div>
                     </div>
                   `,
@@ -2983,7 +3272,7 @@
               <div class="settings-section-head">
                 <div>
                   <h2>团队成员</h2>
-                  <p>空间内默认配备 1 位总管负责日常对话与派单，可按需增配专业 Bot 在后台隔离执行任务。</p>
+                  <p>每个空间默认配备 Lila 负责日常对话与调度，可按需增配专业成员在后台隔离执行任务。</p>
                 </div>
                 <button class="btn btn-sm btn-primary" id="ssAddBotBtn">+ 添加成员</button>
               </div>
@@ -2997,7 +3286,7 @@
                       <div style="min-width:0;">
                         <div style="display:flex;align-items:center;gap:7px;">
                           <span style="font-size:13.5px;font-weight:600;">${b.name}</span>
-                          <span class="badge badge-muted">${b.id.startsWith("lead") ? "总管 · 必选" : "专业 Bot"}</span>
+                          <span class="badge badge-muted">${b.id.startsWith("lead") ? "主助手 · 默认" : "专业成员"}</span>
                         </div>
                         <div style="font-size:12px;color:var(--muted-foreground);margin-top:2px;">${b.role}</div>
                       </div>
@@ -3279,8 +3568,8 @@
         $("#sheetSteps").innerHTML = state.drawerSteps
           .map(
             (s) => `
-          <div style="display:flex;align-items:flex-start;gap:10px;font-size:13px;">
-            <span class="dot ${s.done ? "dot-success" : "dot-warning"}" style="margin-top:8px;"></span>
+          <div style="display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.55;">
+            <span class="dot ${s.done ? "dot-success" : "dot-warning"}" style="margin-top:7px;"></span>
             <span style="color:${s.done ? "var(--muted-foreground)" : "var(--foreground)"};font-weight:${s.done ? 400 : 500};">${s.text}</span>
           </div>
         `,
@@ -3288,10 +3577,12 @@
           .join("");
         $("#scrim").classList.add("open");
         $("#sheet").classList.add("open");
+        $("#sheet").setAttribute("aria-hidden", "false");
       }
       function closeSheet() {
         $("#scrim").classList.remove("open");
         $("#sheet").classList.remove("open");
+        $("#sheet").setAttribute("aria-hidden", "true");
       }
 
       function openDialog(html) {
@@ -3344,12 +3635,12 @@
             <strong style="font-size:14.5px;">为「${s.name}」空间添加成员</strong>
             <button class="tool-btn" onclick="closeDialog()">${ICONS.x}</button>
           </div>
-          <p style="font-size:12.5px;color:var(--muted-foreground);margin-top:4px;">专业 Bot 默认静默，接到总管拆单或被 @ 时在隔离上下文中异步干活。</p>
+          <p style="font-size:12.5px;color:var(--muted-foreground);margin-top:4px;">专业成员默认静默，接到 Lila 调度或被 @ 时在隔离上下文中异步干活。</p>
           <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
             ${presets
               .map(
                 (p, idx) => `
-              <button class="pending-row" data-bot-idx="${idx}" style="text-align:left;">
+              <button class="dialog-option" data-bot-idx="${idx}">
                 <div style="display:flex;align-items:center;gap:8px;">
                   <span class="avatar">${p.avatar}</span>
                   <span style="font-size:13px;font-weight:600;">${p.name}</span>
@@ -3390,13 +3681,13 @@
           </div>
           <p style="font-size:12.5px;color:var(--muted-foreground);margin-top:4px;">按上下文边界划分：耦合项目放一起，需保密或隔离的外部领域再新建空间。</p>
           <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
-            <button class="pending-row" data-tpl="客户交付" style="text-align:left;">
+            <button class="dialog-option" data-tpl="客户交付">
               <div style="font-size:13px;font-weight:600;">客户交付</div>
-              <div style="font-size:12px;color:var(--muted-foreground);">预设总管 + 事务专员，隔离外部客户沟通与邮件边界</div>
+              <div style="font-size:12px;color:var(--muted-foreground);">预设 Lila + 事务专员，隔离外部客户沟通与邮件边界</div>
             </button>
-            <button class="pending-row" data-tpl="技术攻坚" style="text-align:left;">
+            <button class="dialog-option" data-tpl="技术攻坚">
               <div style="font-size:13px;font-weight:600;">技术攻坚</div>
-              <div style="font-size:12px;color:var(--muted-foreground);">免打扰模式，预设总管 + 工程师 Bot，聚焦单仓库改造</div>
+              <div style="font-size:12px;color:var(--muted-foreground);">免打扰模式，预设 Lila + 工程师，聚焦单仓库改造</div>
             </button>
           </div>
         `);
@@ -3413,9 +3704,9 @@
               scopes: [],
               events: [],
               schedules: [],
-              bots: [{ id: "lead-" + id, name: "总管", role: "Lead · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "总", progress: null }],
+              bots: [{ id: "lead-" + id, name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null }],
               artifacts: [],
-              messages: [{ id: "m-" + id, topic: "all", kind: "lead", author: "总管", tag: "空间已建立", time: "刚刚", content: `「${name}」空间已创建。可在左侧「数据源」勾选专属范围，或直接开始对话。` }],
+              messages: [{ id: "m-" + id, topic: "all", kind: "lead", author: "Lila", tag: "空间已建立", time: "刚刚", content: `「${name}」空间已创建。可在左侧「数据源」勾选专属范围，或直接开始对话。` }],
               pendingItems: [],
               memories: [],
             });
@@ -3481,7 +3772,7 @@
             id: "l-" + Date.now(),
             topic,
             kind: "lead",
-            author: "总管",
+            author: "Lila",
             tag: isDispatch ? "已异步派单" : "直办回复 · DeepSeek-V3",
             time: "刚刚",
             content: isDispatch
@@ -3513,8 +3804,6 @@
       $("#themeBtn").onclick = () => toggleTheme();
       $("#openCmdBtn").onclick = () => openCmdDialog();
       $("#newSpaceBtn").onclick = () => openNewSpaceDialog();
-      $("#rightAddBotBtn").onclick = () => openAddBotDialog();
-      $("#coreStatusBtn").onclick = () => openAppSettings("appearance");
       $("#gotoGlobalAccountsBtn").onclick = () => openAppSettings("accounts");
       $("#feedSummarizeBtn").onclick = () => {
         state.view = "chat";
@@ -3550,11 +3839,6 @@
         };
       });
 
-      $("#teamChipBtn").onclick = (e) => {
-        e.stopPropagation();
-        state.openPopover = state.openPopover === "team" ? null : "team";
-        renderPopovers();
-      };
       $("#topicSelectBtn").onclick = (e) => {
         e.stopPropagation();
         state.openPopover = state.openPopover === "topic" ? null : "topic";
@@ -3569,10 +3853,10 @@
       $("#steerBtn").onclick = () => {
         const val = $("#steerInput").value.trim();
         if (!val) return;
-        state.drawerSteps.push({ done: false, text: `中途纠偏（Steer）：${val}` });
+        state.drawerSteps.push({ done: false, text: `补充要求：${val}` });
         $("#steerInput").value = "";
         openSheet();
-        toast("纠偏指令已注入工程师 Bot", "info");
+        toast("已发送给工程师", "info");
       };
 
       $("#composerInput").addEventListener("keydown", (e) => {
