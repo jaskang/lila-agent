@@ -40,7 +40,7 @@ export function DigestSection({
         {sections.map((sec) => (
           <div
             key={sec.topic}
-            className="flex flex-col gap-2 rounded-[9px] bg-card-inset px-3.5 py-3"
+            className="flex flex-col gap-2 rounded-xl bg-surface-inset px-3.5 py-3"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12.5px] font-semibold text-foreground">
@@ -68,7 +68,7 @@ export function DigestSection({
                     title={item.label}
                     className={cn(
                       "mt-[3px] inline-flex size-4 shrink-0 items-center justify-center",
-                      item.urgent ? "text-warning" : "text-muted-foreground",
+                      item.urgent ? "text-warning-text" : "text-muted-foreground",
                     )}
                   >
                     <ChannelGlyph icon={item.icon} />
@@ -80,7 +80,7 @@ export function DigestSection({
                       </strong>
                     )}
                     {item.code && (
-                      <code className="mr-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-foreground">
+                      <code className="mr-1 rounded-sm bg-surface-raised px-1.5 py-0.5 font-mono text-[12.5px] text-foreground">
                         {item.code}
                       </code>
                     )}
@@ -94,7 +94,7 @@ export function DigestSection({
         ))}
       </div>
 
-      <div className="pt-2 text-[11.5px] text-muted-foreground">
+      <div className="pt-2 text-[11.5px] text-subtle-foreground">
         另有 {archivedCount} 条非紧急动态已归档
       </div>
     </div>

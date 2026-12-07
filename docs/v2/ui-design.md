@@ -1,45 +1,25 @@
-# UI 设计规范与 shadcn/ui 主题体系（v2）
+# UI 布局结构与组件映射（v2）
 
-本文档定义 Lila v2 桌面端的视觉设计语言、标准 **shadcn/ui（Base UI / `base-nova`）** 主题 Token（含 7 个扩充语义变量）、Tern 式壳内圆角面板布局及**去框化 `ring` 优先**原则。可交互原型见 [prototype.html](./prototype.html)，实际全局样式位于 [index.css](../../packages/app-desktop/src/renderer/src/index.css)。
+> **设计系统权威入口**：颜色、浅/深双模式 OKLCH Token、轮廓阴影、圆角字号与组件视觉配方以仓库根目录 [DESIGN.md](../../DESIGN.md) 为唯一事实来源，实际全局样式位于 [index.css](../../packages/app-desktop/src/renderer/src/index.css)。本文档聚焦信息架构、空间布局结构与 `shadcn/ui（Base UI / base-nova）` 业务组件映射；可交互原型见 [prototype.html](./prototype.html)。
 
 ---
 
-## 1. 视觉定位与核心法则
+## 1. 视觉定位与核心法则（摘要）
 
-- **整体气质**：**Tern 式浅冷灰窗壳内嵌圆角卡片 + 正统 shadcn/ui 极简呼吸感**。
+完整设计原则、Token 阶梯与 Do's / Don'ts 详见 [DESIGN.md](../../DESIGN.md)，摘要如下：
+
+- **整体气质**：**冷静克制的工具感（同源微冷石板 OKLCH）+ Tern 式壳内圆角面板 + 正统 shadcn/ui 呼吸感**。
 - **四条硬性设计法则**：
-  1. **壳内圆角面板（Inset Rounded Panes）**：窗口最外层为浅冷灰/深石板窗壳底（`--sidebar`），顶部标题/空间标签栏自然融于窗壳、零底边线；下方以均匀 `7px` 壳缝隙内嵌三块统一底色（`--background`）的 `10px` 圆角面板（偏窄左侧空间导航 `188px` + 中间主舞台 + 右侧团队与待办动态栏 `306px`），彻底告别满屏直角直线硬切。
-  2. **去框化，优先 `ring` 而非 `border`**：
-     - 禁止在界面内部到处堆砌 `1px` 重边框，禁止“框套框”；
-     - 需要轮廓时统一采用超低透明度 `ring-1`（`box-shadow: 0 0 0 1px var(--border)`，8% 浓度），轻盈不占盒模型且无双线叠加感；
-     - 列表行、徽标、早报分组块、后台 `TraceLine`、任务动态与最近产出均采用**无框 + 柔和底色层次与留白**区分。
-  3. **微冷石板色温（Cool Slate OKLCH）**：中性灰阶带有极克制的冰蓝微调（hue ≈ 248°~252°），主文字采用温润深石板色而非生硬纯黑，右上角工具按钮激活态采用淡 `--info` 柔底，久看不累眼。
+  1. **壳内圆角面板（Inset Rounded Panes）**：窗口最外层为窗壳底（`--sidebar`），顶部标题/空间标签栏自然融于窗壳、零底边线；下方以均匀 `7px` 壳缝隙内嵌三块统一底色（`--background`）的 `10px` 圆角面板（偏窄左侧空间导航 `188px` + 中间主舞台 + 右侧团队与待办动态栏），彻底告别满屏直角直线硬切。
+  2. **去框化，优先 `ring` 而非 `border`**：界面内部禁止堆砌 1px 重边框与“框套框”，轮廓统一采用低透明 `ring` 与极轻投影/深色顶高光（详见 [DESIGN.md §4](../../DESIGN.md#4-borders-elevation-specular--focus)）。
+  3. **浅/深同源微冷石板（Unified Cool Slate）**：浅色与深色共享同一中性色相 `H = 255°`，逐级拉开表面阶梯，杜绝硬编码色值与业务组件中的 `dark:` 颜色补丁（详见 [DESIGN.md §2–§3](../../DESIGN.md#2-color-system--core-shadcn-tokens11-映射)）。
   4. **零 Emoji、统一 Lucide 线性图标**：全站严格使用 1.7px 描边 Lucide 图标，组件零硬编码色值。
 
 ---
 
-## 2. 主题 Token 规范（对齐 `ui.shadcn.com/docs/theming`）
+## 2. 主题 Token 规范（见 [DESIGN.md](../../DESIGN.md)）
 
-基于 Tailwind CSS v4 `@theme inline` 与 OKLCH 色彩空间，完整继承 shadcn/ui 标准变量，并扩充 7 个语义状态 Token：
-
-### 2.1 核心色阶映射（100% 源自 Tailwind CSS v4 内置调色板）
-所有语义变量直接引用 Tailwind v4 内置 `--color-*`（零手写魔术 OKLCH 数值；浅色采用 `slate` 微冷石板，暗色采用中性 `zinc` 系列）：
-- **窗口壳底**：`--sidebar: var(--color-slate-100)`（深色：`zinc-950`）
-- **左 / 中 / 右三块圆角面板（统一底色）**：`--background: var(--color-white)`（深色：`zinc-900`）
-- **独立卡片与浮层**：`--card` / `--popover: var(--color-white)`（深色：`zinc-800`，配 13% 轻 `ring` 与 7% 顶部微光，确保深色下卡片与底色清晰分层）
-- **次级与选中态**：`--muted` / `--secondary: var(--color-slate-100)`、`--accent: var(--color-slate-200)`（深色：`zinc-800` / `zinc-700`）
-- **文字层级**：`--foreground: var(--color-slate-900)`、`--muted-foreground: var(--color-slate-500)`（深色：`zinc-50` / `zinc-400`）
-- **极轻轮廓与聚焦光环**：`--border`（`slate-900` 8%）、`--input`（`slate-900` 12%）、`--ring`（`blue-500` 35%）
-- **语义状态色**：`--info`（`blue-600` / `blue-400`）、`--success`（`emerald-600` / `emerald-400`）、`--warning`（`amber-600` / `amber-400`）、`--destructive`（`red-600` / `red-400`）
-
-### 2.2 扩充语义变量（已注册至 `@theme inline`）
-
-| CSS 变量 | Tailwind `@theme inline` 映射 | 克制使用边界 |
-| :--- | :--- | :--- |
-| `--destructive` / `--destructive-foreground` | `--color-destructive` / `--color-destructive-foreground` | 不可逆删除、错误提示、Diff 删除行 |
-| `--info` / `--info-foreground` | `--color-info` / `--color-info-foreground` | 顶部工具按钮激活柔底、Topic 激活态、进行中进度条、高优联系人微标 |
-| `--success` / `--success-foreground` | `--color-success` / `--color-success-foreground` | 长连接在线点（WhatsApp）、单测通过、已执行完成态、Diff 新增行 |
-| `--warning` / `--warning-foreground` | `--color-warning` / `--color-warning-foreground` | 待我拍板计数微标、阻塞提醒圆点、签字卡轻提示 `ring` |
+标准 shadcn/ui 槽位（`--background`、`--foreground`、`--card`、`--popover`、`--primary`、`--secondary`、`--muted`、`--accent`、`--border`、`--input`、`--ring`、`--sidebar-*`、`--destructive`）与克制扩充语义 Token（`--surface-inset`、`--surface-sunken`、`--surface-raised`、`--surface-user`、`--subtle-foreground` 及四组语义状态配对）的精确 OKLCH 色值、明度层级与同步契约统一维护于 [DESIGN.md](../../DESIGN.md)，不再在本文档重复抄写，避免双源漂移。
 
 ---
 

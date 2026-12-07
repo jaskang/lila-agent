@@ -55,7 +55,7 @@ export function SpaceSettingsView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_color-mix(in_oklch,var(--border)_75%,transparent)]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-semibold tracking-tight">
             「{space.name}」空间设置
@@ -75,8 +75,8 @@ export function SpaceSettingsView() {
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)]">
-        <nav className="flex flex-col gap-0.5 px-2.5 py-3.5 shadow-[inset_-1px_0_0_color-mix(in_oklch,var(--border)_75%,transparent)]">
-          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
+        <nav className="flex flex-col gap-0.5 px-2.5 py-3.5 shadow-[inset_-1px_0_0_var(--border)]">
+          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-subtle-foreground">
             当前空间配置
           </div>
           {tabs.map((t) => {
@@ -88,17 +88,17 @@ export function SpaceSettingsView() {
                 type="button"
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-[7px] text-left text-[13px] transition-colors",
+                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors",
                   active
-                    ? "bg-accent font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-accent/65 hover:text-foreground",
+                    ? "bg-accent font-medium text-accent-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Icon className="size-3.5 shrink-0" />
                   <span className="truncate">{t.label}</span>
                 </span>
-                <span className="text-[11.5px] text-muted-foreground tabular-nums">
+                <span className="text-[11.5px] text-subtle-foreground tabular-nums">
                   {t.count}
                 </span>
               </button>
@@ -133,7 +133,7 @@ export function SpaceSettingsView() {
                     return (
                       <div
                         key={b.id}
-                        className="flex items-center justify-between gap-3.5 rounded-[10px] bg-card-inset px-4 py-3"
+                        className="flex items-center justify-between gap-3.5 rounded-xl bg-surface-inset px-4 py-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span
@@ -141,7 +141,7 @@ export function SpaceSettingsView() {
                               "inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-xs font-semibold",
                               isLead
                                 ? "bg-primary text-primary-foreground"
-                                : "bg-background text-foreground dark:bg-white/10",
+                                : "bg-surface-raised text-foreground",
                             )}
                           >
                             {b.avatar}
@@ -153,7 +153,7 @@ export function SpaceSettingsView() {
                               </span>
                               <Badge
                                 variant="secondary"
-                                className="h-5 rounded-md bg-background/70 px-2 text-[11px] font-medium text-muted-foreground dark:bg-white/6"
+                                className="h-5 rounded-md bg-surface-raised px-2 text-[11px] font-medium text-muted-foreground"
                               >
                                 {isLead ? "主助手 · 默认" : "专业成员"}
                               </Badge>
@@ -200,14 +200,14 @@ export function SpaceSettingsView() {
 
                 <div className="flex flex-col gap-2">
                   {space.schedules.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-muted-foreground">
+                    <div className="py-8 text-center text-xs text-subtle-foreground">
                       当前空间暂未配置定时汇报
                     </div>
                   ) : (
                     space.schedules.map((sc) => (
                       <div
                         key={sc.id}
-                        className="flex items-center justify-between gap-4 rounded-[10px] bg-card-inset px-4 py-3"
+                        className="flex items-center justify-between gap-4 rounded-xl bg-surface-inset px-4 py-3"
                       >
                         <div>
                           <div className="flex items-center gap-2">
@@ -216,7 +216,7 @@ export function SpaceSettingsView() {
                             </span>
                             <Badge
                               variant="secondary"
-                              className="h-5 rounded-md bg-background/70 px-2 text-[11px] font-medium text-muted-foreground dark:bg-white/6"
+                              className="h-5 rounded-md bg-surface-raised px-2 text-[11px] font-medium text-muted-foreground"
                             >
                               {sc.cron}
                             </Badge>
@@ -248,7 +248,7 @@ export function SpaceSettingsView() {
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-[10px] bg-card-inset p-4">
+                <div className="flex flex-col gap-2.5 rounded-xl bg-surface-inset p-4">
                   <div className="text-xs font-medium text-muted-foreground">
                     空间名称
                   </div>
@@ -256,7 +256,7 @@ export function SpaceSettingsView() {
                     <Input
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
-                      className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+                      className="h-8 flex-1 rounded-lg bg-surface-sunken text-[13px]"
                     />
                     <Button
                       size="sm"
@@ -271,12 +271,12 @@ export function SpaceSettingsView() {
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-[10px] bg-card-inset p-4">
+                <div className="flex flex-col gap-2.5 rounded-xl bg-surface-inset p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-semibold text-foreground">
                       空间内主题
                     </span>
-                    <span className="text-[11.5px] text-muted-foreground">
+                    <span className="text-[11.5px] text-subtle-foreground">
                       用于页眉筛选下拉框与早报分组
                     </span>
                   </div>
@@ -286,7 +286,7 @@ export function SpaceSettingsView() {
                       <Badge
                         key={t.id}
                         variant="secondary"
-                        className="h-6 gap-1.5 rounded-md bg-background/80 px-2.5 text-xs font-medium text-muted-foreground dark:bg-white/6"
+                        className="h-6 gap-1.5 rounded-md bg-surface-raised px-2.5 text-xs font-medium text-muted-foreground"
                       >
                         <StatusDot tone={t.dot} />
                         {t.name}
@@ -299,7 +299,7 @@ export function SpaceSettingsView() {
                       value={newTopic}
                       onChange={(e) => setNewTopic(e.target.value)}
                       placeholder="新增主题名，例如：Q1 性能优化…"
-                      className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+                      className="h-8 flex-1 rounded-lg bg-surface-sunken text-[13px]"
                     />
                     <Button
                       variant="secondary"

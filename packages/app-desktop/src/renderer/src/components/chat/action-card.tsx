@@ -40,7 +40,7 @@ export function ActionCard({
     <div
       id={`card-${item.id}`}
       className={cn(
-        "flex flex-col rounded-[13px] bg-card-inset p-1.5 transition-opacity duration-150 dark:bg-zinc-800/75",
+        "flex flex-col rounded-2xl bg-surface-inset p-1.5 transition-opacity duration-150",
         resolved && "opacity-65",
       )}
     >
@@ -52,8 +52,8 @@ export function ActionCard({
             className={cn(
               "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md",
               item.icon === "whatsapp"
-                ? "bg-success/13 text-success"
-                : "bg-foreground/7 text-foreground",
+                ? "bg-success-subtle text-success-text"
+                : "bg-surface-raised text-foreground",
             )}
           >
             <ChannelGlyph icon={item.icon} />
@@ -62,7 +62,7 @@ export function ActionCard({
             {item.title}
           </span>
           {isPr && item.branch && item.baseBranch ? (
-            <span className="inline-flex h-5 items-center rounded bg-foreground/6 px-1.5 font-mono text-[11px] text-muted-foreground">
+            <span className="inline-flex h-5 items-center rounded-sm bg-surface-raised px-1.5 font-mono text-[11px] text-muted-foreground">
               {item.branch} → {item.baseBranch}
             </span>
           ) : (
@@ -77,7 +77,7 @@ export function ActionCard({
       </div>
 
       {/* Pure Inset Surface */}
-      <div className="overflow-hidden rounded-[9px] bg-background shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-shadow focus-within:shadow-[var(--ring-focus)] dark:bg-zinc-900 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+      <div className="overflow-hidden rounded-[9px] bg-surface-sunken shadow-(--ring-sunken) transition-shadow focus-within:shadow-(--ring-focus)">
         {isPr ? (
           <>
             <div className="px-3.5 pt-2.5 pb-1">
@@ -102,7 +102,7 @@ export function ActionCard({
               <button
                 type="button"
                 onClick={onOpenDiff}
-                className="flex w-full items-center justify-between gap-2.5 bg-foreground/[0.03] px-3.5 py-2 text-left text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                className="flex w-full items-center justify-between gap-2.5 bg-muted/60 px-3.5 py-2 text-left text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)] transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
@@ -110,12 +110,12 @@ export function ActionCard({
                     {item.diffFile}
                   </span>
                   {item.diffAdd !== undefined && (
-                    <span className="font-medium text-success tabular-nums">
+                    <span className="font-medium text-success-text tabular-nums">
                       +{item.diffAdd}
                     </span>
                   )}
                   {item.diffDel !== undefined && (
-                    <span className="font-medium text-destructive tabular-nums">
+                    <span className="font-medium text-destructive-text tabular-nums">
                       -{item.diffDel}
                     </span>
                   )}

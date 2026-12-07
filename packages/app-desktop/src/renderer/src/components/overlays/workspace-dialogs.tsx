@@ -156,16 +156,16 @@ export function WorkspaceDialogs() {
                 key={tpl.name}
                 type="button"
                 onClick={() => addBot(tpl)}
-                className="flex flex-col gap-1 rounded-[9px] bg-card-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
+                className="flex flex-col gap-1 rounded-[9px] bg-surface-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
               >
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex size-[22px] items-center justify-center rounded-md bg-background text-[11px] font-semibold text-foreground dark:bg-white/10">
+                  <span className="inline-flex size-[22px] items-center justify-center rounded-md bg-surface-raised text-[11px] font-semibold text-foreground">
                     {tpl.avatar}
                   </span>
                   <span className="text-[13px] font-semibold text-foreground">
                     {tpl.name}
                   </span>
-                  <span className="ml-auto text-[11.5px] text-muted-foreground">
+                  <span className="ml-auto text-[11.5px] text-subtle-foreground">
                     {tpl.role}
                   </span>
                 </div>
@@ -195,7 +195,7 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("客户交付")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-card-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-[9px] bg-surface-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">
                 客户交付
@@ -208,7 +208,7 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("技术攻坚")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-card-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-[9px] bg-surface-inset px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">
                 技术攻坚
@@ -234,18 +234,18 @@ export function WorkspaceDialogs() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="mx-auto my-2 grid size-[168px] grid-cols-9 gap-[3px] rounded-[11px] bg-white p-3 ring-1 ring-border">
+          <div className="mx-auto my-2 grid size-[168px] grid-cols-9 gap-[3px] rounded-xl bg-white p-3 ring-1 ring-border">
             {QR_PATTERN.map((cell, idx) => (
               <span
                 key={idx}
                 className={
-                  cell ? "rounded-[1.5px] bg-slate-900" : "rounded-[1.5px]"
+                  cell ? "rounded-[1.5px] bg-black" : "rounded-[1.5px]"
                 }
               />
             ))}
           </div>
 
-          <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-success">
+          <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-success-text">
             <StatusDot tone="success" />
             <span>已连接设备 iPhone 16 Pro</span>
           </div>

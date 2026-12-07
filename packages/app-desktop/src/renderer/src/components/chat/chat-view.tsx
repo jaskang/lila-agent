@@ -68,7 +68,7 @@ export function ChatView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Main Pane Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_color-mix(in_oklch,var(--border)_75%,transparent)]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <span className="text-[13.5px] font-semibold tracking-tight text-foreground">
           {space.name}
         </span>
@@ -82,7 +82,7 @@ export function ChatView() {
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
                   isFiltered
-                    ? "bg-info/12 text-info"
+                    ? "bg-info-subtle text-info-text"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               />
@@ -108,7 +108,7 @@ export function ChatView() {
                       setTopicOpen(false);
                     }
                   }}
-                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded hover:bg-info/20"
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm hover:bg-info-subtle-hover"
                 >
                   <XIcon className="size-3" />
                 </span>
@@ -124,9 +124,9 @@ export function ChatView() {
           <PopoverContent
             align="end"
             sideOffset={6}
-            className="w-[200px] gap-0.5 rounded-[10px] p-1.5"
+            className="w-[200px] gap-0.5 rounded-xl p-1.5"
           >
-            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-muted-foreground">
+            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-subtle-foreground">
               按主题筛选视图
             </div>
             {space.topics.map((t) => {
@@ -140,10 +140,10 @@ export function ChatView() {
                     setTopicOpen(false);
                   }}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-[7px] text-left text-[13px] transition-colors",
+                    "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-[7px] text-left text-[13px] transition-colors",
                     selected
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent/65 hover:text-foreground",
+                      ? "bg-accent font-medium text-accent-foreground"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -195,7 +195,7 @@ export function ChatView() {
                               {msg.tag}
                             </Badge>
                           </span>
-                          <span className="text-[11.5px] font-normal text-muted-foreground">
+                          <span className="text-[11.5px] font-normal text-subtle-foreground tabular-nums">
                             {msg.time}
                           </span>
                         </MessageHeader>
@@ -231,7 +231,7 @@ export function ChatView() {
                               {msg.content}
                             </BubbleContent>
                           </Bubble>
-                          <MessageFooter className="px-0.5 text-[11px] font-normal">
+                          <MessageFooter className="px-0.5 text-[11px] font-normal text-subtle-foreground tabular-nums">
                             {msg.time}
                           </MessageFooter>
                         </MessageContent>
@@ -259,7 +259,7 @@ export function ChatView() {
                               {msg.tag}
                             </Badge>
                           </span>
-                          <span className="text-[11.5px] font-normal text-muted-foreground">
+                          <span className="text-[11.5px] font-normal text-subtle-foreground tabular-nums">
                             {msg.time}
                           </span>
                         </MessageHeader>
@@ -292,7 +292,7 @@ export function ChatView() {
                                         {msg.trace.desc}
                                       </TraceDescription>
                                     </span>
-                                    <TraceIcon>
+                                    <TraceIcon className="text-subtle-foreground">
                                       <ChevronRightIcon className="size-3.5" />
                                     </TraceIcon>
                                   </TraceLine>
@@ -311,7 +311,7 @@ export function ChatView() {
                                   <span className="truncate">
                                     {msg.memoryNote.text}
                                   </span>
-                                  <span className="shrink-0 font-medium text-info">
+                                  <span className="shrink-0 font-medium text-info-text">
                                     查看 / 编辑
                                   </span>
                                 </button>

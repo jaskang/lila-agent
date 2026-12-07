@@ -53,10 +53,10 @@ export function LeftNav() {
               onClick={() => setView(item.id)}
               title={item.label}
               className={cn(
-                "lila-nav-btn relative flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-[7px] text-left text-[13px] transition-colors active:scale-[0.98]",
+                "lila-nav-btn relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors active:scale-[0.98]",
                 active
-                  ? "bg-accent font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-accent/65 hover:text-foreground",
+                  ? "bg-accent font-medium text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             />
           }
@@ -66,7 +66,7 @@ export function LeftNav() {
             <span className="lila-nav-hide-rail truncate">{item.label}</span>
           </span>
           {item.count !== undefined && (
-            <span className="lila-nav-hide-rail shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
+            <span className="lila-nav-hide-rail shrink-0 text-[11.5px] text-subtle-foreground tabular-nums">
               {item.count}
             </span>
           )}

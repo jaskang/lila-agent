@@ -28,7 +28,7 @@ export function MemoriesView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_color-mix(in_oklch,var(--border)_75%,transparent)]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-semibold tracking-tight">
             「{space.name}」空间记忆
@@ -53,12 +53,12 @@ export function MemoriesView() {
             value={memorySearch}
             onChange={(e) => setMemorySearch(e.target.value)}
             placeholder="搜索空间记忆标题、分类或正文…"
-            className="h-8 rounded-lg bg-muted/80 text-[13px]"
+            className="h-8 rounded-lg bg-surface-inset text-[13px]"
           />
 
           <div className="flex flex-col gap-2.5">
             {filtered.length === 0 ? (
-              <div className="py-10 text-center text-xs text-muted-foreground">
+              <div className="py-10 text-center text-xs text-subtle-foreground">
                 未找到匹配的空间记忆条目
               </div>
             ) : (
@@ -67,7 +67,7 @@ export function MemoriesView() {
                 return (
                   <div
                     key={mem.id}
-                    className="flex flex-col gap-2 rounded-[10px] bg-card-inset px-4 py-3"
+                    className="flex flex-col gap-2 rounded-xl bg-surface-inset px-4 py-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex flex-wrap items-center gap-1.5">
@@ -79,8 +79,8 @@ export function MemoriesView() {
                           className={cn(
                             "h-5 rounded-md px-2 text-[11px] font-medium",
                             mem.tone === "info"
-                              ? "bg-info/12 text-info"
-                              : "bg-background/70 text-muted-foreground dark:bg-white/6",
+                              ? "bg-info-subtle text-info-text"
+                              : "bg-surface-raised text-muted-foreground",
                           )}
                         >
                           {mem.catLabel}
@@ -88,7 +88,7 @@ export function MemoriesView() {
                         {mem.pinned && (
                           <Badge
                             variant="secondary"
-                            className="h-5 rounded-md bg-info/12 px-2 text-[11px] font-medium text-info"
+                            className="h-5 rounded-md bg-info-subtle px-2 text-[11px] font-medium text-info-text"
                           >
                             置顶优先
                           </Badge>
@@ -102,7 +102,7 @@ export function MemoriesView() {
                           className={cn(
                             "size-6 rounded-md",
                             mem.pinned
-                              ? "text-info hover:text-info"
+                              ? "text-info-text hover:text-info-text"
                               : "text-muted-foreground",
                           )}
                           title={mem.pinned ? "取消置顶" : "置顶"}
@@ -128,7 +128,7 @@ export function MemoriesView() {
                         rows={3}
                         defaultValue={mem.content}
                         onBlur={(e) => saveMemory(mem.id, e.target.value)}
-                        className="rounded-lg bg-background text-[13px] leading-relaxed"
+                        className="rounded-lg bg-surface-sunken text-[13px] leading-relaxed"
                       />
                     ) : (
                       <button

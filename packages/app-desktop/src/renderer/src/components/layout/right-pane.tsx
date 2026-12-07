@@ -77,8 +77,8 @@ export function RightPane() {
                     "group flex w-full flex-col gap-1.5 rounded-lg text-left transition-colors active:scale-[0.99]",
                     hasTask
                       ? isWarning
-                        ? "bg-surface-warning px-2.5 py-2 hover:bg-surface-warning-hover"
-                        : "bg-card-inset px-2.5 py-2 hover:bg-accent"
+                        ? "bg-warning-subtle px-2.5 py-2 hover:bg-warning-subtle-hover"
+                        : "bg-surface-inset px-2.5 py-2 hover:bg-accent"
                       : "px-2 py-[7px] hover:bg-muted",
                   )}
                 >
@@ -90,7 +90,7 @@ export function RightPane() {
                           isLead
                             ? "bg-primary text-primary-foreground"
                             : hasTask
-                              ? "bg-background text-foreground dark:bg-white/10"
+                              ? "bg-surface-raised text-foreground"
                               : "bg-muted text-foreground",
                         )}
                       >
@@ -112,7 +112,7 @@ export function RightPane() {
                         <span className="truncate text-[12px] text-muted-foreground">
                           {bot.taskTitle}
                         </span>
-                        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/65 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
+                        <ChevronRightIcon className="size-3.5 shrink-0 text-subtle-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
                       </div>
                       {bot.tone === "info" && bot.progress !== null && (
                         <span className="mt-0.5 block h-[3px] w-full overflow-hidden rounded-full bg-foreground/8">
@@ -138,7 +138,7 @@ export function RightPane() {
               {pending.length > 0 && (
                 <Badge
                   variant="secondary"
-                  className="h-5 rounded-md bg-warning/16 px-1.5 text-[11px] font-medium text-warning-foreground dark:text-warning"
+                  className="h-5 rounded-md bg-warning-subtle px-1.5 text-[11px] font-medium text-warning-text tabular-nums"
                 >
                   {pending.length}
                 </Badge>
@@ -147,7 +147,7 @@ export function RightPane() {
           </div>
 
           {pending.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+            <div className="px-2 py-3 text-center text-xs text-subtle-foreground">
               暂无待拍板事项
             </div>
           ) : (
@@ -157,12 +157,12 @@ export function RightPane() {
                   key={item.id}
                   type="button"
                   onClick={() => jumpToElement(`card-${item.id}`)}
-                  className="flex w-full flex-col gap-0.5 rounded-[9px] bg-surface-warning px-2.5 py-[9px] text-left transition-colors hover:bg-surface-warning-hover active:scale-[0.99]"
+                  className="flex w-full flex-col gap-0.5 rounded-[9px] bg-warning-subtle px-2.5 py-[9px] text-left transition-colors hover:bg-warning-subtle-hover active:scale-[0.99]"
                 >
                   <div className="flex items-start gap-1.5">
                     <span
                       title={item.channel}
-                      className="mt-px inline-flex size-[18px] shrink-0 items-center justify-center text-warning-foreground/70 dark:text-warning"
+                      className="mt-px inline-flex size-[18px] shrink-0 items-center justify-center text-warning-text"
                     >
                       <ChannelGlyph icon={item.icon} />
                     </span>
@@ -186,7 +186,7 @@ export function RightPane() {
           </div>
 
           {artifacts.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+            <div className="px-2 py-3 text-center text-xs text-subtle-foreground">
               任务产出与简报将在此呈现
             </div>
           ) : (
@@ -202,7 +202,7 @@ export function RightPane() {
                       jumpToElement(art.action.slice(5));
                     }
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-[0.99]"
+                  className="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-[0.99]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <FileDiffIcon className="size-3.5 shrink-0" />
@@ -213,8 +213,8 @@ export function RightPane() {
                       <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
                         {art.diffAdd !== undefined && art.diffDel !== undefined ? (
                           <>
-                            <span className="text-success">+{art.diffAdd}</span>
-                            <span className="text-destructive">-{art.diffDel}</span>
+                            <span className="text-success-text">+{art.diffAdd}</span>
+                            <span className="text-destructive-text">-{art.diffDel}</span>
                           </>
                         ) : (
                           art.meta
@@ -222,7 +222,7 @@ export function RightPane() {
                       </span>
                     </span>
                   </span>
-                  <ChevronRightIcon className="size-3.5 shrink-0 opacity-65" />
+                  <ChevronRightIcon className="size-3.5 shrink-0 text-subtle-foreground transition-colors group-hover:text-foreground" />
                 </button>
               ))}
             </div>

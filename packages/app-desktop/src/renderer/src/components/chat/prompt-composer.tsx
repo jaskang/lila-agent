@@ -44,7 +44,7 @@ export function PromptComposer() {
   return (
     <div className="shrink-0 px-6 pt-2.5 pb-4">
       <div className="mx-auto max-w-[700px]">
-        <InputGroup className="lila-composer-ring h-auto flex-col items-stretch rounded-[14px] border-0 bg-transparent dark:bg-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+        <InputGroup className="lila-composer-ring h-auto flex-col items-stretch rounded-2xl border-0 bg-card dark:bg-card has-[[data-slot=input-group-control]:focus-visible]:ring-0">
           <InputGroupTextarea
             ref={textareaRef}
             rows={1}
@@ -57,7 +57,7 @@ export function PromptComposer() {
               }
             }}
             placeholder="和 Lila 对话，或 @成员 交代任务…"
-            className="min-h-[44px] max-h-[132px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground"
+            className="min-h-[44px] max-h-[132px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-subtle-foreground"
           />
 
           <InputGroupAddon
@@ -73,7 +73,7 @@ export function PromptComposer() {
                     type="button"
                     variant="ghost"
                     size="xs"
-                    className="h-[26px] gap-1.5 rounded-[7px] px-2 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="h-[26px] gap-1.5 rounded-[7px] px-2 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
                     onClick={() => fillComposer(item.fill)}
                   >
                     <Icon className="size-3.5" />

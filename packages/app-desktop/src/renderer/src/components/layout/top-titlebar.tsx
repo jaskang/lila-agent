@@ -49,8 +49,8 @@ export function TopTitlebar() {
                 variant="ghost"
                 size="icon-sm"
                 className={cn(
-                  "app-no-drag size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-                  !leftClosed && "bg-info/14 text-info hover:bg-info/20 hover:text-info",
+                  "app-no-drag size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                  !leftClosed && "text-foreground",
                 )}
                 onClick={toggleLeft}
                 aria-label="展开或收起左侧导航栏"
