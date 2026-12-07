@@ -53,7 +53,7 @@ export function MemoriesView() {
             value={memorySearch}
             onChange={(e) => setMemorySearch(e.target.value)}
             placeholder="搜索空间记忆标题、分类或正文…"
-            className="h-8 rounded-lg bg-muted/60 text-[13px]"
+            className="h-8 rounded-lg bg-surface text-[13px]"
           />
 
           <div className="flex flex-col gap-2.5">
@@ -67,7 +67,7 @@ export function MemoriesView() {
                 return (
                   <div
                     key={mem.id}
-                    className="flex flex-col gap-2 rounded-xl bg-muted/60 px-4 py-3"
+                    className="flex flex-col gap-2 rounded-xl bg-surface px-4 py-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex flex-wrap items-center gap-1.5">

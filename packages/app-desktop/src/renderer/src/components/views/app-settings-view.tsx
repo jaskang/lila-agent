@@ -110,7 +110,7 @@ export function AppSettingsView() {
                   {connectors.map((c) => (
                     <div
                       key={c.id}
-                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-muted/60 p-4"
+                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface p-4"
                     >
                       <div className="flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -190,7 +190,7 @@ export function AppSettingsView() {
                   {modelProfiles.map((p) => (
                     <div
                       key={p.label}
-                      className="flex items-center justify-between gap-3.5 rounded-xl bg-muted/60 px-4 py-3"
+                      className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
                     >
                       <div>
                         <div className="text-[13.5px] font-medium text-foreground">
@@ -223,7 +223,7 @@ export function AppSettingsView() {
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-3 rounded-xl bg-muted/60 p-4">
+                <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-sm font-semibold text-foreground">
@@ -262,7 +262,7 @@ export function AppSettingsView() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 rounded-xl bg-muted/60 px-4 py-3">
+                <div className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3">
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
                       <StatusDot

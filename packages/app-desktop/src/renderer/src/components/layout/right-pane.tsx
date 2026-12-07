@@ -78,7 +78,7 @@ export function RightPane() {
                     hasTask
                       ? isWarning
                         ? "bg-warning/10 px-2.5 py-2 hover:bg-warning/15"
-                        : "bg-muted/60 px-2.5 py-2 hover:bg-accent"
+                        : "bg-surface px-2.5 py-2 hover:bg-accent"
                       : "px-2 py-[7px] hover:bg-muted",
                   )}
                 >

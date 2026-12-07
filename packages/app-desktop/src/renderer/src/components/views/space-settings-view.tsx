@@ -133,7 +133,7 @@ export function SpaceSettingsView() {
                     return (
                       <div
                         key={b.id}
-                        className="flex items-center justify-between gap-3.5 rounded-xl bg-muted/60 px-4 py-3"
+                        className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span
@@ -207,7 +207,7 @@ export function SpaceSettingsView() {
                     space.schedules.map((sc) => (
                       <div
                         key={sc.id}
-                        className="flex items-center justify-between gap-4 rounded-xl bg-muted/60 px-4 py-3"
+                        className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3"
                       >
                         <div>
                           <div className="flex items-center gap-2">
@@ -248,7 +248,7 @@ export function SpaceSettingsView() {
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-xl bg-muted/60 p-4">
+                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
                   <div className="text-xs font-medium text-muted-foreground">
                     空间名称
                   </div>
@@ -271,7 +271,7 @@ export function SpaceSettingsView() {
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-xl bg-muted/60 p-4">
+                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-semibold text-foreground">
                       空间内主题

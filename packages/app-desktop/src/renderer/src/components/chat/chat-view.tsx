@@ -277,7 +277,7 @@ export function ChatView() {
                                 <button
                                   type="button"
                                   onClick={() => setSheetOpen(true)}
-                                  className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-accent"
+                                  className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-surface px-3 py-2 text-left transition-colors hover:bg-accent"
                                 >
                                   <TraceLine className="w-full justify-between text-[13px]">
                                     <span className="flex min-w-0 items-center gap-2">
@@ -305,7 +305,7 @@ export function ChatView() {
                                   onClick={() =>
                                     openMemoriesView(msg.memoryNote!.memoryId)
                                   }
-                                  className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[7px] bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                  className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[7px] bg-surface px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                                 >
                                   <SparklesIcon className="size-3 shrink-0" />
                                   <span className="truncate">

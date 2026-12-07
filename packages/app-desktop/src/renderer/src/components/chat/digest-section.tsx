@@ -40,7 +40,7 @@ export function DigestSection({
         {sections.map((sec) => (
           <div
             key={sec.topic}
-            className="flex flex-col gap-2 rounded-xl bg-muted/60 px-3.5 py-3"
+            className="flex flex-col gap-2 rounded-xl bg-surface px-3.5 py-3"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12.5px] font-semibold text-foreground">

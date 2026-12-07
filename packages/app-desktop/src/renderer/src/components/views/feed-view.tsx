@@ -75,7 +75,7 @@ export function FeedView() {
               filtered.map((ev) => (
                 <div
                   key={ev.id}
-                  className="flex flex-col gap-1.5 rounded-xl bg-muted/60 px-4 py-3"
+                  className="flex flex-col gap-1.5 rounded-xl bg-surface px-4 py-3"
                 >
                   <div className="flex items-center justify-between gap-2.5">
                     <div className="flex min-w-0 items-center gap-2">

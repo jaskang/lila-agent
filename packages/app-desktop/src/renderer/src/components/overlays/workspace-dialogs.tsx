@@ -156,7 +156,7 @@ export function WorkspaceDialogs() {
                 key={tpl.name}
                 type="button"
                 onClick={() => addBot(tpl)}
-                className="flex flex-col gap-1 rounded-[9px] bg-muted/60 px-3 py-2.5 text-left transition-colors hover:bg-accent"
+                className="flex flex-col gap-1 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
               >
                 <div className="flex items-center gap-2">
                   <span className="inline-flex size-[22px] items-center justify-center rounded-md bg-background text-[11px] font-semibold text-foreground ring-1 ring-border">
@@ -195,7 +195,7 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("客户交付")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-muted/60 px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">
                 客户交付
@@ -208,7 +208,7 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("技术攻坚")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-muted/60 px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">
                 技术攻坚

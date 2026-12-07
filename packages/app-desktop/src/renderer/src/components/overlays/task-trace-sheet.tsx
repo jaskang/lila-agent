@@ -119,7 +119,7 @@ export function TaskTraceSheet() {
               size="sm"
               className="rounded-lg bg-background"
             >
-              <CodeBlockHeader className="bg-muted/60 px-3 py-2">
+              <CodeBlockHeader className="bg-surface px-3 py-2">
                 <CodeBlockTitle className="font-mono text-[11.5px] font-normal text-muted-foreground">
                   src/auth/token-refresh.ts
                 </CodeBlockTitle>
@@ -142,7 +142,7 @@ export function TaskTraceSheet() {
           </div>
         </div>
 
-        <SheetFooter className="flex-row items-center gap-2 bg-muted/60 px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
+        <SheetFooter className="flex-row items-center gap-2 bg-surface px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
           <Input
             value={steerText}
             onChange={(e) => setSteerText(e.target.value)}

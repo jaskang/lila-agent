@@ -40,7 +40,7 @@ export function ActionCard({
     <div
       id={`card-${item.id}`}
       className={cn(
-        "flex flex-col rounded-2xl bg-muted/60 p-1.5 transition-opacity duration-150",
+        "flex flex-col rounded-2xl bg-surface p-1.5 transition-opacity duration-150",
         resolved && "opacity-65",
       )}
     >
@@ -102,7 +102,7 @@ export function ActionCard({
               <button
                 type="button"
                 onClick={onOpenDiff}
-                className="flex w-full items-center justify-between gap-2.5 border-t border-border bg-muted/50 px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex w-full items-center justify-between gap-2.5 border-t border-border bg-surface px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
