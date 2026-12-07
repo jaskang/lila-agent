@@ -66,7 +66,7 @@ export function LeftNav() {
             <span className="lila-nav-hide-rail truncate">{item.label}</span>
           </span>
           {item.count !== undefined && (
-            <span className="lila-nav-hide-rail shrink-0 text-[11.5px] text-subtle-foreground tabular-nums">
+            <span className="lila-nav-hide-rail shrink-0 text-[11.5px] text-muted-foreground/75 tabular-nums">
               {item.count}
             </span>
           )}

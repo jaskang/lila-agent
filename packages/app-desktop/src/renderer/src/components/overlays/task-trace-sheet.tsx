@@ -64,11 +64,11 @@ export function TaskTraceSheet() {
     <Sheet open={open} onOpenChange={setSheetOpen}>
       <SheetContent
         side="right"
-        className="w-full gap-0 border-l-0 bg-popover p-0 sm:max-w-[520px]"
+        className="w-full gap-0 bg-popover p-0 sm:max-w-[520px]"
       >
         <SheetHeader className="gap-1 px-5 py-4 shadow-[inset_0_-1px_0_var(--border)]">
           <div className="flex items-center gap-2 pr-8">
-            <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-surface-raised text-[11px] font-semibold text-foreground">
+            <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-semibold text-foreground">
               工
             </span>
             <SheetTitle className="text-sm font-semibold">
@@ -117,15 +117,15 @@ export function TaskTraceSheet() {
             </div>
             <CodeBlock
               size="sm"
-              className="rounded-lg border-0 bg-surface-sunken shadow-(--ring-control)"
+              className="rounded-lg bg-background"
             >
-              <CodeBlockHeader className="bg-surface-inset px-3 py-2">
+              <CodeBlockHeader className="bg-muted/60 px-3 py-2">
                 <CodeBlockTitle className="font-mono text-[11.5px] font-normal text-muted-foreground">
                   src/auth/token-refresh.ts
                 </CodeBlockTitle>
                 <span className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
-                  <span className="text-success-text">+4</span>
-                  <span className="text-destructive-text">-2</span>
+                  <span className="text-success-foreground">+4</span>
+                  <span className="text-destructive-foreground">-2</span>
                 </span>
                 <CodeBlockActions className="static m-0 opacity-100">
                   <CodeBlockCopyButton value={DIFF_COPY_TEXT} />
@@ -142,7 +142,7 @@ export function TaskTraceSheet() {
           </div>
         </div>
 
-        <SheetFooter className="flex-row items-center gap-2 bg-surface-inset px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
+        <SheetFooter className="flex-row items-center gap-2 bg-muted/60 px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
           <Input
             value={steerText}
             onChange={(e) => setSteerText(e.target.value)}
@@ -153,7 +153,7 @@ export function TaskTraceSheet() {
               }
             }}
             placeholder="给工程师补充要求…"
-            className="h-8 flex-1 rounded-lg bg-surface-sunken text-[13px]"
+            className="h-8 flex-1 rounded-lg bg-background text-[13px]"
           />
           <Button
             size="sm"

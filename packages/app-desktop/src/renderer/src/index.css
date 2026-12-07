@@ -151,7 +151,125 @@
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground;
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
   }
+  body {
+    @apply bg-sidebar text-foreground antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+}
+
+/* Electron macOS draggable titlebar helpers */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Tern inset pane grid + responsive 52px icon rail at <= 1120px */
+.lila-panes-grid {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr) 256px;
+  gap: 7px;
+  transition: grid-template-columns 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.lila-panes-grid.left-closed {
+  grid-template-columns: 0px minmax(0, 1fr) 256px;
+}
+.lila-panes-grid.subview {
+  grid-template-columns: 188px minmax(0, 1fr);
+}
+.lila-panes-grid.left-closed.subview {
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+.lila-panes-grid.left-closed .lila-left-pane {
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+.lila-panes-grid.subview .lila-right-pane {
+  display: none;
+}
+
+.lila-left-slot {
+  width: 188px;
+  transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.lila-left-slot.left-closed {
+  width: 120px;
+}
+
+@media (max-width: 1120px) {
+  .lila-left-slot,
+  .lila-left-slot.left-closed {
+    width: auto;
+  }
+  .lila-panes-grid {
+    grid-template-columns: 52px minmax(0, 1fr) 256px;
+  }
+  .lila-panes-grid.subview {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .lila-left-pane .lila-nav-hide-rail {
+    display: none;
+  }
+  .lila-left-pane .lila-nav-section {
+    padding: 8px 6px;
+    align-items: center;
+    gap: 4px;
+  }
+  .lila-left-pane .lila-nav-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 9px;
+  }
+  .lila-left-pane .lila-nav-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+  .lila-left-pane .lila-nav-dot-rail {
+    display: block;
+  }
+}
+
+.lila-pane {
+  border-radius: 10px;
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.lila-composer-ring {
+  box-shadow: 0 0 0 1px var(--input);
+}
+.lila-composer-ring:focus-within {
+  box-shadow:
+    0 0 0 1px var(--ring),
+    0 0 0 3px color-mix(in oklch, var(--ring) 35%, transparent);
+}
+
+/* Thin subtle scrollbars (consistent across light & dark modes) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 22%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--muted-foreground) 22%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
 }

@@ -52,7 +52,7 @@ export function FeedView() {
                     className={cn(
                       "h-[26px] rounded-md px-2.5 text-xs font-medium transition-colors",
                       active
-                        ? "bg-info-subtle text-info-text"
+                        ? "bg-info/10 text-info-foreground"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
@@ -61,25 +61,25 @@ export function FeedView() {
                 );
               })}
             </div>
-            <span className="text-xs text-subtle-foreground">
+            <span className="text-xs text-muted-foreground/75">
               所有外部消息默认静默归档，仅高优规则实时穿透提醒
             </span>
           </div>
 
           <div className="flex flex-col gap-2.5">
             {filtered.length === 0 ? (
-              <div className="py-10 text-center text-xs text-subtle-foreground">
+              <div className="py-10 text-center text-xs text-muted-foreground/75">
                 暂无已采集的外部动态
               </div>
             ) : (
               filtered.map((ev) => (
                 <div
                   key={ev.id}
-                  className="flex flex-col gap-1.5 rounded-xl bg-surface-inset px-4 py-3"
+                  className="flex flex-col gap-1.5 rounded-xl bg-muted/60 px-4 py-3"
                 >
                   <div className="flex items-center justify-between gap-2.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-raised text-foreground">
+                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
                         <ChannelGlyph icon={ev.icon} />
                       </span>
                       <span className="truncate text-[13px] font-semibold text-foreground">
@@ -88,26 +88,26 @@ export function FeedView() {
                       {ev.urgent ? (
                         <Badge
                           variant="secondary"
-                          className="h-5 rounded-md bg-warning-subtle px-1.5 text-[11px] font-medium text-warning-text"
+                          className="h-5 rounded-md bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground"
                         >
                           高优穿透
                         </Badge>
                       ) : (
                         <Badge
                           variant="secondary"
-                          className="h-5 rounded-md bg-surface-raised px-1.5 text-[11px] font-medium text-muted-foreground"
+                          className="h-5 rounded-md bg-background px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
                         >
                           静默入库
                         </Badge>
                       )}
                       <Badge
                         variant="secondary"
-                        className="h-5 rounded-md bg-info-subtle px-1.5 text-[11px] font-medium text-info-text"
+                        className="h-5 rounded-md bg-info/10 px-1.5 text-[11px] font-medium text-info-foreground"
                       >
                         {ev.topicName}
                       </Badge>
                     </div>
-                    <span className="shrink-0 text-[11.5px] text-subtle-foreground tabular-nums">
+                    <span className="shrink-0 text-[11.5px] text-muted-foreground/75 tabular-nums">
                       {ev.source} · {ev.time}
                     </span>
                   </div>

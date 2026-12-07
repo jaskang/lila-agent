@@ -79,8 +79,8 @@ export function TopTitlebar() {
                 className={cn(
                   "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
                   active
-                    ? "bg-card text-foreground shadow-[var(--ring-pane)]"
-                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                    ? "bg-card text-card-foreground ring-1 ring-border shadow-2xs"
+                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
                 {space.icon === "user" ? (

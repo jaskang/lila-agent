@@ -39,17 +39,17 @@ export function ScopesView() {
 
           <div className="flex flex-col gap-2">
             {space.scopes.length === 0 ? (
-              <div className="py-10 text-center text-xs text-subtle-foreground">
+              <div className="py-10 text-center text-xs text-muted-foreground/75">
                 暂未绑定数据源，请先在应用设置中授权外部账号后勾选
               </div>
             ) : (
               space.scopes.map((sc) => (
                 <div
                   key={sc.id}
-                  className="flex items-center justify-between gap-3.5 rounded-xl bg-surface-inset px-4 py-3"
+                  className="flex items-center justify-between gap-3.5 rounded-xl bg-muted/60 px-4 py-3"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-surface-raised text-foreground">
+                    <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
                       <ChannelGlyph icon={sc.icon} />
                     </span>
                     <div className="min-w-0">

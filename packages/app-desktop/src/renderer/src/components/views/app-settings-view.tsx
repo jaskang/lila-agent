@@ -63,7 +63,7 @@ export function AppSettingsView() {
 
       <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)]">
         <nav className="flex flex-col gap-0.5 px-2.5 py-3.5 shadow-[inset_-1px_0_0_var(--border)]">
-          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-subtle-foreground">
+          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground/75">
             全局应用配置
           </div>
           {tabs.map((t) => {
@@ -85,7 +85,7 @@ export function AppSettingsView() {
                   <Icon className="size-3.5 shrink-0" />
                   <span className="truncate">{t.label}</span>
                 </span>
-                <span className="text-[11.5px] text-subtle-foreground">
+                <span className="text-[11.5px] text-muted-foreground/75">
                   {t.meta}
                 </span>
               </button>
@@ -110,12 +110,12 @@ export function AppSettingsView() {
                   {connectors.map((c) => (
                     <div
                       key={c.id}
-                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface-inset p-4"
+                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-muted/60 p-4"
                     >
                       <div className="flex flex-col gap-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
-                            <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-surface-raised text-foreground">
+                            <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
                               <ChannelGlyph icon={c.icon} />
                             </span>
                             <div>
@@ -132,10 +132,10 @@ export function AppSettingsView() {
                             className={cn(
                               "h-5 rounded-md px-2 text-[11px] font-medium",
                               c.tone === "success"
-                                ? "bg-success-subtle text-success-text"
+                                ? "bg-success/10 text-success-foreground"
                                 : c.tone === "info"
-                                  ? "bg-info-subtle text-info-text"
-                                  : "bg-surface-raised text-muted-foreground",
+                                  ? "bg-info/10 text-info-foreground"
+                                  : "bg-background text-muted-foreground ring-1 ring-border",
                             )}
                           >
                             {c.statusLabel}
@@ -147,7 +147,7 @@ export function AppSettingsView() {
                       </div>
 
                       <div className="flex items-center justify-between">
-                        <span className="text-[11.5px] text-subtle-foreground">
+                        <span className="text-[11.5px] text-muted-foreground/75">
                           钥匙串加密
                         </span>
                         {c.id === "whatsapp" ? (
@@ -190,7 +190,7 @@ export function AppSettingsView() {
                   {modelProfiles.map((p) => (
                     <div
                       key={p.label}
-                      className="flex items-center justify-between gap-3.5 rounded-xl bg-surface-inset px-4 py-3"
+                      className="flex items-center justify-between gap-3.5 rounded-xl bg-muted/60 px-4 py-3"
                     >
                       <div>
                         <div className="text-[13.5px] font-medium text-foreground">
@@ -202,7 +202,7 @@ export function AppSettingsView() {
                       </div>
                       <Badge
                         variant="secondary"
-                        className="h-5 rounded-md bg-surface-raised px-2 text-[11px] font-medium text-muted-foreground"
+                        className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
                       >
                         {p.model}
                       </Badge>
@@ -219,28 +219,28 @@ export function AppSettingsView() {
                     外观、主题与常驻 Core
                   </h2>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    同源微冷石板 OKLCH 主题体系（对齐 DESIGN.md 与 shadcn/ui Token），本地单机 SQLite + FTS5 持久化。
+                    严格基于 shadcn/ui 标准主题与已批准语义扩展色（对齐 DESIGN.md），本地单机 SQLite + FTS5 持久化。
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-3 rounded-xl bg-surface-inset p-4">
+                <div className="flex flex-col gap-3 rounded-xl bg-muted/60 p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-sm font-semibold text-foreground">
                         外观主题
                       </div>
                       <div className="text-[12.5px] text-muted-foreground">
-                        浅/深同源微冷石板 OKLCH 阶梯表面
+                        shadcn/ui 标准浅色 / 深色双模式主题
                       </div>
                     </div>
-                    <div className="inline-flex items-center gap-1 rounded-lg bg-surface-sunken p-0.5 shadow-(--ring-sunken)">
+                    <div className="inline-flex items-center gap-1 rounded-lg bg-background p-0.5 ring-1 ring-border">
                       <button
                         type="button"
                         onClick={() => setDark(false)}
                         className={cn(
                           "h-[26px] rounded-md px-3 text-xs font-medium transition-colors",
                           !dark
-                            ? "bg-surface-raised text-foreground shadow-(--ring-pane)"
+                            ? "bg-accent text-accent-foreground"
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -252,7 +252,7 @@ export function AppSettingsView() {
                         className={cn(
                           "h-[26px] rounded-md px-3 text-xs font-medium transition-colors",
                           dark
-                            ? "bg-surface-raised text-foreground shadow-(--ring-pane)"
+                            ? "bg-accent text-accent-foreground"
                             : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -262,7 +262,7 @@ export function AppSettingsView() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 rounded-xl bg-surface-inset px-4 py-3">
+                <div className="flex items-center justify-between gap-4 rounded-xl bg-muted/60 px-4 py-3">
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
                       <StatusDot
@@ -279,8 +279,8 @@ export function AppSettingsView() {
                     className={cn(
                       "h-5 rounded-md px-2 text-[11px] font-medium",
                       coreStatus === "connected"
-                        ? "bg-success-subtle text-success-text"
-                        : "bg-info-subtle text-info-text",
+                        ? "bg-success/10 text-success-foreground"
+                        : "bg-info/10 text-info-foreground",
                     )}
                   >
                     {coreStatus === "connected" ? "已连接" : "预览模式"}

@@ -57,7 +57,7 @@ export function PromptComposer() {
               }
             }}
             placeholder="和 Lila 对话，或 @成员 交代任务…"
-            className="min-h-[44px] max-h-[132px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-subtle-foreground"
+            className="min-h-[44px] max-h-[132px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
           />
 
           <InputGroupAddon

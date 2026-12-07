@@ -82,7 +82,7 @@ export function ChatView() {
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
                   isFiltered
-                    ? "bg-info-subtle text-info-text"
+                    ? "bg-info/10 text-info-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               />
@@ -108,7 +108,7 @@ export function ChatView() {
                       setTopicOpen(false);
                     }
                   }}
-                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm hover:bg-info-subtle-hover"
+                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm hover:bg-info/15"
                 >
                   <XIcon className="size-3" />
                 </span>
@@ -126,7 +126,7 @@ export function ChatView() {
             sideOffset={6}
             className="w-[200px] gap-0.5 rounded-xl p-1.5"
           >
-            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-subtle-foreground">
+            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-muted-foreground/75">
               按主题筛选视图
             </div>
             {space.topics.map((t) => {
@@ -195,7 +195,7 @@ export function ChatView() {
                               {msg.tag}
                             </Badge>
                           </span>
-                          <span className="text-[11.5px] font-normal text-subtle-foreground tabular-nums">
+                          <span className="text-[11.5px] font-normal text-muted-foreground/75 tabular-nums">
                             {msg.time}
                           </span>
                         </MessageHeader>
@@ -231,7 +231,7 @@ export function ChatView() {
                               {msg.content}
                             </BubbleContent>
                           </Bubble>
-                          <MessageFooter className="px-0.5 text-[11px] font-normal text-subtle-foreground tabular-nums">
+                          <MessageFooter className="px-0.5 text-[11px] font-normal text-muted-foreground/75 tabular-nums">
                             {msg.time}
                           </MessageFooter>
                         </MessageContent>
@@ -259,7 +259,7 @@ export function ChatView() {
                               {msg.tag}
                             </Badge>
                           </span>
-                          <span className="text-[11.5px] font-normal text-subtle-foreground tabular-nums">
+                          <span className="text-[11.5px] font-normal text-muted-foreground/75 tabular-nums">
                             {msg.time}
                           </span>
                         </MessageHeader>
@@ -277,7 +277,7 @@ export function ChatView() {
                                 <button
                                   type="button"
                                   onClick={() => setSheetOpen(true)}
-                                  className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-muted px-3 py-2 text-left transition-colors hover:bg-accent"
+                                  className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-accent"
                                 >
                                   <TraceLine className="w-full justify-between text-[13px]">
                                     <span className="flex min-w-0 items-center gap-2">
@@ -292,7 +292,7 @@ export function ChatView() {
                                         {msg.trace.desc}
                                       </TraceDescription>
                                     </span>
-                                    <TraceIcon className="text-subtle-foreground">
+                                    <TraceIcon className="text-muted-foreground/75">
                                       <ChevronRightIcon className="size-3.5" />
                                     </TraceIcon>
                                   </TraceLine>
@@ -305,13 +305,13 @@ export function ChatView() {
                                   onClick={() =>
                                     openMemoriesView(msg.memoryNote!.memoryId)
                                   }
-                                  className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[7px] bg-muted px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                  className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[7px] bg-muted/70 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                                 >
                                   <SparklesIcon className="size-3 shrink-0" />
                                   <span className="truncate">
                                     {msg.memoryNote.text}
                                   </span>
-                                  <span className="shrink-0 font-medium text-info-text">
+                                  <span className="shrink-0 font-medium text-info-foreground">
                                     查看 / 编辑
                                   </span>
                                 </button>

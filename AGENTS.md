@@ -22,6 +22,7 @@ This is a single-context repository. Read `GLOSSARY.md` and relevant ADRs under 
 - 开发前先读 `docs/architecture.md`。
 - 优先考虑社区现成的非常成熟方案, 避免自行实现一套复杂的库或组件
 - 界面优先用 shadcn/ui（Base UI 版本）的现成组件，包括它的 AI 组件，不要自己重写。
+- 严格控制主题变量：所有样式必须在 `packages/app-desktop/src/renderer/src/index.css` 既有的 shadcn 标准变量与已批准的 9 个扩展色（`destructive-foreground`、`success`/`success-foreground`、`info`/`info-foreground`、`warning`/`warning-foreground`、`invert`/`invert-foreground`）内实现；**禁止 AI 自主新增任何主题 CSS 变量**（确需新增必须先征得用户明确同意）。
 
 ## 提交和推送
 

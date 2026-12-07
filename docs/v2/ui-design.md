@@ -6,20 +6,20 @@
 
 ## 1. 视觉定位与核心法则（摘要）
 
-完整设计原则、Token 阶梯与 Do's / Don'ts 详见 [DESIGN.md](../../DESIGN.md)，摘要如下：
+完整设计原则、冻结的主题变量清单与 Do's / Don'ts 详见 [DESIGN.md](../../DESIGN.md)，摘要如下：
 
-- **整体气质**：**冷静克制的工具感（同源微冷石板 OKLCH）+ Tern 式壳内圆角面板 + 正统 shadcn/ui 呼吸感**。
+- **整体气质**：**正统 shadcn/ui（`base-nova`）+ Tern 式壳内圆角面板极简呼吸感**。
 - **四条硬性设计法则**：
   1. **壳内圆角面板（Inset Rounded Panes）**：窗口最外层为窗壳底（`--sidebar`），顶部标题/空间标签栏自然融于窗壳、零底边线；下方以均匀 `7px` 壳缝隙内嵌三块统一底色（`--background`）的 `10px` 圆角面板（偏窄左侧空间导航 `188px` + 中间主舞台 + 右侧团队与待办动态栏），彻底告别满屏直角直线硬切。
-  2. **去框化，优先 `ring` 而非 `border`**：界面内部禁止堆砌 1px 重边框与“框套框”，轮廓统一采用低透明 `ring` 与极轻投影/深色顶高光（详见 [DESIGN.md §4](../../DESIGN.md#4-borders-elevation-specular--focus)）。
-  3. **浅/深同源微冷石板（Unified Cool Slate）**：浅色与深色共享同一中性色相 `H = 255°`，逐级拉开表面阶梯，杜绝硬编码色值与业务组件中的 `dark:` 颜色补丁（详见 [DESIGN.md §2–§3](../../DESIGN.md#2-color-system--core-shadcn-tokens11-映射)）。
+  2. **去框化，优先 `ring` 而非 `border`**：界面内部禁止堆砌 1px 重边框与“框套框”，轮廓统一采用 `ring-1 ring-border` 与表面明度交替。
+  3. **严格控制主题变量**：所有配色严格限制在 `index.css` 既有的 shadcn 标准变量 + 9 个已批准扩展色（`destructive-foreground`、`success`、`info`、`warning`、`invert` 及其 `foreground`）内实现，**禁止自主新增主题变量**（详见 [DESIGN.md §2](../../DESIGN.md#2-frozen-token-registry严格对齐-indexcss)）。
   4. **零 Emoji、统一 Lucide 线性图标**：全站严格使用 1.7px 描边 Lucide 图标，组件零硬编码色值。
 
 ---
 
 ## 2. 主题 Token 规范（见 [DESIGN.md](../../DESIGN.md)）
 
-标准 shadcn/ui 槽位（`--background`、`--foreground`、`--card`、`--popover`、`--primary`、`--secondary`、`--muted`、`--accent`、`--border`、`--input`、`--ring`、`--sidebar-*`、`--destructive`）与克制扩充语义 Token（`--surface-inset`、`--surface-sunken`、`--surface-raised`、`--surface-user`、`--subtle-foreground` 及四组语义状态配对）的精确 OKLCH 色值、明度层级与同步契约统一维护于 [DESIGN.md](../../DESIGN.md)，不再在本文档重复抄写，避免双源漂移。
+标准 shadcn/ui 槽位与 9 个已批准扩展色的精确色值、语义搭配与变量冻结契约统一维护于 [DESIGN.md](../../DESIGN.md)，不再在本文档重复抄写，避免双源漂移。
 
 ---
 
