@@ -502,22 +502,36 @@ export function AppSettingsView() {
                       : [];
                     const isPollSupported =
                       c.id === "github" || c.id === "asana" || c.id === "email";
-                    const liveConnected = liveAccounts.length > 0;
+                    const isWhatsApp = c.id === "whatsapp";
+                    const waAccount = isWhatsApp ? liveAccounts[0] : undefined;
+                    const liveConnected = isWhatsApp
+                      ? waAccount?.authState === "connected"
+                      : liveAccounts.length > 0;
                     const displayStatus = isCoreConnected
                       ? c.id === "local"
                         ? "OS 沙箱保护"
-                        : isPollSupported
-                          ? liveConnected
-                            ? `已授权 ${liveAccounts.length} 个`
-                            : "未授权"
-                          : "M4 规划中"
+                        : isWhatsApp
+                          ? waAccount?.authState === "connected"
+                            ? "长连接在线"
+                            : waAccount?.authState === "reauth_required"
+                              ? "需重新扫码"
+                              : waAccount?.authState === "error"
+                                ? "连接异常"
+                                : "未连接"
+                          : isPollSupported
+                            ? liveConnected
+                              ? `已授权 ${liveAccounts.length} 个`
+                              : "未授权"
+                            : "M5 规划中"
                       : c.statusLabel;
                     const displayTone = isCoreConnected
                       ? c.id === "local"
                         ? "muted"
                         : liveConnected
                           ? "success"
-                          : "muted"
+                          : waAccount?.authState === "reauth_required"
+                            ? "info"
+                            : "muted"
                       : c.tone;
 
                     return (

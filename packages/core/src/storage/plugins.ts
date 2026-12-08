@@ -356,6 +356,35 @@ export class PluginRepository {
     });
   }
 
+  listBoundScopesForAccount(accountId: string): EnrichedBoundScope[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.id, s.space_id, s.account_id, a.connector_id, s.topic_id, s.scope_external_id, s.scope_name, s.scope_type, s.permissions_json, s.urgent_rules_json, s.sync_cursor, s.last_synced_at
+         FROM space_scopes s
+         JOIN connector_accounts a ON a.id = s.account_id
+         WHERE s.account_id = ?
+         ORDER BY s.rowid ASC`,
+      )
+      .all(accountId) as unknown as FullScopeRow[];
+
+    return rows.map((r) => {
+      const perms = safeParseJson<{ enabled?: boolean }>(r.permissions_json, {});
+      return {
+        id: r.id,
+        spaceId: r.space_id,
+        accountId: r.account_id,
+        connectorId: r.connector_id,
+        topicId: r.topic_id,
+        externalId: r.scope_external_id,
+        name: r.scope_name,
+        scopeType: r.scope_type,
+        syncCursor: r.sync_cursor,
+        enabled: perms.enabled !== false,
+        urgentRules: safeParseJson<UrgentRuleConfig>(r.urgent_rules_json, {}),
+      };
+    });
+  }
+
   updateScopeSyncCursor(scopeId: string, cursor: string | null): void {
     this.db
       .prepare(

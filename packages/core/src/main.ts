@@ -48,6 +48,7 @@ async function bootstrap(): Promise<void> {
     modelSettings,
     gateway,
     secrets,
+    dataDir: paths.dataDir,
     artifactsDir: paths.artifactsDir,
   });
 

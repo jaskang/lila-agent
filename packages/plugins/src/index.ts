@@ -2,7 +2,18 @@ export { builtinConnectors } from "./builtins.js";
 export { asanaConnector } from "./connectors/asana.js";
 export { EMAIL_PROVIDER_PRESETS, emailConnector } from "./connectors/email.js";
 export { githubConnector } from "./connectors/github.js";
+export {
+  getWhatsAppWorkerEntryPath,
+  registerWhatsAppRuntimeBridge,
+  whatsappConnector,
+  type WhatsAppRuntimeBridge,
+} from "./connectors/whatsapp.js";
 export { ConnectorRegistry } from "./registry.js";
+export type {
+  ParentToWorkerMessage,
+  WorkerAuthState,
+  WorkerToParentMessage,
+} from "./workers/ipc-protocol.js";
 
 import { builtinConnectors } from "./builtins.js";
 import { ConnectorRegistry } from "./registry.js";

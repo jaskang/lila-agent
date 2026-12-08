@@ -2,6 +2,7 @@ import type { AuthMode, ConnectorDefinition, IngestMode } from "@lila/protocol";
 import { asanaConnector } from "./connectors/asana.js";
 import { emailConnector } from "./connectors/email.js";
 import { githubConnector } from "./connectors/github.js";
+import { whatsappConnector } from "./connectors/whatsapp.js";
 
 function createPlannedConnector(spec: {
   id: string;
@@ -39,14 +40,7 @@ export const builtinConnectors: ConnectorDefinition[] = [
   githubConnector,
   asanaConnector,
   emailConnector,
-  createPlannedConnector({
-    id: "whatsapp",
-    displayName: "WhatsApp（个人号）",
-    description: "基于 Baileys 独立隔离长连接扫码接入，默认静默入库、高优提醒、外发必审。",
-    authMode: "qr_code",
-    ingestMode: "stream",
-    isolatedWorker: true,
-  }),
+  whatsappConnector,
   createPlannedConnector({
     id: "mcp-bridge",
     displayName: "MCP 桥接",

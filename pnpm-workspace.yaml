@@ -3,6 +3,7 @@ packages:
 
 allowBuilds:
   "@google/genai": false
+  "@whiskeysockets/baileys": false
   protobufjs: false
 
 minimumReleaseAgeExclude:

@@ -282,6 +282,18 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("whatsapp.connect"),
+    accountId: z.string().min(1).optional(),
+    resetAuth: z.boolean().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("whatsapp.disconnect"),
+    accountId: z.string().min(1),
+    logout: z.boolean().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("model.settings.get"),
   }),
   z.object({
@@ -473,6 +485,28 @@ export type ServerEvent =
       kind: "event";
       type: "connector.accounts.updated";
       accounts: ConnectorAccountView[];
+    }
+  | {
+      kind: "event";
+      type: "connector.auth_event";
+      connectorId: string;
+      accountId: string;
+      eventType: "qr" | "status" | "connected" | "error";
+      payload: {
+        qrDataUrl?: string;
+        qrText?: string;
+        status?: string;
+        message?: string;
+        displayName?: string;
+      };
+    }
+  | {
+      kind: "event";
+      type: "connector.status_changed";
+      accountId: string;
+      connectorId: string;
+      authState: "connected" | "reconnecting" | "reauth_required" | "error";
+      detail?: string;
     }
   | {
       kind: "event";

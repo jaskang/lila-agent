@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 const BOT_PRESETS = [
@@ -77,6 +78,7 @@ export function WorkspaceDialogs() {
   const space = useActiveSpace();
   const activeDialog = useWorkspaceStore((s) => s.activeDialog);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const whatsappAuth = useWorkspaceStore((s) => s.whatsappAuth);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
@@ -87,6 +89,7 @@ export function WorkspaceDialogs() {
   const createSpace = useWorkspaceStore((s) => s.createSpace);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
+  const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
   const [cmdQuery, setCmdQuery] = useState("");
   const [searchResult, setSearchResult] =
@@ -121,6 +124,16 @@ export function WorkspaceDialogs() {
       clearTimeout(timer);
     };
   }, [activeDialog, cmdQuery, coreStatus, searchSpaceHistory]);
+
+  useEffect(() => {
+    if (
+      activeDialog === "qr" &&
+      coreStatus === "connected" &&
+      whatsappAuth.status === "idle"
+    ) {
+      void connectWhatsApp(false);
+    }
+  }, [activeDialog, coreStatus, whatsappAuth.status, connectWhatsApp]);
 
   const close = () => setActiveDialog(null);
 
@@ -387,29 +400,96 @@ export function WorkspaceDialogs() {
       >
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle>连接个人 WhatsApp</DialogTitle>
+            <DialogTitle>连接个人 WhatsApp（独立子进程）</DialogTitle>
             <DialogDescription>
-              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。消息仅保存在本地。
+              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。会话密钥仅保存在本地受限目录，发信 100% 需人工确认。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="mx-auto my-2 grid size-[168px] grid-cols-9 gap-[3px] rounded-xl bg-white p-3 ring-1 ring-border">
-            {QR_PATTERN.map((cell, idx) => (
-              <span
-                key={idx}
-                className={
-                  cell ? "rounded-[1.5px] bg-black" : "rounded-[1.5px]"
-                }
-              />
-            ))}
-          </div>
+          {coreStatus === "connected" ? (
+            <div className="flex flex-col items-center gap-3 py-2">
+              {whatsappAuth.status === "connected" ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl bg-success/10 px-5 py-6 text-center">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-success-foreground">
+                    <StatusDot tone="success" />
+                    <span>{whatsappAuth.displayName || "WhatsApp 长连接在线"}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    已建立独立子进程长连接，可前往「数据源」勾选要同步进当前空间的客户群与联系人。
+                  </p>
+                  <Button
+                    size="xs"
+                    className="mt-1 h-7 rounded-lg px-3 text-xs"
+                    onClick={() => {
+                      close();
+                      setView("scopes");
+                    }}
+                  >
+                    前往勾选群聊与联系人
+                  </Button>
+                </div>
+              ) : whatsappAuth.qrDataUrl ? (
+                <div className="rounded-xl bg-white p-2.5 ring-1 ring-border">
+                  <img
+                    src={whatsappAuth.qrDataUrl}
+                    alt="WhatsApp 绑定二维码"
+                    className="size-[208px] rounded-md"
+                  />
+                </div>
+              ) : (
+                <div className="flex size-[208px] flex-col items-center justify-center gap-2 rounded-xl bg-surface text-xs text-muted-foreground ring-1 ring-border">
+                  <Spinner className="size-5" />
+                  <span>正在生成二维码…</span>
+                </div>
+              )}
 
-          <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-success-foreground">
-            <StatusDot tone="success" />
-            <span>已连接设备 iPhone 16 Pro</span>
-          </div>
+              <div className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+                <StatusDot
+                  tone={
+                    whatsappAuth.status === "connected"
+                      ? "success"
+                      : whatsappAuth.status === "error"
+                        ? "destructive"
+                        : "warning"
+                  }
+                />
+                <span>
+                  {whatsappAuth.message ||
+                    (whatsappAuth.status === "qr"
+                      ? "请用手机 WhatsApp 扫描二维码"
+                      : "等待独立子进程就绪…")}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="mx-auto my-2 grid size-[168px] grid-cols-9 gap-[3px] rounded-xl bg-white p-3 ring-1 ring-border">
+                {QR_PATTERN.map((cell, idx) => (
+                  <span
+                    key={idx}
+                    className={
+                      cell ? "rounded-[1.5px] bg-black" : "rounded-[1.5px]"
+                    }
+                  />
+                ))}
+              </div>
+              <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-success-foreground">
+                <StatusDot tone="success" />
+                <span>预览模式演示二维码</span>
+              </div>
+            </>
+          )}
 
-          <DialogFooter>
+          <DialogFooter className="gap-2">
+            {coreStatus === "connected" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void connectWhatsApp(true)}
+              >
+                重新扫码
+              </Button>
+            )}
             <Button size="sm" onClick={close}>
               完成
             </Button>

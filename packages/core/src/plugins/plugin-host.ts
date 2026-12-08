@@ -287,6 +287,76 @@ export class PluginHost {
   }
 
   /**
+   * Routes a real-time stream event (e.g. from the isolated WhatsApp worker)
+   * strictly into spaces that explicitly bound its `scopeExternalId`.
+   * Unbound personal chats are dropped silently to preserve privacy boundaries.
+   */
+  ingestStreamEvent(
+    accountId: string,
+    event: NormalizedExternalEvent,
+  ): { ingestedCount: number; urgentCount: number } {
+    const account = this.plugins.getAccount(accountId);
+    if (!account) return { ingestedCount: 0, urgentCount: 0 };
+
+    const connector = this.connectors.get(account.connectorId);
+    const matchingScopes = this.plugins
+      .listBoundScopesForAccount(accountId)
+      .filter((s) => s.enabled && s.externalId === event.scopeExternalId);
+
+    let ingestedCount = 0;
+    let urgentCount = 0;
+
+    for (const scope of matchingScopes) {
+      const isUrgent = matchesUrgentRules(event, scope.urgentRules);
+      const inserted = this.plugins.ingestEvents({
+        accountId: account.id,
+        spaceId: scope.spaceId,
+        scopeId: scope.id,
+        topicId: scope.topicId,
+        connectorId: account.connectorId,
+        events: [{ ...event, isUrgent }],
+      });
+
+      if (inserted.length === 0) continue;
+      ingestedCount += inserted.length;
+
+      this.emitEvent({
+        kind: "event",
+        type: "event.ingested",
+        spaceId: scope.spaceId,
+        events: inserted,
+      });
+
+      if (isUrgent) {
+        urgentCount += 1;
+        const urgentEv = inserted[0]!;
+        const leadBot = this.spaces.ensureLeadBot(scope.spaceId);
+        const alertMsg = this.spaces.appendMessage({
+          spaceId: scope.spaceId,
+          topicId: urgentEv.topicId,
+          senderType: "lead",
+          senderBotId: leadBot.id,
+          kind: "chat",
+          content: `[高优穿透提醒 · ${connector?.displayName ?? account.connectorId}] ${urgentEv.author}：${urgentEv.body.slice(0, 260)}`,
+          meta: {
+            urgentEventId: urgentEv.id,
+            connectorId: urgentEv.connectorId,
+            tag: "高优穿透",
+          },
+        });
+        this.emitEvent({
+          kind: "event",
+          type: "message.created",
+          spaceId: scope.spaceId,
+          message: alertMsg,
+        });
+      }
+    }
+
+    return { ingestedCount, urgentCount };
+  }
+
+  /**
    * Hard security gate for all Connector Actions:
    * - Validates the connector is bound to the space.
    * - Executes `read` actions directly.

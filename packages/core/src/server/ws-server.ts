@@ -30,6 +30,7 @@ import {
 } from "../model/gateway.js";
 import { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
 import { PluginHost } from "../plugins/plugin-host.js";
+import { WhatsAppWorkerManager } from "../plugins/whatsapp-manager.js";
 import { ScheduleService } from "../schedules/schedule-service.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 import type { ModelSettingsRepository } from "../storage/model-settings.js";
@@ -136,6 +137,7 @@ export interface CoreServerOptions {
   modelSettings: ModelSettingsRepository;
   gateway: ModelGateway;
   secrets: SecretStore;
+  dataDir?: string;
   artifactsDir?: string;
   enableBackgroundTimers?: boolean;
   streamRunner?: LeadStreamRunner;
@@ -158,6 +160,7 @@ export class CoreWsServer {
   private readonly executors: CodingExecutorRegistry;
   private readonly orchestrator?: SpaceOrchestrator;
   private readonly pluginHost?: PluginHost;
+  private readonly whatsappManager?: WhatsAppWorkerManager;
   private readonly scheduleService?: ScheduleService;
   private readonly contextEngine: ContextEngine;
   private readonly leadChat: LeadChatService;
@@ -195,6 +198,13 @@ export class CoreWsServer {
         secrets: options.secrets,
         emitEvent: (event) => this.broadcast(event),
       });
+      this.whatsappManager = new WhatsAppWorkerManager({
+        dataDir: options.dataDir ?? join(tmpdir(), "lila-data"),
+        plugins: options.plugins,
+        pluginHost: this.pluginHost,
+        secrets: options.secrets,
+        emitEvent: (event) => this.broadcast(event),
+      });
       this.scheduleService = new ScheduleService({
         spaces: options.spaces,
         plugins: options.plugins,
@@ -206,6 +216,7 @@ export class CoreWsServer {
       this.scheduleService.start();
       if (options.enableBackgroundTimers !== false) {
         this.pluginHost.startPollingLoop();
+        this.whatsappManager.startSavedAccounts();
       }
     }
     this.contextEngine = new ContextEngine({
@@ -298,6 +309,7 @@ export class CoreWsServer {
   async close(): Promise<void> {
     this.pluginHost?.stopPollingLoop();
     this.scheduleService?.stop();
+    await this.whatsappManager?.stopAll();
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
     });
@@ -1107,6 +1119,7 @@ export class CoreWsServer {
           });
           return;
         }
+        await this.whatsappManager?.disconnect(cmd.accountId, true).catch(() => undefined);
         const accounts = await this.pluginHost.deleteAccount(cmd.accountId);
         this.send(ws, {
           kind: "response",
@@ -1325,6 +1338,55 @@ export class CoreWsServer {
           reqId: cmd.reqId,
           ok: true,
           data: result,
+        });
+        return;
+      }
+
+      case "whatsapp.connect": {
+        if (!this.whatsappManager) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: {
+              code: "UNAVAILABLE",
+              message: "WhatsAppWorkerManager not initialized",
+            },
+          });
+          return;
+        }
+        const result = await this.whatsappManager.connect({
+          accountId: cmd.accountId,
+          resetAuth: cmd.resetAuth,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "whatsapp.disconnect": {
+        if (!this.whatsappManager) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: {
+              code: "UNAVAILABLE",
+              message: "WhatsAppWorkerManager not initialized",
+            },
+          });
+          return;
+        }
+        await this.whatsappManager.disconnect(cmd.accountId, cmd.logout);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { disconnected: true },
         });
         return;
       }
