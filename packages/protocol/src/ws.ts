@@ -224,6 +224,11 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("connector.auth.cancel"),
+    connectorId: z.string().min(1).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("connector.account.delete"),
     accountId: z.string().min(1),
   }),
@@ -491,13 +496,17 @@ export type ServerEvent =
       type: "connector.auth_event";
       connectorId: string;
       accountId: string;
-      eventType: "qr" | "status" | "connected" | "error";
+      eventType: "qr" | "status" | "oauth_url" | "device_code" | "connected" | "error";
       payload: {
         qrDataUrl?: string;
         qrText?: string;
         status?: string;
         message?: string;
         displayName?: string;
+        url?: string;
+        userCode?: string;
+        expiresIn?: number;
+        redirectUri?: string;
       };
     }
   | {

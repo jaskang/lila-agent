@@ -15,6 +15,9 @@ const lilaBridge = {
   setThemeSource(theme: "light" | "dark"): void {
     ipcRenderer.send("theme:set-source", theme);
   },
+  openExternal(url: string): Promise<boolean> {
+    return ipcRenderer.invoke("shell:open-external", url);
+  },
 };
 
 contextBridge.exposeInMainWorld("lila", lilaBridge);

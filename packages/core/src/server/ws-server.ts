@@ -1115,6 +1115,19 @@ export class CoreWsServer {
         return;
       }
 
+      case "connector.auth.cancel": {
+        const result = this.pluginHost?.cancelAuth(cmd.connectorId) ?? {
+          cancelled: 0,
+        };
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
       case "connector.account.delete": {
         if (!this.pluginHost) {
           this.send(ws, {

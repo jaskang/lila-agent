@@ -1,4 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type {
+  AuthAbortSignal,
+  AuthProgressEvent,
   ConnectorDefinition,
   DecryptedSecret,
   NormalizedExternalEvent,
@@ -7,6 +11,160 @@ import type {
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 import { defineConnectorAction } from "./action-helper.js";
+
+const execFileAsync = promisify(execFile);
+
+async function readGhCliToken(baseUrl?: string): Promise<string> {
+  const args = ["auth", "token"];
+  if (baseUrl?.trim()) {
+    try {
+      const host = new URL(baseUrl).hostname;
+      if (host && host !== "api.github.com" && host !== "github.com") {
+        args.push("--hostname", host);
+      }
+    } catch {
+      // Ignore malformed custom URL
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync("gh", args, { timeout: 6000 });
+    const token = stdout.trim();
+    if (!token) {
+      throw new Error("本机 gh CLI 未返回有效登录凭据，请先在终端执行 `gh auth login`。");
+    }
+    return token;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("ENOENT")) {
+      throw new Error("本机未检测到 GitHub CLI（gh），请先安装或改用浏览器授权 / PAT。");
+    }
+    throw new Error(
+      `无法从本机 gh CLI 读取登录态（请确认已执行 gh auth login）：${msg.slice(0, 180)}`,
+    );
+  }
+}
+
+async function runGitHubDeviceFlow(
+  params: {
+    clientId: string;
+    scope: string;
+    webBaseUrl: string;
+  },
+  emit: (event: AuthProgressEvent) => void,
+  signal?: AuthAbortSignal,
+): Promise<string> {
+  const webBase = params.webBaseUrl.replace(/\/+$/, "");
+  const codeResp = await fetch(`${webBase}/login/device/code`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({
+      client_id: params.clientId,
+      scope: params.scope,
+    }).toString(),
+  });
+
+  if (!codeResp.ok) {
+    const errText = await codeResp.text().catch(() => "");
+    throw new Error(
+      `GitHub Device Flow 初始化失败 (${codeResp.status})，请确认该 OAuth App 已开启 Device Flow：${errText.slice(0, 180)}`,
+    );
+  }
+
+  const deviceData = (await codeResp.json()) as {
+    device_code?: string;
+    user_code?: string;
+    verification_uri?: string;
+    expires_in?: number;
+    interval?: number;
+    error?: string;
+    error_description?: string;
+  };
+
+  if (!deviceData.device_code || !deviceData.user_code || !deviceData.verification_uri) {
+    throw new Error(
+      deviceData.error_description ||
+        deviceData.error ||
+        "GitHub 未返回有效的设备授权码",
+    );
+  }
+
+  emit({
+    type: "device_code",
+    payload: {
+      url: deviceData.verification_uri,
+      userCode: deviceData.user_code,
+      expiresIn: deviceData.expires_in ?? 900,
+      message: "请在浏览器中输入下方 8 位授权码并点击同意授权…",
+    },
+  });
+
+  let intervalSec = Math.max(5, Number(deviceData.interval ?? 5));
+  const deadline = Date.now() + Math.min(deviceData.expires_in ?? 180, 180) * 1000;
+
+  while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      throw new Error("授权已取消");
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, intervalSec * 1000);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new Error("授权已取消"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    const pollResp = await fetch(`${webBase}/login/oauth/access_token`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: params.clientId,
+        device_code: deviceData.device_code,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      }).toString(),
+    });
+
+    if (!pollResp.ok) continue;
+    const pollData = (await pollResp.json()) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+      interval?: number;
+    };
+
+    if (pollData.access_token) {
+      return pollData.access_token;
+    }
+    if (pollData.error === "authorization_pending") {
+      continue;
+    }
+    if (pollData.error === "slow_down") {
+      intervalSec = Math.max(intervalSec + 5, Number(pollData.interval ?? intervalSec + 5));
+      continue;
+    }
+    if (pollData.error === "access_denied") {
+      throw new Error("你已在浏览器中取消 GitHub 授权。");
+    }
+    if (pollData.error === "expired_token") {
+      throw new Error("GitHub 设备授权码已过期，请重新发起授权。");
+    }
+    if (pollData.error) {
+      throw new Error(
+        `GitHub 授权失败：${pollData.error_description || pollData.error}`,
+      );
+    }
+  }
+
+  throw new Error("等待 GitHub 浏览器授权超时，请重试。");
+}
 
 function createOctokit(secret: DecryptedSecret): Octokit {
   const token = secret.token?.trim();
@@ -38,16 +196,55 @@ export const githubConnector: ConnectorDefinition = {
     "GitHub 仓库标识格式为 owner/repo；所有写操作（创建 Issue、评论、创建 PR）都会生成确认卡片供用户审核。",
 
   auth: {
-    async startAuth(params, emit) {
-      const token = typeof params.token === "string" ? params.token.trim() : "";
+    async startAuth(params, emit, signal) {
+      const mode =
+        typeof params.mode === "string" ? params.mode.trim() : "pat";
       const baseUrl =
         typeof params.baseUrl === "string" ? params.baseUrl.trim() : "";
-      if (!token) {
-        throw new Error("请输入 GitHub Personal Access Token");
+
+      let token = "";
+      let authSource: "gh_cli" | "device_flow" | "pat" = "pat";
+
+      if (mode === "gh_cli") {
+        authSource = "gh_cli";
+        emit({
+          type: "status",
+          payload: { message: "正在读取本机 GitHub CLI（gh）登录态…" },
+        });
+        token = await readGhCliToken(baseUrl || undefined);
+      } else if (mode === "device_flow") {
+        authSource = "device_flow";
+        const clientId =
+          (typeof params.clientId === "string" ? params.clientId.trim() : "") ||
+          process.env.LILA_GITHUB_CLIENT_ID?.trim() ||
+          "";
+        if (!clientId) {
+          throw new Error(
+            "请填写 GitHub OAuth App Client ID（或配置环境变量 LILA_GITHUB_CLIENT_ID，需在 GitHub App 设置中勾选 Enable Device Flow）。",
+          );
+        }
+        const webBaseUrl =
+          baseUrl && !baseUrl.includes("api.github.com")
+            ? baseUrl.replace(/\/api\/v3\/?$/, "")
+            : "https://github.com";
+        token = await runGitHubDeviceFlow(
+          { clientId, scope: "repo read:user", webBaseUrl },
+          emit,
+          signal,
+        );
+      } else {
+        token = typeof params.token === "string" ? params.token.trim() : "";
+        if (!token) {
+          throw new Error("请输入 GitHub Personal Access Token");
+        }
       }
 
-      emit({ type: "status", payload: { message: "正在校验 GitHub Token…" } });
-      const secret: DecryptedSecret = baseUrl ? { token, baseUrl } : { token };
+      emit({ type: "status", payload: { message: "正在校验 GitHub 登录态…" } });
+      const secret: DecryptedSecret = {
+        token,
+        ...(baseUrl ? { baseUrl } : {}),
+        authSource,
+      };
       const octokit = createOctokit(secret);
       const { data: user } = await octokit.users.getAuthenticated();
       return {
@@ -57,6 +254,7 @@ export const githubConnector: ConnectorDefinition = {
           login: user.login,
           avatarUrl: user.avatar_url,
           baseUrl: baseUrl || "https://api.github.com",
+          authSource,
         },
       };
     },

@@ -7,7 +7,31 @@ import type {
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { z } from "zod";
+import {
+  refreshOAuthSecretIfNeeded,
+  runOAuthPkceFlow,
+} from "../auth/oauth-helper.js";
 import { defineConnectorAction } from "./action-helper.js";
+
+const EMAIL_OAUTH_PROVIDERS = {
+  outlook: {
+    label: "Outlook / Microsoft 365",
+    authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    scope:
+      "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send User.Read",
+    extraAuthParams: { prompt: "select_account" },
+    defaultEnvVar: "LILA_MICROSOFT_CLIENT_ID",
+  },
+  gmail: {
+    label: "Gmail",
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    scope: "https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email",
+    extraAuthParams: { access_type: "offline", prompt: "consent" },
+    defaultEnvVar: "LILA_GOOGLE_CLIENT_ID",
+  },
+} as const;
 
 export interface EmailPresetConfig {
   imapHost: string;
@@ -49,21 +73,63 @@ export const EMAIL_PROVIDER_PRESETS: Record<string, EmailPresetConfig> = {
   },
 };
 
-function createImapClient(secret: DecryptedSecret): ImapFlow {
+async function resolveEmailOAuthAccessToken(
+  secret: DecryptedSecret,
+): Promise<string | null> {
+  if (secret.authMode !== "oauth_pkce") return null;
+  const providerKey = secret.oauthProvider === "gmail" ? "gmail" : "outlook";
+  const cfg = EMAIL_OAUTH_PROVIDERS[providerKey];
+  return refreshOAuthSecretIfNeeded({
+    secret,
+    tokenUrl: cfg.tokenUrl,
+    providerLabel: cfg.label,
+    scope: cfg.scope,
+  });
+}
+
+async function createImapClient(secret: DecryptedSecret): Promise<ImapFlow> {
   const host = secret.imapHost?.trim();
   const user = secret.user?.trim();
+  const accessToken = await resolveEmailOAuthAccessToken(secret);
   const pass = secret.pass?.trim();
-  if (!host || !user || !pass) {
-    throw new Error("邮箱配置不完整，需要 IMAP 主机、账号与应用专用密码");
+  if (!host || !user || (!pass && !accessToken)) {
+    throw new Error("邮箱配置不完整，需要 IMAP 主机、账号以及 OAuth 授权或应用专用密码");
   }
   const port = Number(secret.imapPort || 993);
   return new ImapFlow({
     host,
     port,
     secure: port === 993,
-    auth: { user, pass },
+    auth: accessToken ? { user, accessToken } : { user, pass: pass! },
     logger: false,
   });
+}
+
+async function fetchEmailAddressFromOAuth(
+  provider: "gmail" | "outlook",
+  accessToken: string,
+): Promise<string | null> {
+  try {
+    if (provider === "gmail") {
+      const resp = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { email?: string };
+      return data.email?.trim() || null;
+    }
+    const resp = await fetch("https://graph.microsoft.com/v1.0/me", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      mail?: string;
+      userPrincipalName?: string;
+    };
+    return data.mail?.trim() || data.userPrincipalName?.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 function extractPlainSnippet(rawSource: Buffer | undefined): string {
@@ -90,10 +156,92 @@ export const emailConnector: ConnectorDefinition = {
     "发邮件或回复邮件均为高风险外发动作，100% 经过用户预览确认后发出。",
 
   auth: {
-    async startAuth(params, emit) {
+    async startAuth(params, emit, signal) {
+      const authMode =
+        typeof params.mode === "string" ? params.mode.trim() : "password";
       const presetKey =
         typeof params.preset === "string" ? params.preset.trim() : "";
       const preset = EMAIL_PROVIDER_PRESETS[presetKey];
+
+      if (authMode === "oauth_pkce") {
+        const providerKey: "gmail" | "outlook" =
+          presetKey === "gmail" ? "gmail" : "outlook";
+        const oauthCfg = EMAIL_OAUTH_PROVIDERS[providerKey];
+        const presetHosts = EMAIL_PROVIDER_PRESETS[providerKey]!;
+        const clientId =
+          (typeof params.clientId === "string" ? params.clientId.trim() : "") ||
+          process.env[oauthCfg.defaultEnvVar]?.trim() ||
+          "";
+        const clientSecret =
+          typeof params.clientSecret === "string"
+            ? params.clientSecret.trim()
+            : "";
+
+        if (!clientId) {
+          throw new Error(
+            `请填写 ${oauthCfg.label} 的 OAuth Client ID（或配置环境变量 ${oauthCfg.defaultEnvVar}）。`,
+          );
+        }
+
+        const { tokens, expiresAt } = await runOAuthPkceFlow(
+          {
+            providerLabel: oauthCfg.label,
+            authorizeUrl: oauthCfg.authorizeUrl,
+            tokenUrl: oauthCfg.tokenUrl,
+            clientId,
+            clientSecret: clientSecret || undefined,
+            scope: oauthCfg.scope,
+            extraAuthParams: { ...oauthCfg.extraAuthParams },
+            redirectHost: "127.0.0.1",
+            callbackPath: "/oauth/callback",
+          },
+          emit,
+          signal,
+        );
+
+        const resolvedUser =
+          (typeof params.user === "string" ? params.user.trim() : "") ||
+          (await fetchEmailAddressFromOAuth(providerKey, tokens.access_token)) ||
+          "";
+        if (!resolvedUser) {
+          throw new Error("未能从 OAuth 账号自动获取邮箱地址，请填写邮箱账号后重试。");
+        }
+
+        const secret: DecryptedSecret = {
+          authMode: "oauth_pkce",
+          oauthProvider: providerKey,
+          oauthClientId: clientId,
+          ...(clientSecret ? { oauthClientSecret: clientSecret } : {}),
+          token: tokens.access_token,
+          ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
+          user: resolvedUser,
+          imapHost: presetHosts.imapHost,
+          imapPort: String(presetHosts.imapPort),
+          smtpHost: presetHosts.smtpHost,
+          smtpPort: String(presetHosts.smtpPort),
+        };
+
+        emit({
+          type: "status",
+          payload: { message: `正在使用 OAuth 连接 ${presetHosts.imapHost}…` },
+        });
+        const client = await createImapClient(secret);
+        await client.connect();
+        await client.logout();
+
+        return {
+          displayName: `Email · ${resolvedUser}`,
+          secret,
+          meta: {
+            user: resolvedUser,
+            imapHost: presetHosts.imapHost,
+            smtpHost: presetHosts.smtpHost,
+            authSource: `oauth_${providerKey}`,
+          },
+        };
+      }
+
       const user = typeof params.user === "string" ? params.user.trim() : "";
       const pass = typeof params.pass === "string" ? params.pass.trim() : "";
       const imapHost =
@@ -116,6 +264,7 @@ export const emailConnector: ConnectorDefinition = {
       }
 
       const secret: DecryptedSecret = {
+        authMode: "password",
         user,
         pass,
         imapHost,
@@ -125,7 +274,7 @@ export const emailConnector: ConnectorDefinition = {
       };
 
       emit({ type: "status", payload: { message: `正在连接 ${imapHost}…` } });
-      const client = createImapClient(secret);
+      const client = await createImapClient(secret);
       await client.connect();
       await client.logout();
 
@@ -136,13 +285,14 @@ export const emailConnector: ConnectorDefinition = {
           user,
           imapHost,
           smtpHost: secret.smtpHost,
+          authSource: "password",
         },
       };
     },
 
     async testConnection(secret) {
-      const client = createImapClient(secret);
       try {
+        const client = await createImapClient(secret);
         await client.connect();
         await client.logout();
         return { ok: true, displayName: `Email · ${secret.user}` };
@@ -156,7 +306,7 @@ export const emailConnector: ConnectorDefinition = {
   },
 
   async listScopes(secret): Promise<ScopeDescriptor[]> {
-    const client = createImapClient(secret);
+    const client = await createImapClient(secret);
     await client.connect();
     try {
       const mailboxes = await client.list();
@@ -173,7 +323,7 @@ export const emailConnector: ConnectorDefinition = {
 
   ingest: {
     async poll({ secret, scopes }) {
-      const client = createImapClient(secret);
+      const client = await createImapClient(secret);
       const events: NormalizedExternalEvent[] = [];
       const nextCursors: Record<string, string> = {};
 
@@ -253,7 +403,7 @@ export const emailConnector: ConnectorDefinition = {
         limit: z.number().int().min(1).max(20).optional().default(10),
       }),
       async execute(input, ctx) {
-        const client = createImapClient(ctx.secret);
+        const client = await createImapClient(ctx.secret);
         await client.connect();
         try {
           const lock = await client.getMailboxLock(input.folder);
@@ -317,14 +467,21 @@ export const emailConnector: ConnectorDefinition = {
       },
       async execute(input, ctx) {
         const smtpPort = Number(ctx.secret.smtpPort || 465);
+        const accessToken = await resolveEmailOAuthAccessToken(ctx.secret);
         const transporter = nodemailer.createTransport({
           host: ctx.secret.smtpHost,
           port: smtpPort,
           secure: smtpPort === 465,
-          auth: {
-            user: ctx.secret.user,
-            pass: ctx.secret.pass,
-          },
+          auth: accessToken
+            ? {
+                type: "OAuth2",
+                user: ctx.secret.user,
+                accessToken,
+              }
+            : {
+                user: ctx.secret.user,
+                pass: ctx.secret.pass,
+              },
         });
         const info = await transporter.sendMail({
           from: ctx.secret.user,

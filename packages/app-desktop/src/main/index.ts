@@ -101,6 +101,16 @@ if (!gotSingleInstanceLock) {
         nativeTheme.themeSource = theme;
       }
     });
+    ipcMain.handle("shell:open-external", async (_event, url: unknown) => {
+      if (
+        typeof url === "string" &&
+        (url.startsWith("https://") || url.startsWith("http://"))
+      ) {
+        await shell.openExternal(url);
+        return true;
+      }
+      return false;
+    });
     mainWindow = createMainWindow();
 
     app.on("activate", () => {

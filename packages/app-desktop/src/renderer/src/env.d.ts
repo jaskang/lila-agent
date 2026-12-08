@@ -11,6 +11,7 @@ declare global {
       getCoreConnectionInfo: () => Promise<CoreConnectionInfo>;
       pickDirectory?: () => Promise<string | null>;
       setThemeSource?: (theme: "light" | "dark") => void;
+      openExternal?: (url: string) => Promise<boolean>;
     };
   }
 }

@@ -1064,6 +1064,14 @@ export interface WorkspaceStore {
     message: string;
     displayName?: string;
   };
+  connectorAuthProgress: {
+    connectorId: string;
+    eventType: "status" | "oauth_url" | "device_code" | "error";
+    message: string;
+    url?: string;
+    userCode?: string;
+    redirectUri?: string;
+  } | null;
   activeTaskId: string | null;
   activeTaskDetail: TaskInspectResult | null;
 
@@ -1085,6 +1093,8 @@ export interface WorkspaceStore {
     displayName?: string;
     params: Record<string, unknown>;
   }) => Promise<boolean>;
+  cancelConnectorAuth: (connectorId?: string) => Promise<void>;
+  clearConnectorAuthProgress: () => void;
   connectWhatsApp: (resetAuth?: boolean) => Promise<void>;
   disconnectWhatsApp: (accountId: string, logout?: boolean) => Promise<void>;
   deleteConnectorAccount: (accountId: string) => Promise<void>;
@@ -1219,6 +1229,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     qrDataUrl: null,
     message: "",
   },
+  connectorAuthProgress: null,
   activeTaskId: null,
   activeTaskDetail: null,
 
@@ -1310,8 +1321,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  clearConnectorAuthProgress: () => set({ connectorAuthProgress: null }),
+
+  cancelConnectorAuth: async (connectorId) => {
+    set({ connectorAuthProgress: null });
+    if (get().coreStatus !== "connected") return;
+    await coreClient
+      .request(
+        {
+          type: "connector.auth.cancel",
+          ...(connectorId ? { connectorId } : {}),
+        },
+        5000,
+      )
+      .catch(() => undefined);
+  },
+
   startConnectorAuth: async (input) => {
     if (get().coreStatus !== "connected") return false;
+    set({
+      connectorAuthProgress: {
+        connectorId: input.connectorId,
+        eventType: "status",
+        message: "正在发起授权连接…",
+      },
+    });
     try {
       const res = await coreClient.request<{
         account: ConnectorAccountView;
@@ -1321,17 +1355,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           type: "connector.auth.start",
           ...input,
         },
-        25000,
+        180_000,
       );
-      set({ connectorAccounts: res.accounts });
+      set({ connectorAccounts: res.accounts, connectorAuthProgress: null });
       toast.add({
         title: `已授权连接「${res.account.displayName}」`,
         type: "success",
       });
       return true;
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("授权已取消")) {
+        set({ connectorAuthProgress: null });
+        return false;
+      }
+      set({
+        connectorAuthProgress: {
+          connectorId: input.connectorId,
+          eventType: "error",
+          message,
+        },
+      });
       toast.add({
-        title: `授权失败：${err instanceof Error ? err.message : String(err)}`,
+        title: `授权失败：${message}`,
         type: "error",
       });
       return false;
@@ -2143,6 +2189,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 event.payload.displayName ?? s.whatsappAuth.displayName,
             },
           }));
+          return;
+        }
+
+        if (
+          event.eventType === "oauth_url" ||
+          event.eventType === "device_code" ||
+          event.eventType === "status" ||
+          event.eventType === "error"
+        ) {
+          const authUrl = event.payload.url;
+          set({
+            connectorAuthProgress: {
+              connectorId: event.connectorId,
+              eventType: event.eventType,
+              message: event.payload.message ?? "正在等待浏览器完成授权…",
+              url: authUrl,
+              userCode: event.payload.userCode,
+              redirectUri: event.payload.redirectUri,
+            },
+          });
+          if (
+            (event.eventType === "oauth_url" ||
+              event.eventType === "device_code") &&
+            authUrl
+          ) {
+            void window.lila?.openExternal?.(authUrl);
+          }
         }
         return;
 

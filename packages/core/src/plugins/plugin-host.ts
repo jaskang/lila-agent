@@ -62,6 +62,7 @@ export class PluginHost {
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly pollIntervalMs: number;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly activeAuthControllers = new Map<string, AbortController>();
 
   constructor(options: PluginHostOptions) {
     this.connectors = options.connectors;
@@ -91,6 +92,26 @@ export class PluginHost {
     return this.plugins.listAccountViews();
   }
 
+  cancelAuth(connectorId?: string): { cancelled: number } {
+    let cancelled = 0;
+    if (connectorId) {
+      const controller = this.activeAuthControllers.get(connectorId);
+      if (controller) {
+        this.activeAuthControllers.delete(connectorId);
+        controller.abort();
+        cancelled += 1;
+      }
+      return { cancelled };
+    }
+
+    for (const [id, controller] of this.activeAuthControllers.entries()) {
+      this.activeAuthControllers.delete(id);
+      controller.abort();
+      cancelled += 1;
+    }
+    return { cancelled };
+  }
+
   async startAuth(input: {
     connectorId: string;
     accountId?: string;
@@ -102,9 +123,46 @@ export class PluginHost {
       throw new Error(`未知连接器：${input.connectorId}`);
     }
 
-    const authResult = await connector.auth.startAuth(input.params, () => {
-      // Progress events hook for future interactive flows (e.g. WhatsApp QR in M4)
-    });
+    // Cancel any previous in-flight interactive OAuth for the same connector
+    const prevController = this.activeAuthControllers.get(input.connectorId);
+    if (prevController) {
+      prevController.abort();
+    }
+    const controller = new AbortController();
+    this.activeAuthControllers.set(input.connectorId, controller);
+
+    let authResult;
+    try {
+      authResult = await connector.auth.startAuth(
+        input.params,
+        (progress) => {
+          if (controller.signal.aborted) return;
+          const p = progress.payload ?? {};
+          this.emitEvent({
+            kind: "event",
+            type: "connector.auth_event",
+            connectorId: input.connectorId,
+            accountId: input.accountId ?? input.connectorId,
+            eventType: progress.type,
+            payload: {
+              status: typeof p.status === "string" ? p.status : undefined,
+              message: typeof p.message === "string" ? p.message : undefined,
+              url: typeof p.url === "string" ? p.url : undefined,
+              userCode: typeof p.userCode === "string" ? p.userCode : undefined,
+              expiresIn:
+                typeof p.expiresIn === "number" ? p.expiresIn : undefined,
+              redirectUri:
+                typeof p.redirectUri === "string" ? p.redirectUri : undefined,
+            },
+          });
+        },
+        controller.signal,
+      );
+    } finally {
+      if (this.activeAuthControllers.get(input.connectorId) === controller) {
+        this.activeAuthControllers.delete(input.connectorId);
+      }
+    }
 
     const saved = this.plugins.upsertAccount({
       id: input.accountId,
@@ -156,7 +214,9 @@ export class PluginHost {
       throw new Error(`连接器未注册：${account.connectorId}`);
     }
     const secret = await this.loadAccountSecret(account.secretRef);
+    const beforeSnapshot = JSON.stringify(secret);
     const scopes = await connector.listScopes(secret);
+    await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
     return {
       accountId: account.id,
       connectorId: account.connectorId,
@@ -196,10 +256,12 @@ export class PluginHost {
 
       try {
         const secret = await this.loadAccountSecret(account.secretRef);
+        const beforeSnapshot = JSON.stringify(secret);
         const pollRes = await connector.ingest.poll({
           secret,
           scopes,
         });
+        await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
 
         for (const [scopeId, cursor] of Object.entries(pollRes.nextCursors)) {
           this.plugins.updateScopeSyncCursor(scopeId, cursor);
@@ -481,6 +543,7 @@ export class PluginHost {
       throw new Error(`关联外部账号不存在：${accountId}`);
     }
     const secret = await this.loadAccountSecret(account.secretRef);
+    const beforeSnapshot = JSON.stringify(secret);
     const ctx = {
       accountId: account.id,
       spaceId: params.spaceId,
@@ -490,6 +553,7 @@ export class PluginHost {
 
     if (action.riskLevel === "read") {
       const output = await action.execute(parsedInput.data, ctx);
+      await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
       return { executed: true, output };
     }
 
@@ -626,6 +690,7 @@ export class PluginHost {
     }
 
     const secret = await this.loadAccountSecret(account.secretRef);
+    const beforeSnapshot = JSON.stringify(secret);
     const boundScopes = this.plugins
       .listBoundScopesForSpace(item.spaceId)
       .filter((s) => s.enabled && s.connectorId === connectorId);
@@ -637,6 +702,7 @@ export class PluginHost {
       secret,
       boundScopes,
     });
+    await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
 
     this.tasks.savePendingExecutionResult(pendingId, {
       ok: true,
@@ -674,5 +740,16 @@ export class PluginHost {
       throw new Error("未在安全凭据存储中找到该外部账号的授权密钥，请重新授权。");
     }
     return JSON.parse(raw) as DecryptedSecret;
+  }
+
+  private async persistSecretIfMutated(
+    secretRef: string,
+    beforeSnapshot: string,
+    secret: DecryptedSecret,
+  ): Promise<void> {
+    const afterSnapshot = JSON.stringify(secret);
+    if (afterSnapshot !== beforeSnapshot) {
+      await this.secrets.set(secretRef, afterSnapshot);
+    }
   }
 }

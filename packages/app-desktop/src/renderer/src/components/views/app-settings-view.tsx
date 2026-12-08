@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
+import {
+  ConnectorAuthDialog,
+  type AuthDialogConnectorId,
+} from "@/components/overlays/connector-auth-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -224,28 +228,12 @@ export function AppSettingsView() {
   const deleteModelProvider = useWorkspaceStore((s) => s.deleteModelProvider);
   const testModelProvider = useWorkspaceStore((s) => s.testModelProvider);
   const updateModelProfile = useWorkspaceStore((s) => s.updateModelProfile);
-  const startConnectorAuth = useWorkspaceStore((s) => s.startConnectorAuth);
   const deleteConnectorAccount = useWorkspaceStore(
     (s) => s.deleteConnectorAccount,
   );
 
-  const [authDialogConnector, setAuthDialogConnector] = useState<
-    null | "github" | "asana" | "email" | "mcp-bridge"
-  >(null);
-  const [authToken, setAuthToken] = useState("");
-  const [authBaseUrl, setAuthBaseUrl] = useState("");
-  const [emailPreset, setEmailPreset] = useState("gmail");
-  const [emailUser, setEmailUser] = useState("");
-  const [emailPass, setEmailPass] = useState("");
-  const [emailImapHost, setEmailImapHost] = useState("");
-  const [emailSmtpHost, setEmailSmtpHost] = useState("");
-  const [mcpTransport, setMcpTransport] = useState<"stdio" | "http">("stdio");
-  const [mcpName, setMcpName] = useState("");
-  const [mcpCommand, setMcpCommand] = useState("");
-  const [mcpArgs, setMcpArgs] = useState("");
-  const [mcpUrl, setMcpUrl] = useState("");
-  const [mcpReadOnlyTools, setMcpReadOnlyTools] = useState("");
-  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authDialogConnector, setAuthDialogConnector] =
+    useState<AuthDialogConnectorId | null>(null);
 
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [form, setForm] = useState<ProviderFormState>({
@@ -277,71 +265,8 @@ export function AppSettingsView() {
       )
     : undefined;
 
-  const openConnectorAuth = (
-    connectorId: "github" | "asana" | "email" | "mcp-bridge",
-  ) => {
-    setAuthToken("");
-    setAuthBaseUrl("");
-    setEmailPreset("gmail");
-    setEmailUser("");
-    setEmailPass("");
-    setEmailImapHost("");
-    setEmailSmtpHost("");
-    setMcpTransport("stdio");
-    setMcpName("");
-    setMcpCommand("");
-    setMcpArgs("");
-    setMcpUrl("");
-    setMcpReadOnlyTools("");
+  const openConnectorAuth = (connectorId: AuthDialogConnectorId) => {
     setAuthDialogConnector(connectorId);
-  };
-
-  const handleSubmitConnectorAuth = async () => {
-    if (!authDialogConnector) return;
-    setAuthSubmitting(true);
-    let ok = false;
-    if (authDialogConnector === "github") {
-      ok = await startConnectorAuth({
-        connectorId: "github",
-        params: {
-          token: authToken.trim(),
-          ...(authBaseUrl.trim() ? { baseUrl: authBaseUrl.trim() } : {}),
-        },
-      });
-    } else if (authDialogConnector === "asana") {
-      ok = await startConnectorAuth({
-        connectorId: "asana",
-        params: { token: authToken.trim() },
-      });
-    } else if (authDialogConnector === "email") {
-      ok = await startConnectorAuth({
-        connectorId: "email",
-        params: {
-          preset: emailPreset,
-          user: emailUser.trim(),
-          pass: emailPass.trim(),
-          ...(emailImapHost.trim() ? { imapHost: emailImapHost.trim() } : {}),
-          ...(emailSmtpHost.trim() ? { smtpHost: emailSmtpHost.trim() } : {}),
-        },
-      });
-    } else if (authDialogConnector === "mcp-bridge") {
-      ok = await startConnectorAuth({
-        connectorId: "mcp-bridge",
-        displayName: mcpName.trim() ? `MCP · ${mcpName.trim()}` : undefined,
-        params: {
-          transport: mcpTransport,
-          name: mcpName.trim(),
-          command: mcpCommand.trim(),
-          args: mcpArgs.trim(),
-          url: mcpUrl.trim(),
-          readOnlyTools: mcpReadOnlyTools.trim(),
-        },
-      });
-    }
-    setAuthSubmitting(false);
-    if (ok) {
-      setAuthDialogConnector(null);
-    }
   };
 
   const tabs: {
@@ -978,280 +903,10 @@ export function AppSettingsView() {
       </div>
 
       {/* External Connector Auth Dialog */}
-      <Dialog
-        open={authDialogConnector !== null}
-        onOpenChange={(open) => {
-          if (!open) setAuthDialogConnector(null);
-        }}
-      >
-        <DialogContent className="sm:max-w-[440px]">
-          <DialogHeader>
-            <DialogTitle>
-              授权连接{" "}
-              {authDialogConnector === "github"
-                ? "GitHub"
-                : authDialogConnector === "asana"
-                  ? "Asana"
-                  : authDialogConnector === "mcp-bridge"
-                    ? "MCP Server"
-                    : "Email 邮箱"}
-            </DialogTitle>
-            <DialogDescription>
-              凭据仅加密存放在本机系统钥匙串中，不会以明文写入数据库。
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex flex-col gap-3 py-1">
-            {authDialogConnector === "github" && (
-              <>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="gh-pat" className="text-xs">
-                    Personal Access Token (repo / read:user)
-                  </Label>
-                  <Input
-                    id="gh-pat"
-                    type="password"
-                    value={authToken}
-                    onChange={(e) => setAuthToken(e.target.value)}
-                    placeholder="ghp_... 或 github_pat_..."
-                    className="font-mono text-xs"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="gh-base" className="text-xs">
-                    API Base URL（可选，默认官方 GitHub）
-                  </Label>
-                  <Input
-                    id="gh-base"
-                    value={authBaseUrl}
-                    onChange={(e) => setAuthBaseUrl(e.target.value)}
-                    placeholder="https://api.github.com"
-                    className="font-mono text-xs"
-                  />
-                </div>
-              </>
-            )}
-
-            {authDialogConnector === "asana" && (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="asana-pat" className="text-xs">
-                  Asana Personal Access Token
-                </Label>
-                <Input
-                  id="asana-pat"
-                  type="password"
-                  value={authToken}
-                  onChange={(e) => setAuthToken(e.target.value)}
-                  placeholder="2/1234567890..."
-                  className="font-mono text-xs"
-                />
-              </div>
-            )}
-
-            {authDialogConnector === "mcp-bridge" && (
-              <>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mcp-name" className="text-xs">
-                    服务名称
-                  </Label>
-                  <Input
-                    id="mcp-name"
-                    value={mcpName}
-                    onChange={(e) => setMcpName(e.target.value)}
-                    placeholder="例如：公司工单 MCP / Linear"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mcp-transport" className="text-xs">
-                    传输协议
-                  </Label>
-                  <NativeSelect
-                    id="mcp-transport"
-                    value={mcpTransport}
-                    onChange={(e) =>
-                      setMcpTransport(e.target.value as "stdio" | "http")
-                    }
-                    className="w-full"
-                  >
-                    <NativeSelectOption value="stdio">
-                      标准本地进程（stdio）
-                    </NativeSelectOption>
-                    <NativeSelectOption value="http">
-                      远程 Streamable HTTP
-                    </NativeSelectOption>
-                  </NativeSelect>
-                </div>
-                {mcpTransport === "stdio" ? (
-                  <>
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="mcp-cmd" className="text-xs">
-                        启动命令（command）
-                      </Label>
-                      <Input
-                        id="mcp-cmd"
-                        value={mcpCommand}
-                        onChange={(e) => setMcpCommand(e.target.value)}
-                        placeholder="npx 或 node"
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="mcp-args" className="text-xs">
-                        启动参数（空格分隔或 JSON 数组）
-                      </Label>
-                      <Input
-                        id="mcp-args"
-                        value={mcpArgs}
-                        onChange={(e) => setMcpArgs(e.target.value)}
-                        placeholder="-y @modelcontextprotocol/server-filesystem /tmp"
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mcp-url" className="text-xs">
-                      MCP Server URL
-                    </Label>
-                    <Input
-                      id="mcp-url"
-                      value={mcpUrl}
-                      onChange={(e) => setMcpUrl(e.target.value)}
-                      placeholder="https://mcp.example.com/mcp"
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                )}
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mcp-ro" className="text-xs">
-                    只读工具白名单（可选，逗号分隔；其余一律走待拍板确认卡片）
-                  </Label>
-                  <Input
-                    id="mcp-ro"
-                    value={mcpReadOnlyTools}
-                    onChange={(e) => setMcpReadOnlyTools(e.target.value)}
-                    placeholder="get_status, list_projects"
-                    className="font-mono text-xs"
-                  />
-                </div>
-              </>
-            )}
-
-            {authDialogConnector === "email" && (
-              <>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="email-preset" className="text-xs">
-                    邮箱服务商预设
-                  </Label>
-                  <NativeSelect
-                    id="email-preset"
-                    value={emailPreset}
-                    onChange={(e) => setEmailPreset(e.target.value)}
-                    className="w-full"
-                  >
-                    <NativeSelectOption value="gmail">
-                      Gmail (imap.gmail.com)
-                    </NativeSelectOption>
-                    <NativeSelectOption value="outlook">
-                      Outlook / Office 365
-                    </NativeSelectOption>
-                    <NativeSelectOption value="qq_exmail">
-                      腾讯企业邮 (imap.exmail.qq.com)
-                    </NativeSelectOption>
-                    <NativeSelectOption value="aliyun">
-                      阿里企业邮 (imap.qiye.aliyun.com)
-                    </NativeSelectOption>
-                    <NativeSelectOption value="netease">
-                      网易邮箱 (imap.163.com)
-                    </NativeSelectOption>
-                    <NativeSelectOption value="custom">
-                      自定义 IMAP / SMTP
-                    </NativeSelectOption>
-                  </NativeSelect>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="email-user" className="text-xs">
-                    邮箱账号
-                  </Label>
-                  <Input
-                    id="email-user"
-                    value={emailUser}
-                    onChange={(e) => setEmailUser(e.target.value)}
-                    placeholder="you@company.com"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="email-pass" className="text-xs">
-                    应用专用密码 / 授权码
-                  </Label>
-                  <Input
-                    id="email-pass"
-                    type="password"
-                    value={emailPass}
-                    onChange={(e) => setEmailPass(e.target.value)}
-                    placeholder="应用专用密码"
-                    className="font-mono text-xs"
-                  />
-                </div>
-                {emailPreset === "custom" && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="email-imap" className="text-xs">
-                        IMAP 主机
-                      </Label>
-                      <Input
-                        id="email-imap"
-                        value={emailImapHost}
-                        onChange={(e) => setEmailImapHost(e.target.value)}
-                        placeholder="imap.example.com"
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="email-smtp" className="text-xs">
-                        SMTP 主机
-                      </Label>
-                      <Input
-                        id="email-smtp"
-                        value={emailSmtpHost}
-                        onChange={(e) => setEmailSmtpHost(e.target.value)}
-                        placeholder="smtp.example.com"
-                        className="font-mono text-xs"
-                      />
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setAuthDialogConnector(null)}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={authSubmitting}
-              onClick={() => void handleSubmitConnectorAuth()}
-            >
-              {authSubmitting ? (
-                <>
-                  <Spinner className="mr-1.5 size-3.5" />
-                  <span>验证并连接…</span>
-                </>
-              ) : (
-                "验证并保存"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConnectorAuthDialog
+        connectorId={authDialogConnector}
+        onClose={() => setAuthDialogConnector(null)}
+      />
 
       {/* Model Provider Create / Edit Dialog */}
       <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>

@@ -5,18 +5,28 @@ import type {
   ScopeDescriptor,
 } from "@lila/protocol";
 import { z } from "zod";
+import {
+  refreshOAuthSecretIfNeeded,
+  runOAuthPkceFlow,
+} from "../auth/oauth-helper.js";
 import { defineConnectorAction } from "./action-helper.js";
 
 const ASANA_BASE_URL = "https://app.asana.com/api/1.0";
+const ASANA_AUTHORIZE_URL = "https://app.asana.com/-/oauth_authorize";
+const ASANA_TOKEN_URL = "https://app.asana.com/-/oauth_token";
 
 async function asanaFetch<T>(
   secret: DecryptedSecret,
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const token = secret.token?.trim();
+  const token = await refreshOAuthSecretIfNeeded({
+    secret,
+    tokenUrl: ASANA_TOKEN_URL,
+    providerLabel: "Asana",
+  });
   if (!token) {
-    throw new Error("Asana 凭据缺少 Personal Access Token");
+    throw new Error("Asana 凭据缺少访问令牌，请重新授权连接");
   }
   const response = await fetch(`${ASANA_BASE_URL}${path}`, {
     ...init,
@@ -89,13 +99,80 @@ export const asanaConnector: ConnectorDefinition = {
     "查询指派给用户的单子请优先调用 asana:list_my_tasks；查看项目单子用 asana:list_tasks；搜索单子用 asana:search_tasks；写操作需经待拍板卡片确认。",
 
   auth: {
-    async startAuth(params, emit) {
-      const token = typeof params.token === "string" ? params.token.trim() : "";
-      if (!token) {
-        throw new Error("请输入 Asana Personal Access Token");
+    async startAuth(params, emit, signal) {
+      const mode =
+        typeof params.mode === "string" ? params.mode.trim() : "pat";
+      let secret: DecryptedSecret;
+      let authSource: "oauth_pkce" | "pat" = "pat";
+
+      if (mode === "oauth_pkce") {
+        authSource = "oauth_pkce";
+        const clientId =
+          (typeof params.clientId === "string" ? params.clientId.trim() : "") ||
+          process.env.LILA_ASANA_CLIENT_ID?.trim() ||
+          "";
+        const clientSecret =
+          (typeof params.clientSecret === "string"
+            ? params.clientSecret.trim()
+            : "") ||
+          process.env.LILA_ASANA_CLIENT_SECRET?.trim() ||
+          "";
+
+        if (!clientId) {
+          throw new Error(
+            "请填写 Asana OAuth App 的 Client ID（在 Asana 开发者控制台勾选「原生或命令行应用程序」即可免填 Client Secret）。",
+          );
+        }
+
+        const customCallback =
+          typeof params.redirectUri === "string" ? params.redirectUri.trim() : "";
+        let redirectHost: "localhost" | "127.0.0.1" = "localhost";
+        let preferredPort = 3334;
+        let callbackPath = "/oauth/callback";
+        if (customCallback) {
+          try {
+            const parsed = new URL(customCallback);
+            if (parsed.hostname === "127.0.0.1") redirectHost = "127.0.0.1";
+            if (parsed.port) preferredPort = Number(parsed.port);
+            if (parsed.pathname) callbackPath = parsed.pathname;
+          } catch {
+            // Keep default localhost:3334/oauth/callback
+          }
+        }
+
+        const { tokens, expiresAt } = await runOAuthPkceFlow(
+          {
+            providerLabel: "Asana",
+            authorizeUrl: ASANA_AUTHORIZE_URL,
+            tokenUrl: ASANA_TOKEN_URL,
+            clientId,
+            clientSecret: clientSecret || undefined,
+            redirectHost,
+            preferredPort,
+            callbackPath,
+          },
+          emit,
+          signal,
+        );
+
+        secret = {
+          token: tokens.access_token,
+          ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
+          oauthClientId: clientId,
+          ...(clientSecret ? { oauthClientSecret: clientSecret } : {}),
+          authSource,
+        };
+      } else {
+        const token = typeof params.token === "string" ? params.token.trim() : "";
+        if (!token) {
+          throw new Error("请输入 Asana Personal Access Token");
+        }
+        emit({ type: "status", payload: { message: "正在验证 Asana PAT…" } });
+        secret = { token, authSource: "pat" };
       }
-      emit({ type: "status", payload: { message: "正在验证 Asana PAT…" } });
-      const secret: DecryptedSecret = { token };
+
+      emit({ type: "status", payload: { message: "正在获取 Asana 账号信息…" } });
       const me = await asanaFetch<AsanaUser>(secret, "/users/me");
       return {
         displayName: me.name ? `Asana · ${me.name}` : "Asana",
@@ -104,6 +181,7 @@ export const asanaConnector: ConnectorDefinition = {
           userGid: me.gid,
           email: me.email,
           workspaces: me.workspaces ?? [],
+          authSource,
         },
       };
     },

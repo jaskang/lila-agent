@@ -50,7 +50,7 @@ export interface ActionPreviewCard {
 export type DecryptedSecret = Record<string, string>;
 
 export interface AuthProgressEvent {
-  type: "qr" | "device_code" | "status";
+  type: "qr" | "device_code" | "oauth_url" | "status";
   payload: Record<string, unknown>;
 }
 
@@ -76,6 +76,16 @@ export interface ConnectorAction<TInput = unknown, TOutput = unknown> {
   execute: (input: TInput, ctx: ActionContext) => Promise<TOutput>;
 }
 
+export interface AuthAbortSignal {
+  readonly aborted: boolean;
+  addEventListener(
+    type: "abort",
+    listener: () => void,
+    options?: { once?: boolean },
+  ): void;
+  removeEventListener(type: "abort", listener: () => void): void;
+}
+
 export interface ConnectorDefinition {
   id: string;
   displayName: string;
@@ -87,6 +97,7 @@ export interface ConnectorDefinition {
     startAuth(
       params: Record<string, unknown>,
       emit: (event: AuthProgressEvent) => void,
+      signal?: AuthAbortSignal,
     ): Promise<AuthResult>;
     testConnection(
       secret: DecryptedSecret,
