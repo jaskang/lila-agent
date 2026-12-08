@@ -523,33 +523,96 @@ export class PluginRepository {
     return rows.map(mapEventRow);
   }
 
+  getEventStatsBySpace(
+    spaceId: string,
+  ): Array<{ connectorId: string; count: number; latestOccurredAt: string | null }> {
+    const rows = this.db
+      .prepare(
+        `SELECT connector_id, COUNT(*) AS cnt, MAX(occurred_at) AS latest_at
+         FROM external_events
+         WHERE space_id = ?
+         GROUP BY connector_id
+         ORDER BY cnt DESC`,
+      )
+      .all(spaceId) as unknown as Array<{
+      connector_id: string;
+      cnt: number;
+      latest_at: string | null;
+    }>;
+
+    return rows.map((r) => ({
+      connectorId: r.connector_id,
+      count: Number(r.cnt),
+      latestOccurredAt: r.latest_at,
+    }));
+  }
+
   searchEvents(
     spaceId: string,
     query: string,
     options?: { connectorId?: string; limit?: number },
   ): ExternalEventRecord[] {
-    const matchExpr = buildFtsQuery(query);
-    if (!matchExpr) return this.listEvents(spaceId, options);
+    const trimmed = query.trim();
+    if (!trimmed) return this.listEvents(spaceId, options);
 
-    const params: Array<string | number> = [spaceId, matchExpr];
-    let connectorClause = "";
-    if (options?.connectorId) {
-      connectorClause = "AND e.connector_id = ?";
-      params.push(options.connectorId);
+    const limit = options?.limit ?? 30;
+    const hasSpecialSymbol = /[@#+:/._-]/.test(trimmed);
+
+    if (!hasSpecialSymbol) {
+      const matchExpr = buildFtsQuery(trimmed);
+      if (matchExpr) {
+        const params: Array<string | number> = [spaceId, matchExpr];
+        let connectorClause = "";
+        if (options?.connectorId) {
+          connectorClause = "AND e.connector_id = ?";
+          params.push(options.connectorId);
+        }
+        params.push(limit);
+
+        const rows = this.db
+          .prepare(
+            `SELECT e.id, e.account_id, e.space_id, e.scope_id, e.topic_id, e.connector_id, e.external_id, e.event_type, e.author, e.title, e.body, e.raw_url, e.occurred_at, e.ingested_at, e.is_urgent, e.digested_at
+             FROM external_events_fts f
+             JOIN external_events e ON e.id = f.event_id
+             WHERE f.space_id = ? AND external_events_fts MATCH ? ${connectorClause}
+             ORDER BY bm25(external_events_fts), e.occurred_at DESC
+             LIMIT ?`,
+          )
+          .all(...params) as unknown as EventRow[];
+        if (rows.length > 0) {
+          return rows.map(mapEventRow);
+        }
+      }
     }
-    params.push(options?.limit ?? 20);
 
-    const rows = this.db
+    // Fallback LIKE search for symbols (e.g. "@", "@86191...", "#123") or FTS misses
+    const likePattern = `%${trimmed.replace(/[\\%_]/g, "\\$&")}%`;
+    const likeParams: Array<string | number> = [
+      spaceId,
+      likePattern,
+      likePattern,
+      likePattern,
+    ];
+    let likeConnectorClause = "";
+    if (options?.connectorId) {
+      likeConnectorClause = "AND connector_id = ?";
+      likeParams.push(options.connectorId);
+    }
+    likeParams.push(limit);
+
+    const likeRows = this.db
       .prepare(
-        `SELECT e.id, e.account_id, e.space_id, e.scope_id, e.topic_id, e.connector_id, e.external_id, e.event_type, e.author, e.title, e.body, e.raw_url, e.occurred_at, e.ingested_at, e.is_urgent, e.digested_at
-         FROM external_events_fts f
-         JOIN external_events e ON e.id = f.event_id
-         WHERE f.space_id = ? AND external_events_fts MATCH ? ${connectorClause}
-         ORDER BY bm25(external_events_fts), e.occurred_at DESC
+        `SELECT id, account_id, space_id, scope_id, topic_id, connector_id, external_id, event_type, author, title, body, raw_url, occurred_at, ingested_at, is_urgent, digested_at
+         FROM external_events
+         WHERE space_id = ?
+           AND (body LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR COALESCE(title, '') LIKE ? ESCAPE '\\')
+           ${likeConnectorClause}
+         ORDER BY occurred_at DESC
          LIMIT ?`,
       )
-      .all(...params) as unknown as EventRow[];
-    return rows.map(mapEventRow);
+      .all(...likeParams) as unknown as EventRow[];
+
+    return likeRows.map(mapEventRow);
   }
 
   markEventsDigested(eventIds: string[]): void {
@@ -568,6 +631,108 @@ export class PluginRepository {
       this.db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  /**
+   * Rewrites numeric WhatsApp sender IDs and `@digits` mentions in already
+   * ingested events once contact display names / LID mappings become known.
+   */
+  rewriteWhatsAppEventNames(
+    accountId: string,
+    contactNames: Record<string, string>,
+  ): number {
+    if (Object.keys(contactNames).length === 0) return 0;
+
+    const rows = this.db
+      .prepare(
+        `SELECT id, space_id, author, title, body
+         FROM external_events
+         WHERE account_id = ? AND connector_id = 'whatsapp'`,
+      )
+      .all(accountId) as unknown as Array<{
+      id: string;
+      space_id: string;
+      author: string;
+      title: string | null;
+      body: string;
+    }>;
+
+    const updates: Array<{
+      id: string;
+      spaceId: string;
+      author: string;
+      title: string | null;
+      body: string;
+    }> = [];
+
+    for (const row of rows) {
+      let nextAuthor = row.author;
+      const authorSuffixMatch = /^(.* · )(\+?\d{6,20})$/.exec(row.author);
+      if (authorSuffixMatch) {
+        const bare = authorSuffixMatch[2]!.replace(/^\+/, "");
+        const resolved = contactNames[bare];
+        if (resolved) {
+          nextAuthor = `${authorSuffixMatch[1]}${resolved}`;
+        }
+      } else if (/^\+?\d{6,20}$/.test(row.author)) {
+        const resolved = contactNames[row.author.replace(/^\+/, "")];
+        if (resolved) {
+          nextAuthor = resolved;
+        }
+      }
+
+      const nextBody = row.body.replace(
+        /@(\d{6,20})\b/g,
+        (full, digits: string) => {
+          const resolved = contactNames[digits];
+          return resolved ? `@${resolved}` : full;
+        },
+      );
+
+      if (nextAuthor !== row.author || nextBody !== row.body) {
+        updates.push({
+          id: row.id,
+          spaceId: row.space_id,
+          author: nextAuthor,
+          title: row.title,
+          body: nextBody,
+        });
+      }
+    }
+
+    if (updates.length === 0) return 0;
+
+    const updateEventStmt = this.db.prepare(
+      "UPDATE external_events SET author = ?, body = ? WHERE id = ?",
+    );
+    const deleteFtsStmt = this.db.prepare(
+      "DELETE FROM external_events_fts WHERE event_id = ?",
+    );
+    const insertFtsStmt = this.db.prepare(
+      `INSERT INTO external_events_fts (event_id, space_id, title, body, author)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+
+    this.db.exec("BEGIN");
+    try {
+      for (const u of updates) {
+        updateEventStmt.run(u.author, u.body, u.id);
+        deleteFtsStmt.run(u.id);
+        insertFtsStmt.run(
+          u.id,
+          u.spaceId,
+          normalizeForFts(u.title ?? ""),
+          normalizeForFts(u.body),
+          normalizeForFts(u.author),
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return updates.length;
   }
 
   // ---- Schedules ----

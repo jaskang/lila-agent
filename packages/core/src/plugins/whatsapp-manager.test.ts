@@ -26,6 +26,40 @@ process.on("message", (msg) => {
     setTimeout(() => {
       process.send({ type: "status", authState: "connected", displayName: "WhatsApp · 测试号", detail: "长连接在线" });
       process.send({
+        type: "history_events",
+        events: [
+          {
+            externalId: "wa:client-group@g.us:h0",
+            scopeExternalId: "client-group@g.us",
+            eventType: "message",
+            author: "客户对接群 · 85266530646",
+            title: "客户对接群",
+            body: "Hi @176231769186415 昨天同步的排期表大家都确认了吗？",
+            occurredAt: new Date(Date.now() - 3600_000).toISOString(),
+          },
+          {
+            externalId: "wa:family@s.whatsapp.net:h1",
+            scopeExternalId: "family@s.whatsapp.net",
+            eventType: "message",
+            author: "家人",
+            body: "私聊历史记录不应进入工作空间",
+            occurredAt: new Date(Date.now() - 7200_000).toISOString(),
+          },
+        ],
+      });
+      process.send({
+        type: "contacts_updated",
+        contactNames: {
+          "85266530646": "Chakie",
+          "176231769186415": "Jarax",
+        },
+        selfInfo: {
+          name: "Jarax",
+          phone: "8619118052206",
+          lid: "176231769186415",
+        },
+      });
+      process.send({
         type: "incoming_event",
         event: {
           externalId: "wa:client-group@g.us:m1",
@@ -38,6 +72,40 @@ process.on("message", (msg) => {
         }
       });
       // Private chat NOT bound to work space must be dropped silently
+      process.send({
+        type: "history_events",
+        events: [
+          {
+            externalId: "wa:client-group@g.us:h0",
+            scopeExternalId: "client-group@g.us",
+            eventType: "message",
+            author: "客户对接群 · 85266530646",
+            title: "客户对接群",
+            body: "Hi @176231769186415 昨天同步的排期表大家都确认了吗？",
+            occurredAt: new Date(Date.now() - 3600_000).toISOString(),
+          },
+          {
+            externalId: "wa:family@s.whatsapp.net:h1",
+            scopeExternalId: "family@s.whatsapp.net",
+            eventType: "message",
+            author: "家人",
+            body: "私聊历史记录不应进入工作空间",
+            occurredAt: new Date(Date.now() - 7200_000).toISOString(),
+          },
+        ],
+      });
+      process.send({
+        type: "contacts_updated",
+        contactNames: {
+          "85266530646": "Chakie",
+          "176231769186415": "Jarax",
+        },
+        selfInfo: {
+          name: "Jarax",
+          phone: "8619118052206",
+          lid: "176231769186415",
+        },
+      });
       process.send({
         type: "incoming_event",
         event: {
@@ -62,6 +130,60 @@ process.on("message", (msg) => {
           { externalId: "client-group@g.us", name: "客户对接群", scopeType: "group" },
           { externalId: "family@s.whatsapp.net", name: "家人", scopeType: "chat" },
         ],
+      });
+      return;
+    }
+    if (msg.method === "get_recent_messages") {
+      const jids = Array.isArray(msg.params?.jids) ? msg.params.jids : [];
+      const all = [
+        {
+          externalId: "wa:client-group@g.us:h0",
+          scopeExternalId: "client-group@g.us",
+          eventType: "message",
+          author: "客户对接群 · 陈总",
+          title: "客户对接群",
+          body: "昨天同步的排期表大家都确认了吗？",
+          occurredAt: new Date(Date.now() - 3600_000).toISOString(),
+        },
+      ].filter((e) => jids.includes(e.scopeExternalId));
+      process.send({
+        type: "rpc_response",
+        reqId: msg.reqId,
+        ok: true,
+        data: {
+          events: all,
+          anchors: {
+            "client-group@g.us": {
+              hasAnchor: true,
+              cachedCount: all.length,
+              oldestTimestampMs: Date.now() - 3600_000,
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (msg.method === "fetch_older_history") {
+      process.send({
+        type: "rpc_response",
+        reqId: msg.reqId,
+        ok: true,
+        data: {
+          requested: true,
+          received: true,
+          addedCount: 1,
+          events: [
+            {
+              externalId: "wa:client-group@g.us:h-older",
+              scopeExternalId: "client-group@g.us",
+              eventType: "message",
+              author: "客户对接群 · 王经理",
+              title: "客户对接群",
+              body: "上周评审结论：优先保 eShop 2.3 上线",
+              occurredAt: new Date(Date.now() - 86400_000).toISOString(),
+            },
+          ],
+        },
       });
       return;
     }
@@ -154,13 +276,13 @@ describe("M4 WhatsApp isolated worker, scope isolation, send gate, and crash res
       urgentRules: { authors: ["陈总"] },
     });
 
-    // Wait for QR + connected + stream event ingestion
+    // Wait for QR + connected + history & live stream event ingestion
     for (let i = 0; i < 60; i += 1) {
       const hasConnected = events.some(
         (e) => e.type === "connector.auth_event" && e.eventType === "connected",
       );
       const ingested = plugins.listEvents(workSpace.id);
-      if (hasConnected && ingested.length > 0) break;
+      if (hasConnected && ingested.length >= 2) break;
       await new Promise((r) => setTimeout(r, 25));
     }
 
@@ -174,13 +296,51 @@ describe("M4 WhatsApp isolated worker, scope isolation, send gate, and crash res
       ),
     ).toBe(true);
 
-    // 2. Scope privacy: client-group ingested + urgent alert triggered; unbound family chat dropped!
+    // 2. Scope privacy: bound group live + history ingested (history stays non-urgent); unbound family chat dropped!
     const storedEvents = plugins.listEvents(workSpace.id);
-    expect(storedEvents).toHaveLength(1);
-    expect(storedEvents[0]?.author).toContain("陈总");
-    expect(storedEvents[0]?.isUrgent).toBe(true);
+    expect(storedEvents).toHaveLength(2);
+    expect(storedEvents.every((e) => e.externalId.includes("client-group@g.us"))).toBe(true);
+    const liveEvent = storedEvents.find((e) => e.externalId.endsWith(":m1"));
+    const historyEvent = storedEvents.find((e) => e.externalId.endsWith(":h0"));
+    expect(liveEvent?.isUrgent).toBe(true);
+    expect(historyEvent?.isUrgent).toBe(false);
+    expect(historyEvent?.author).toBe("客户对接群 · Chakie");
+    expect(historyEvent?.body).toContain("@Jarax");
+    expect(historyEvent?.body).not.toContain("@176231769186415");
 
-    // 3. listScopes via IPC returns available chats
+    // 3. Read-only history actions: list_recent_messages & fetch_older_history (with scope boundary check)
+    const recentRes = await pluginHost.invokeAction({
+      spaceId: workSpace.id,
+      botId: leadBot.id,
+      connectorId: "whatsapp",
+      actionName: "list_recent_messages",
+      input: { limit: 10 },
+    });
+    expect(recentRes.executed).toBe(true);
+    expect((recentRes.output as { total: number }).total).toBe(2);
+
+    await expect(
+      pluginHost.invokeAction({
+        spaceId: workSpace.id,
+        botId: leadBot.id,
+        connectorId: "whatsapp",
+        actionName: "list_recent_messages",
+        input: { jid: "family@s.whatsapp.net" },
+      }),
+    ).rejects.toThrow(/越界读取/);
+
+    const olderRes = await pluginHost.invokeAction({
+      spaceId: workSpace.id,
+      botId: leadBot.id,
+      connectorId: "whatsapp",
+      actionName: "fetch_older_history",
+      input: { jid: "client-group@g.us", count: 20 },
+    });
+    expect(olderRes.executed).toBe(true);
+    expect((olderRes.output as { addedCount: number }).addedCount).toBe(1);
+    expect(plugins.listEvents(workSpace.id)).toHaveLength(3);
+
+    // 4. listScopes via IPC returns available chats
     const chats = await pluginHost.listAccountScopes(account.id);
     expect(chats.scopes.map((s) => s.externalId)).toContain("client-group@g.us");
 

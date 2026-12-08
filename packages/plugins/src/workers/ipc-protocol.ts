@@ -13,7 +13,12 @@ export type ParentToWorkerMessage =
   | {
       type: "rpc";
       reqId: string;
-      method: "list_chats" | "send_message" | "logout";
+      method:
+        | "list_chats"
+        | "send_message"
+        | "get_recent_messages"
+        | "fetch_older_history"
+        | "logout";
       params?: Record<string, unknown>;
     }
   | {
@@ -45,10 +50,28 @@ export type WorkerToParentMessage =
       authState: WorkerAuthState;
       displayName?: string;
       detail?: string;
+      selfInfo?: {
+        name?: string;
+        phone?: string;
+        lid?: string;
+      };
+    }
+  | {
+      type: "contacts_updated";
+      contactNames: Record<string, string>;
+      selfInfo?: {
+        name?: string;
+        phone?: string;
+        lid?: string;
+      };
     }
   | {
       type: "incoming_event";
       event: NormalizedExternalEvent;
+    }
+  | {
+      type: "history_events";
+      events: NormalizedExternalEvent[];
     }
   | {
       type: "rpc_response";

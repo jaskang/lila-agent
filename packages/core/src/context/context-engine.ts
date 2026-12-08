@@ -10,6 +10,7 @@ import type {
 import { generateText, type ModelMessage } from "ai";
 import { z } from "zod";
 import type { ModelGateway } from "../model/gateway.js";
+import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
 export interface ContextEngineConfig {
@@ -151,6 +152,7 @@ export interface ContextEngineOptions {
   spaces: SpaceRepository;
   gateway: ModelGateway;
   connectors?: ConnectorRegistry;
+  plugins?: PluginRepository;
   emitEvent: (event: ServerEvent) => void;
   config?: Partial<ContextEngineConfig>;
   compactionTextRunner?: CompactionTextRunner;
@@ -160,6 +162,7 @@ export class ContextEngine {
   private readonly spaces: SpaceRepository;
   private readonly gateway: ModelGateway;
   private readonly connectors?: ConnectorRegistry;
+  private readonly plugins?: PluginRepository;
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly config: ContextEngineConfig;
   private readonly compactionTextRunner?: CompactionTextRunner;
@@ -169,6 +172,7 @@ export class ContextEngine {
     this.spaces = options.spaces;
     this.gateway = options.gateway;
     this.connectors = options.connectors;
+    this.plugins = options.plugins;
     this.emitEvent = options.emitEvent;
     this.config = { ...DEFAULT_CONTEXT_CONFIG, ...options.config };
     this.compactionTextRunner = options.compactionTextRunner;
@@ -218,6 +222,23 @@ export class ContextEngine {
       }
     }
 
+    const eventStats = this.plugins
+      ? this.plugins.getEventStatsBySpace(params.spaceId)
+      : [];
+    const boundAccountIds = new Set(externalScopes.map((s) => s.accountId));
+    const accountIdentityLines = this.plugins
+      ? this.plugins
+          .listAccountViews()
+          .filter((acc) => boundAccountIds.has(acc.id))
+          .map((acc) => {
+            const selfLid =
+              typeof acc.meta?.selfLid === "string" && acc.meta.selfLid
+                ? ` (LID:${acc.meta.selfLid})`
+                : "";
+            return `${acc.connectorId}: ${acc.displayName}${selfLid}`;
+          })
+      : [];
+
     // L0: Identity, boundaries, topics, team directory
     const l0Parts: string[] = [
       leadBot.systemPrompt,
@@ -235,11 +256,20 @@ export class ContextEngine {
       workspaceDirs.length > 0
         ? `- 已绑定本地工作区目录：${workspaceDirs.join("、")}`
         : "- 已绑定本地工作区目录：暂无",
+      accountIdentityLines.length > 0
+        ? `- 当前用户已绑定外部账号身份：${accountIdentityLines.join("、")}`
+        : "",
       externalScopes.length > 0
         ? `- 已绑定外部数据源：${externalScopes.map((s) => `${s.connectorId}:${s.scopeName}(id:${s.scopeExternalId})`).join("、")}`
         : "",
+      eventStats.length > 0
+        ? `- 外部事件库实时统计（以此为准）：${eventStats.map((st) => `${st.connectorId}: ${st.count} 条${st.latestOccurredAt ? `（最新 ${st.latestOccurredAt.slice(0, 16).replace("T", " ")} UTC）` : ""}`).join("、")}`
+        : "",
       connectorActionLines.length > 0
-        ? `- 已绑定连接器可用动作：\n${connectorActionLines.join("\n")}`
+        ? `- 已绑定连接器可用动作（以此为准）：\n${connectorActionLines.join("\n")}`
+        : "",
+      externalScopes.length > 0
+        ? "- 实时核实规则：外部事件库数量与连接器能力会随用户同步/升级动态变化。只要用户询问外部消息、任务、邮件、@提及或最新动态，必须先调用 `query_events` 或 `read_plugin_detail` 重新查询当前真实数据，严禁沿用旧对话里“0 条 / 无只读权限 / 读不到”的历史结论。"
         : "",
     ].filter(Boolean);
 

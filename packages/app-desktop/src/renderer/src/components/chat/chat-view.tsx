@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -46,6 +46,10 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import {
+  extractWhatsAppContactNames,
+  resolveContactIdsInText,
+} from "@/lib/contact-display";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -59,7 +63,13 @@ export function ChatView() {
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const modelSettings = useWorkspaceStore((s) => s.modelSettings);
+  const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const updatePendingDraft = useWorkspaceStore((s) => s.updatePendingDraft);
+
+  const contactNames = useMemo(
+    () => extractWhatsAppContactNames(connectorAccounts),
+    [connectorAccounts],
+  );
   const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
   const resolvePending = useWorkspaceStore((s) => s.resolvePending);
 
@@ -287,7 +297,11 @@ export function ChatView() {
 
                 if (msg.kind === "lead") {
                   const rawContent = msg.content ?? msg.paragraphs.join("\n\n");
-                  const hasContent = rawContent.trim().length > 0;
+                  const displayContent = resolveContactIdsInText(
+                    rawContent,
+                    contactNames,
+                  );
+                  const hasContent = displayContent.trim().length > 0;
                   return (
                     <MessageScrollerItem key={msg.id} messageId={msg.id}>
                       <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
@@ -339,7 +353,7 @@ export function ChatView() {
                           ) : (
                             <div className="flex min-w-0 flex-col gap-2">
                               {hasContent ? (
-                                <MarkdownContent content={rawContent} />
+                                <MarkdownContent content={displayContent} />
                               ) : msg.streaming ? (
                                 <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                                   <Spinner className="size-3.5" />

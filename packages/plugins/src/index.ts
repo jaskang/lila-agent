@@ -7,6 +7,8 @@ export {
   getWhatsAppWorkerEntryPath,
   registerWhatsAppRuntimeBridge,
   whatsappConnector,
+  type WhatsAppFetchOlderResult,
+  type WhatsAppRecentMessagesResult,
   type WhatsAppRuntimeBridge,
 } from "./connectors/whatsapp.js";
 export { ConnectorRegistry } from "./registry.js";

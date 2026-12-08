@@ -222,7 +222,10 @@ export class PluginHost {
           const targetScope =
             scopeByExternalId.get(ev.scopeExternalId) ?? scopes[0];
           if (!targetScope) continue;
-          const isUrgent = matchesUrgentRules(ev, targetScope.urgentRules);
+          const isHistory = ev.meta?.isHistory === true;
+          const isUrgent = isHistory
+            ? false
+            : matchesUrgentRules(ev, targetScope.urgentRules);
           const bucket = groupedByScope.get(targetScope.id) ?? {
             scope: targetScope,
             events: [],
@@ -354,6 +357,80 @@ export class PluginHost {
     }
 
     return { ingestedCount, urgentCount };
+  }
+
+  /**
+   * Silently ingests historical/backfill events (e.g. WhatsApp history sync or
+   * on-demand pagination) strictly for explicitly bound scopes without firing
+   * urgent alert messages.
+   */
+  ingestHistoryEvents(
+    accountId: string,
+    events: NormalizedExternalEvent[],
+  ): { ingestedCount: number } {
+    if (events.length === 0) return { ingestedCount: 0 };
+    const account = this.plugins.getAccount(accountId);
+    if (!account) return { ingestedCount: 0 };
+
+    const boundScopes = this.plugins
+      .listBoundScopesForAccount(accountId)
+      .filter((s) => s.enabled);
+    if (boundScopes.length === 0) return { ingestedCount: 0 };
+
+    const scopesByExternalId = new Map<string, EnrichedBoundScope[]>();
+    for (const scope of boundScopes) {
+      const list = scopesByExternalId.get(scope.externalId) ?? [];
+      list.push(scope);
+      scopesByExternalId.set(scope.externalId, list);
+    }
+
+    const grouped = new Map<
+      string,
+      {
+        scope: EnrichedBoundScope;
+        events: Array<NormalizedExternalEvent & { isUrgent: boolean }>;
+      }
+    >();
+
+    for (const ev of events) {
+      const matching = scopesByExternalId.get(ev.scopeExternalId);
+      if (!matching) continue;
+      for (const scope of matching) {
+        const bucket = grouped.get(scope.id) ?? { scope, events: [] };
+        bucket.events.push({ ...ev, isUrgent: false });
+        grouped.set(scope.id, bucket);
+      }
+    }
+
+    let ingestedCount = 0;
+    const insertedBySpace = new Map<string, ExternalEventRecord[]>();
+
+    for (const { scope, events: scopedEvents } of grouped.values()) {
+      const inserted = this.plugins.ingestEvents({
+        accountId: account.id,
+        spaceId: scope.spaceId,
+        scopeId: scope.id,
+        topicId: scope.topicId,
+        connectorId: account.connectorId,
+        events: scopedEvents,
+      });
+      if (inserted.length === 0) continue;
+      ingestedCount += inserted.length;
+      const list = insertedBySpace.get(scope.spaceId) ?? [];
+      list.push(...inserted);
+      insertedBySpace.set(scope.spaceId, list);
+    }
+
+    for (const [spaceId, spaceEvents] of insertedBySpace.entries()) {
+      this.emitEvent({
+        kind: "event",
+        type: "event.ingested",
+        spaceId,
+        events: spaceEvents,
+      });
+    }
+
+    return { ingestedCount };
   }
 
   /**

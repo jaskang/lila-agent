@@ -223,6 +223,7 @@ export class CoreWsServer {
       spaces: options.spaces,
       gateway: options.gateway,
       connectors: options.connectors,
+      plugins: options.plugins,
       emitEvent: (event) => this.broadcast(event),
       config: options.contextConfig,
       compactionTextRunner: options.compactionTextRunner,

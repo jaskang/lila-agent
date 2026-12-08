@@ -354,25 +354,25 @@ export class LeadChatService {
       const plugins = this.plugins;
       tools.query_events = tool({
         description:
-          "按关键词、来源（github / asana / email / whatsapp）或高优标记查询当前空间已采集入库的外部动态事件。",
+          "实时查询当前空间已采集入库的外部动态事件（支持 github / asana / email / whatsapp，支持关键词或 @ 符号检索）。每次用户询问外部消息、动态或 @ 提及时务必重新调用本工具核实最新数据。",
         inputSchema: z.object({
-          query: z.string().optional().describe("可选 FTS5 检索关键词"),
+          query: z.string().optional().describe("可选检索关键词（支持中文、英文及 @ 等符号）"),
           connectorId: z
             .enum(["github", "asana", "email", "whatsapp"])
             .optional(),
           onlyUrgent: z.boolean().optional(),
-          limit: z.number().int().min(1).max(30).optional().default(12),
+          limit: z.number().int().min(1).max(100).optional().default(25),
         }),
         execute: async ({ query, connectorId, onlyUrgent, limit }) => {
           const events = query?.trim()
             ? plugins.searchEvents(params.spaceId, query, {
                 connectorId,
-                limit: limit ?? 12,
+                limit: limit ?? 25,
               })
             : plugins.listEvents(params.spaceId, {
                 connectorId,
                 onlyUrgent,
-                limit: limit ?? 12,
+                limit: limit ?? 25,
               });
           return {
             total: events.length,
@@ -396,7 +396,7 @@ export class LeadChatService {
       const pluginHost = this.pluginHost;
       tools.read_plugin_detail = tool({
         description:
-          "调用已绑定外部插件的只读动作获取实时详情（如 asana:list_my_tasks / asana:list_tasks / asana:search_tasks / asana:get_task / github:list_issues / github:get_pr_diff / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
+          "调用已绑定外部插件的只读动作获取实时详情（如 whatsapp:list_recent_messages / whatsapp:fetch_older_history / asana:list_my_tasks / asana:list_tasks / asana:search_tasks / asana:get_task / github:list_issues / github:get_pr_diff / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),

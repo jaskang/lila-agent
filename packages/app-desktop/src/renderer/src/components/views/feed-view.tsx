@@ -1,16 +1,26 @@
 import { RefreshCwIcon, SparklesIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  extractWhatsAppContactNames,
+  resolveContactIdsInText,
+} from "@/lib/contact-display";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function FeedView() {
   const space = useActiveSpace();
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const feedFilter = useWorkspaceStore((s) => s.feedFilter);
+
+  const contactNames = useMemo(
+    () => extractWhatsAppContactNames(connectorAccounts),
+    [connectorAccounts],
+  );
   const setFeedFilter = useWorkspaceStore((s) => s.setFeedFilter);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const syncActiveSpaceNow = useWorkspaceStore((s) => s.syncActiveSpaceNow);
@@ -160,9 +170,9 @@ export function FeedView() {
 
                   <p className="select-text pl-8 text-[12.5px] leading-relaxed text-muted-foreground">
                     <strong className="font-medium text-foreground">
-                      {ev.author}
+                      {resolveContactIdsInText(ev.author, contactNames)}
                     </strong>
-                    ：{ev.body}
+                    ：{resolveContactIdsInText(ev.body, contactNames)}
                   </p>
 
                   <div className="flex justify-end pl-8">

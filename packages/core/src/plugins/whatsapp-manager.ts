@@ -3,10 +3,13 @@ import { join } from "node:path";
 import {
   getWhatsAppWorkerEntryPath,
   registerWhatsAppRuntimeBridge,
+  type WhatsAppFetchOlderResult,
+  type WhatsAppRecentMessagesResult,
   type WorkerToParentMessage,
 } from "@lila/plugins";
 import type {
   ConnectorAccountView,
+  NormalizedExternalEvent,
   ScopeDescriptor,
   ServerEvent,
 } from "@lila/protocol";
@@ -53,6 +56,12 @@ export class WhatsAppWorkerManager {
 
     registerWhatsAppRuntimeBridge({
       listChats: (accountId) => this.listChats(accountId),
+      getRecentMessages: (accountId, params) =>
+        this.getRecentMessages(accountId, params),
+      listStoredMessages: (spaceId, params) =>
+        Promise.resolve(this.listStoredMessages(spaceId, params)),
+      fetchOlderHistory: (accountId, params) =>
+        this.fetchOlderHistory(accountId, params),
       sendMessage: (accountId, params) => this.sendMessage(accountId, params),
     });
   }
@@ -159,6 +168,104 @@ export class WhatsAppWorkerManager {
     return worker.rpc<ScopeDescriptor[]>("list_chats");
   }
 
+  async getRecentMessages(
+    accountId: string,
+    params: { jids: string[]; limit?: number },
+  ): Promise<WhatsAppRecentMessagesResult> {
+    const worker = this.workers.get(accountId);
+    if (!worker || !worker.isRunning()) {
+      return { events: [], anchors: {} };
+    }
+    return worker.rpc<WhatsAppRecentMessagesResult>(
+      "get_recent_messages",
+      params,
+    );
+  }
+
+  listStoredMessages(
+    spaceId: string,
+    params: { jids: string[]; limit?: number },
+  ): NormalizedExternalEvent[] {
+    const allowedSet = new Set(params.jids);
+    const scopes = this.plugins
+      .listBoundScopesForSpace(spaceId)
+      .filter((s) => s.connectorId === "whatsapp");
+    const jidByScopeId = new Map(scopes.map((s) => [s.id, s.externalId]));
+
+    const limit = params.limit ?? 50;
+    const rows = this.plugins.listEvents(spaceId, {
+      connectorId: "whatsapp",
+      limit: Math.max(limit * 4, 200),
+    });
+
+    const matched: NormalizedExternalEvent[] = [];
+    for (const row of rows) {
+      const jid =
+        (row.scopeId ? jidByScopeId.get(row.scopeId) : undefined) ??
+        extractJidFromExternalId(row.externalId);
+      if (!jid || (allowedSet.size > 0 && !allowedSet.has(jid))) continue;
+      matched.push({
+        externalId: row.externalId,
+        scopeExternalId: jid,
+        eventType: row.eventType,
+        author: row.author,
+        title: row.title ?? undefined,
+        body: row.body,
+        occurredAt: row.occurredAt,
+      });
+    }
+
+    return matched
+      .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+      .slice(-limit);
+  }
+
+  async fetchOlderHistory(
+    accountId: string,
+    params: { spaceId: string; jid: string; count?: number },
+  ): Promise<WhatsAppFetchOlderResult> {
+    const worker = this.workers.get(accountId);
+    if (!worker || !worker.isRunning()) {
+      throw new Error("WhatsApp 独立长连接子进程未运行，请先重新连接。");
+    }
+
+    // Fallback anchor from persisted SQLite events in case Core restarted
+    const stored = this.listStoredMessages(params.spaceId, {
+      jids: [params.jid],
+      limit: 200,
+    });
+    const oldestStored = stored[0];
+    const oldestMsgId = oldestStored
+      ? extractMessageIdFromExternalId(oldestStored.externalId)
+      : undefined;
+    const oldestTimestampMs = oldestStored
+      ? Date.parse(oldestStored.occurredAt)
+      : undefined;
+
+    const result = await worker.rpc<WhatsAppFetchOlderResult>(
+      "fetch_older_history",
+      {
+        jid: params.jid,
+        count: params.count ?? 30,
+        ...(oldestMsgId &&
+        typeof oldestTimestampMs === "number" &&
+        Number.isFinite(oldestTimestampMs)
+          ? {
+              oldestMsgId,
+              oldestMsgFromMe: oldestStored?.author.endsWith(" · 我") || oldestStored?.author === "我",
+              oldestTimestampMs,
+            }
+          : {}),
+      },
+    );
+
+    if (result.events.length > 0) {
+      this.pluginHost.ingestHistoryEvents(accountId, result.events);
+    }
+
+    return result;
+  }
+
   async sendMessage(
     accountId: string,
     params: { jid: string; text: string },
@@ -251,6 +358,9 @@ export class WhatsAppWorkerManager {
           meta: {
             ...existing.meta,
             lastDetail: msg.detail ?? null,
+            ...(msg.selfInfo?.name ? { selfName: msg.selfInfo.name } : {}),
+            ...(msg.selfInfo?.phone ? { selfPhone: msg.selfInfo.phone } : {}),
+            ...(msg.selfInfo?.lid ? { selfLid: msg.selfInfo.lid } : {}),
           },
         });
       }
@@ -293,6 +403,63 @@ export class WhatsAppWorkerManager {
 
     if (msg.type === "incoming_event") {
       this.pluginHost.ingestStreamEvent(accountId, msg.event);
+      return;
+    }
+
+    if (msg.type === "history_events") {
+      this.pluginHost.ingestHistoryEvents(accountId, msg.events);
+      return;
+    }
+
+    if (msg.type === "contacts_updated") {
+      const existing = this.plugins.getAccount(accountId);
+      const prevMap =
+        existing?.meta &&
+        typeof existing.meta.contactNames === "object" &&
+        existing.meta.contactNames !== null
+          ? (existing.meta.contactNames as Record<string, string>)
+          : {};
+      const mergedMap: Record<string, string> = {
+        ...prevMap,
+        ...msg.contactNames,
+      };
+
+      if (existing) {
+        this.plugins.upsertAccount({
+          id: existing.id,
+          connectorId: "whatsapp",
+          displayName: existing.displayName,
+          authState: existing.authState,
+          meta: {
+            ...existing.meta,
+            contactNames: mergedMap,
+            ...(msg.selfInfo?.name ? { selfName: msg.selfInfo.name } : {}),
+            ...(msg.selfInfo?.phone ? { selfPhone: msg.selfInfo.phone } : {}),
+            ...(msg.selfInfo?.lid ? { selfLid: msg.selfInfo.lid } : {}),
+          },
+        });
+        this.emitEvent({
+          kind: "event",
+          type: "connector.accounts.updated",
+          accounts: this.plugins.listAccountViews(),
+        });
+      }
+
+      this.plugins.rewriteWhatsAppEventNames(accountId, mergedMap);
     }
   }
+}
+
+function extractJidFromExternalId(externalId: string): string | null {
+  if (!externalId.startsWith("wa:")) return null;
+  const secondColon = externalId.indexOf(":", 3);
+  if (secondColon <= 3) return null;
+  return externalId.slice(3, secondColon);
+}
+
+function extractMessageIdFromExternalId(externalId: string): string | undefined {
+  if (!externalId.startsWith("wa:")) return undefined;
+  const secondColon = externalId.indexOf(":", 3);
+  if (secondColon <= 3 || secondColon + 1 >= externalId.length) return undefined;
+  return externalId.slice(secondColon + 1);
 }

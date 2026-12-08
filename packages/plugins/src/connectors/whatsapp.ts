@@ -1,11 +1,51 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ConnectorDefinition, ScopeDescriptor } from "@lila/protocol";
+import type {
+  ConnectorDefinition,
+  NormalizedExternalEvent,
+  ScopeDescriptor,
+} from "@lila/protocol";
 import { z } from "zod";
 import { defineConnectorAction } from "./action-helper.js";
 
+export interface WhatsAppRecentMessagesResult {
+  events: NormalizedExternalEvent[];
+  anchors: Record<
+    string,
+    {
+      hasAnchor: boolean;
+      cachedCount: number;
+      oldestTimestampMs: number | null;
+    }
+  >;
+}
+
+export interface WhatsAppFetchOlderResult {
+  requested: boolean;
+  received: boolean;
+  addedCount?: number;
+  events: NormalizedExternalEvent[];
+  note?: string;
+}
+
 export interface WhatsAppRuntimeBridge {
   listChats(accountId: string): Promise<ScopeDescriptor[]>;
+  getRecentMessages(
+    accountId: string,
+    params: { jids: string[]; limit?: number },
+  ): Promise<WhatsAppRecentMessagesResult>;
+  listStoredMessages?(
+    spaceId: string,
+    params: { jids: string[]; limit?: number },
+  ): Promise<NormalizedExternalEvent[]>;
+  fetchOlderHistory(
+    accountId: string,
+    params: {
+      spaceId: string;
+      jid: string;
+      count?: number;
+    },
+  ): Promise<WhatsAppFetchOlderResult>;
   sendMessage(
     accountId: string,
     params: { jid: string; text: string },
@@ -37,12 +77,12 @@ export const whatsappConnector: ConnectorDefinition = {
   id: "whatsapp",
   displayName: "WhatsApp（个人号）",
   description:
-    "基于 Baileys 独立隔离长连接扫码接入，默认静默入库、高优提醒、外发 100% 人工预览确认。",
+    "基于 Baileys 独立隔离长连接扫码接入，支持绑定会话的近期历史同步、按需向前翻页、实时静默入库、高优提醒，外发 100% 人工预览确认。",
   authMode: "qr_code",
   ingestMode: "stream",
   isolatedWorker: true,
   promptHint:
-    "个人 WhatsApp 仅可向当前空间已绑定 Scope 内的联系人或群聊发单条消息，严禁批量群发；所有发信动作 100% 强制预览确认。",
+    "个人 WhatsApp 仅可读取与发送当前空间已绑定 Scope 内的联系人或群聊消息：查消息可调用 whatsapp:list_recent_messages（或 query_events），需要更早记录可调用 whatsapp:fetch_older_history 向手机按需拉取；严禁批量群发，所有发信动作 100% 强制预览确认。",
 
   auth: {
     async startAuth() {
@@ -61,7 +101,166 @@ export const whatsappConnector: ConnectorDefinition = {
     return runtimeBridge.listChats(accountId);
   },
 
+  ingest: {
+    async poll({ secret, scopes }) {
+      const accountId = secret.accountId?.trim();
+      const jids = scopes.map((s) => s.externalId).filter(Boolean);
+      if (!accountId || !runtimeBridge || jids.length === 0) {
+        return { events: [], nextCursors: {} };
+      }
+
+      const recent = await runtimeBridge
+        .getRecentMessages(accountId, { jids, limit: 200 })
+        .catch(() => ({ events: [], anchors: {} }));
+
+      return {
+        events: recent.events.map((ev) => ({
+          ...ev,
+          meta: { ...ev.meta, isHistory: true },
+        })),
+        nextCursors: {},
+      };
+    },
+  },
+
   actions: [
+    defineConnectorAction({
+      name: "list_recent_messages",
+      description:
+        "读取当前空间已绑定的 WhatsApp 群聊或联系人的近期历史与实时消息（只读，不越权访问未绑定私聊）",
+      riskLevel: "read",
+      inputSchema: z.object({
+        jid: z
+          .string()
+          .optional()
+          .describe("可选，指定单个已绑定群聊/联系人 JID；不填则返回当前空间全部已绑定会话的近期消息"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("返回条数上限，默认 30"),
+      }),
+      async execute(input, ctx) {
+        const boundJids = ctx.boundScopes.map((s) => s.externalId);
+        let targetJids = boundJids;
+
+        if (input.jid?.trim()) {
+          const requestedJid = input.jid.trim();
+          if (!boundJids.includes(requestedJid)) {
+            throw new Error(
+              `目标 ${requestedJid} 未绑定到当前空间范围，已拦截越界读取。`,
+            );
+          }
+          targetJids = [requestedJid];
+        }
+
+        const limit = input.limit ?? 30;
+        const merged = new Map<string, NormalizedExternalEvent>();
+
+        if (runtimeBridge?.listStoredMessages) {
+          const stored = await runtimeBridge.listStoredMessages(ctx.spaceId, {
+            jids: targetJids,
+            limit,
+          });
+          for (const ev of stored) {
+            merged.set(ev.externalId, ev);
+          }
+        }
+
+        let anchors: WhatsAppRecentMessagesResult["anchors"] = {};
+        if (runtimeBridge) {
+          const live = await runtimeBridge
+            .getRecentMessages(ctx.accountId, { jids: targetJids, limit })
+            .catch(() => ({ events: [], anchors: {} }));
+          anchors = live.anchors;
+          for (const ev of live.events) {
+            merged.set(ev.externalId, ev);
+          }
+        }
+
+        const sorted = Array.from(merged.values())
+          .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+          .slice(-limit);
+
+        return {
+          total: sorted.length,
+          scopes: ctx.boundScopes
+            .filter((s) => targetJids.includes(s.externalId))
+            .map((s) => ({
+              jid: s.externalId,
+              name: s.name,
+              hasAnchor:
+                anchors[s.externalId]?.hasAnchor ||
+                sorted.some((ev) => ev.scopeExternalId === s.externalId),
+            })),
+          messages: sorted.map((ev) => ({
+            jid: ev.scopeExternalId,
+            author: ev.author,
+            body: ev.body,
+            occurredAt: ev.occurredAt,
+            fromMe: Boolean(ev.meta?.fromMe),
+          })),
+          ...(sorted.length === 0
+            ? {
+                note: "当前已绑定会话暂未采集到历史消息。WhatsApp 采用端到端加密，仅在扫码关联设备时由手机主动推送近期历史记录；若是在开启历史同步前绑定的账号，可在「应用设置 → 连接账号」中点击 WhatsApp 扫码重连触发手机同步历史记录。",
+              }
+            : {}),
+        };
+      },
+    }),
+
+    defineConnectorAction({
+      name: "fetch_older_history",
+      description:
+        "针对已绑定的某个 WhatsApp 群聊或联系人，向手机端按需请求更早的历史聊天记录（需要该会话已有至少 1 条消息作为锚点）",
+      riskLevel: "read",
+      inputSchema: z.object({
+        jid: z.string().min(3).describe("目标已绑定 WhatsApp JID"),
+        count: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("向前拉取条数，默认 30"),
+      }),
+      async execute(input, ctx) {
+        if (!runtimeBridge) {
+          throw new Error("WhatsApp 独立长连接子进程未运行，请先重新连接。");
+        }
+        const jid = input.jid.trim();
+        const allowed = ctx.boundScopes.some((s) => s.externalId === jid);
+        if (!allowed) {
+          throw new Error(
+            `目标 ${jid} 未绑定到当前空间范围，已拦截越界拉取。`,
+          );
+        }
+
+        const res = await runtimeBridge.fetchOlderHistory(ctx.accountId, {
+          spaceId: ctx.spaceId,
+          jid,
+          count: input.count ?? 30,
+        });
+
+        return {
+          jid,
+          requested: res.requested,
+          received: res.received,
+          addedCount: res.addedCount ?? 0,
+          messageCount: res.events.length,
+          messages: res.events.slice(-30).map((ev) => ({
+            author: ev.author,
+            body: ev.body,
+            occurredAt: ev.occurredAt,
+            fromMe: Boolean(ev.meta?.fromMe),
+          })),
+          ...(res.note ? { note: res.note } : {}),
+        };
+      },
+    }),
+
     defineConnectorAction({
       name: "send_message",
       description:

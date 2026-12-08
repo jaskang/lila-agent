@@ -106,7 +106,7 @@ export class IsolatedPluginWorker {
   }
 
   rpc<T = unknown>(
-    method: "list_chats" | "send_message" | "logout",
+    method: Extract<ParentToWorkerMessage, { type: "rpc" }>["method"],
     params?: Record<string, unknown>,
     timeoutMs = 20_000,
   ): Promise<T> {
