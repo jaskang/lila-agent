@@ -1,6 +1,7 @@
 import { PlayIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -221,9 +222,10 @@ export function TaskTraceSheet() {
               <div className="text-xs font-semibold text-muted-foreground">
                 执行总结
               </div>
-              <p className="select-text whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">
-                {task.resultSummary}
-              </p>
+              <MarkdownContent
+                content={task.resultSummary}
+                className="text-[13px] leading-relaxed"
+              />
             </div>
           )}
 

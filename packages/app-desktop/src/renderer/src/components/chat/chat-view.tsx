@@ -12,6 +12,7 @@ import {
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ActionCard } from "@/components/chat/action-card";
 import { DigestSection } from "@/components/chat/digest-section";
+import { MarkdownContent } from "@/components/chat/markdown-content";
 import { PromptComposer } from "@/components/chat/prompt-composer";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -285,6 +286,8 @@ export function ChatView() {
                 }
 
                 if (msg.kind === "lead") {
+                  const rawContent = msg.content ?? msg.paragraphs.join("\n\n");
+                  const hasContent = rawContent.trim().length > 0;
                   return (
                     <MessageScrollerItem key={msg.id} messageId={msg.id}>
                       <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
@@ -310,7 +313,7 @@ export function ChatView() {
                           </span>
                         </MessageHeader>
 
-                        <div className="flex flex-col gap-2 pl-[30px]">
+                        <div className="flex min-w-0 flex-col gap-2 pl-[30px]">
                           {msg.error ? (
                             <div className="flex flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-sm text-destructive-foreground">
                               <div className="flex items-start gap-2">
@@ -334,20 +337,16 @@ export function ChatView() {
                               )}
                             </div>
                           ) : (
-                            <div className="flex select-text flex-col gap-2 text-sm leading-[1.75] text-foreground">
-                              {msg.paragraphs.length > 0 ? (
-                                msg.paragraphs.map((line, idx) => (
-                                  <p key={idx} className="whitespace-pre-wrap break-words">
-                                    {line}
-                                  </p>
-                                ))
+                            <div className="flex min-w-0 flex-col gap-2">
+                              {hasContent ? (
+                                <MarkdownContent content={rawContent} />
                               ) : msg.streaming ? (
                                 <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                                   <Spinner className="size-3.5" />
                                   <span>正在思考…</span>
                                 </span>
                               ) : null}
-                              {msg.streaming && msg.paragraphs.length > 0 && (
+                              {msg.streaming && hasContent && (
                                 <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                                   <Spinner className="size-3" />
                                   <span>输出中…</span>

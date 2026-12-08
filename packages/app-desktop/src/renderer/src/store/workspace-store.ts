@@ -158,6 +158,7 @@ export type ThreadMessage =
       author: string;
       tag: string;
       time: string;
+      content?: string;
       paragraphs: string[];
       streaming?: boolean;
       error?: string;
@@ -821,6 +822,7 @@ function mapCoreMessageToThread(
           ? "生成中"
           : modelLabel ?? "回复",
     time,
+    content: msg.content,
     paragraphs: splitParagraphs(msg.content),
     streaming: isStreaming,
     error: errorText,
@@ -1801,12 +1803,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ...sp,
             messages: sp.messages.map((m) => {
               if (m.id !== event.messageId || m.kind !== "lead") return m;
-              const prevText = m.paragraphs.join("\n\n");
+              const prevText = m.content ?? m.paragraphs.join("\n\n");
               const nextText = prevText + event.delta;
               return {
                 ...m,
                 tag: "生成中",
                 streaming: true,
+                content: nextText,
                 paragraphs: splitParagraphs(nextText),
               };
             }),
@@ -1841,6 +1844,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 streaming: false,
                 error: event.error,
                 errorCode: event.code,
+                content:
+                  m.content && m.content.length > 0 ? m.content : event.error,
                 paragraphs:
                   m.paragraphs.length > 0 ? m.paragraphs : [event.error],
               };

@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  shell,
+} from "electron";
 import { ensureCoreRunning } from "./core-daemon";
 
 let mainWindow: BrowserWindow | null = null;
@@ -22,6 +29,17 @@ function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (
+      url.startsWith("https://") ||
+      url.startsWith("http://") ||
+      url.startsWith("mailto:")
+    ) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
   });
 
   win.on("close", (event) => {
