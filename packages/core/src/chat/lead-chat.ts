@@ -396,11 +396,11 @@ export class LeadChatService {
       const pluginHost = this.pluginHost;
       tools.read_plugin_detail = tool({
         description:
-          "调用已绑定外部插件的只读动作获取实时详情（如 github:get_pr_diff / github:list_issues / asana:get_task / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
+          "调用已绑定外部插件的只读动作获取实时详情（如 asana:list_my_tasks / asana:list_tasks / asana:search_tasks / asana:get_task / github:list_issues / github:get_pr_diff / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),
-          input: z.record(z.string(), z.unknown()),
+          input: z.record(z.string(), z.unknown()).optional().default({}),
         }),
         execute: async ({ connectorId, actionName, input }) => {
           try {
@@ -409,7 +409,7 @@ export class LeadChatService {
               botId: params.leadBotId,
               connectorId,
               actionName,
-              input,
+              input: input ?? {},
             });
             return { ok: true, ...res };
           } catch (err) {

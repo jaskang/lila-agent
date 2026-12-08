@@ -57,18 +57,36 @@ interface AsanaTask {
   modified_at?: string;
   notes?: string;
   permalink_url?: string;
-  assignee?: { name?: string } | null;
+  assignee?: { gid?: string; name?: string } | null;
+  projects?: Array<{ gid: string; name: string }>;
+}
+
+const TASK_OPT_FIELDS =
+  "gid,name,completed,due_on,modified_at,notes,permalink_url,assignee.name,projects.gid,projects.name";
+
+function formatTaskSummary(t: AsanaTask) {
+  return {
+    gid: t.gid,
+    name: t.name,
+    completed: Boolean(t.completed),
+    dueOn: t.due_on ?? null,
+    assignee: t.assignee?.name ?? null,
+    projects: (t.projects ?? []).map((p) => p.name),
+    notes: t.notes ? t.notes.slice(0, 300) : "",
+    url: t.permalink_url ?? null,
+    modifiedAt: t.modified_at ?? null,
+  };
 }
 
 export const asanaConnector: ConnectorDefinition = {
   id: "asana",
   displayName: "Asana",
   description:
-    "按 Workspace / Project 增量同步任务变更与截止日期，经用户确认后可更新状态或评论。",
+    "按 Workspace / Project 增量同步任务变更与截止日期，支持查询指派给我的单子及经确认后更新任务。",
   authMode: "credentials",
   ingestMode: "poll",
   promptHint:
-    "Asana 项目按 Project GID 绑定到空间；创建任务、更新任务或发表评论均需经待拍板卡片确认。",
+    "查询指派给用户的单子请优先调用 asana:list_my_tasks；查看项目单子用 asana:list_tasks；搜索单子用 asana:search_tasks；写操作需经待拍板卡片确认。",
 
   auth: {
     async startAuth(params, emit) {
@@ -134,25 +152,25 @@ export const asanaConnector: ConnectorDefinition = {
       const nextCursors: Record<string, string> = {};
 
       for (const scope of scopes) {
-        const modifiedSince =
-          scope.syncCursor ??
-          new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-        const fields = "gid,name,completed,due_on,modified_at,notes,permalink_url,assignee.name";
+        // Fetch active (incomplete) tasks in the project; /projects/{gid}/tasks supports completed_since=now reliably
         const tasks = await asanaFetch<AsanaTask[]>(
           secret,
-          `/projects/${encodeURIComponent(scope.externalId)}/tasks?opt_fields=${encodeURIComponent(fields)}&modified_since=${encodeURIComponent(modifiedSince)}&limit=30`,
+          `/projects/${encodeURIComponent(scope.externalId)}/tasks?completed_since=now&opt_fields=${encodeURIComponent(TASK_OPT_FIELDS)}&limit=50`,
         );
 
-        let latestTimestamp = scope.syncCursor ?? new Date().toISOString();
+        let latestTimestamp = scope.syncCursor ?? "";
         for (const task of tasks) {
           const occurredAt = task.modified_at ?? new Date().toISOString();
+          if (scope.syncCursor && occurredAt <= scope.syncCursor) {
+            continue;
+          }
           if (occurredAt > latestTimestamp) {
             latestTimestamp = occurredAt;
           }
           const metaParts = [
             task.completed ? "已完成" : "进行中",
             task.due_on ? `截止 ${task.due_on}` : null,
-            task.assignee?.name ? `负责人 ${task.assignee.name}` : null,
+            task.assignee?.name ? `负责人 ${task.assignee.name}` : "未指派",
           ].filter(Boolean);
 
           events.push({
@@ -161,7 +179,7 @@ export const asanaConnector: ConnectorDefinition = {
             eventType: "task_updated",
             author: task.assignee?.name ?? "Asana",
             title: task.name,
-            body: [metaParts.join(" · "), task.notes?.slice(0, 800)]
+            body: [metaParts.join(" · "), task.notes?.slice(0, 600)]
               .filter(Boolean)
               .join("\n"),
             rawUrl: task.permalink_url,
@@ -170,10 +188,11 @@ export const asanaConnector: ConnectorDefinition = {
               taskGid: task.gid,
               completed: Boolean(task.completed),
               dueOn: task.due_on ?? null,
+              projectName: scope.name,
             },
           });
         }
-        nextCursors[scope.id] = latestTimestamp;
+        nextCursors[scope.id] = latestTimestamp || new Date().toISOString();
       }
 
       return { events, nextCursors };
@@ -182,19 +201,124 @@ export const asanaConnector: ConnectorDefinition = {
 
   actions: [
     defineConnectorAction({
-      name: "list_tasks",
-      description: "查询绑定 Asana 项目中的任务列表",
+      name: "list_my_tasks",
+      description:
+        "查询当前 Asana 账号指派给“我”的所有未完成任务（可选择是否仅限定在当前空间绑定的项目内）",
       riskLevel: "read",
       inputSchema: z.object({
-        projectGid: z.string().min(1),
-        limit: z.number().int().min(1).max(50).optional().default(20),
+        includeCompleted: z.boolean().optional().default(false),
+        onlyBoundProjects: z.boolean().optional().default(false),
+        limit: z.number().int().min(1).max(100).optional().default(50),
       }),
       async execute(input, ctx) {
-        const fields = "gid,name,completed,due_on,assignee.name,permalink_url";
-        return asanaFetch<AsanaTask[]>(
-          ctx.secret,
-          `/projects/${encodeURIComponent(input.projectGid)}/tasks?opt_fields=${encodeURIComponent(fields)}&limit=${input.limit}`,
-        );
+        const me = await asanaFetch<AsanaUser>(ctx.secret, "/users/me");
+        const workspaces = me.workspaces ?? [];
+        const boundProjectGids = new Set(ctx.boundScopes.map((s) => s.externalId));
+        const allTasks: AsanaTask[] = [];
+
+        for (const ws of workspaces) {
+          const completedParam = input.includeCompleted
+            ? ""
+            : "&completed_since=now";
+          const tasks = await asanaFetch<AsanaTask[]>(
+            ctx.secret,
+            `/tasks?assignee=me&workspace=${encodeURIComponent(ws.gid)}${completedParam}&opt_fields=${encodeURIComponent(TASK_OPT_FIELDS)}&limit=${input.limit}`,
+          );
+          allTasks.push(...tasks);
+        }
+
+        const filtered = input.onlyBoundProjects
+          ? allTasks.filter((t) =>
+              (t.projects ?? []).some((p) => boundProjectGids.has(p.gid)),
+            )
+          : allTasks;
+
+        return {
+          user: me.name,
+          total: filtered.length,
+          tasks: filtered.slice(0, input.limit).map(formatTaskSummary),
+        };
+      },
+    }),
+
+    defineConnectorAction({
+      name: "list_tasks",
+      description:
+        "列出指定 Asana 项目（或省略 projectGid 时列出当前空间已绑定全部项目）中的未完成任务",
+      riskLevel: "read",
+      inputSchema: z.object({
+        projectGid: z.string().optional(),
+        includeCompleted: z.boolean().optional().default(false),
+        limit: z.number().int().min(1).max(50).optional().default(25),
+      }),
+      async execute(input, ctx) {
+        const targetScopes = input.projectGid
+          ? ctx.boundScopes.filter((s) => s.externalId === input.projectGid)
+          : ctx.boundScopes;
+
+        const completedParam = input.includeCompleted
+          ? ""
+          : "&completed_since=now";
+
+        const results: Array<{
+          projectGid: string;
+          projectName: string;
+          tasks: ReturnType<typeof formatTaskSummary>[];
+        }> = [];
+
+        const perProjectLimit =
+          targetScopes.length > 1
+            ? Math.max(8, Math.floor(input.limit / targetScopes.length))
+            : input.limit;
+
+        for (const sc of targetScopes) {
+          const tasks = await asanaFetch<AsanaTask[]>(
+            ctx.secret,
+            `/projects/${encodeURIComponent(sc.externalId)}/tasks?opt_fields=${encodeURIComponent(TASK_OPT_FIELDS)}${completedParam}&limit=${perProjectLimit}`,
+          );
+          results.push({
+            projectGid: sc.externalId,
+            projectName: sc.name,
+            tasks: tasks.map(formatTaskSummary),
+          });
+        }
+
+        return results;
+      },
+    }),
+
+    defineConnectorAction({
+      name: "search_tasks",
+      description: "按关键词或负责人名称在当前空间绑定的 Asana 项目任务中筛选查找",
+      riskLevel: "read",
+      inputSchema: z.object({
+        query: z.string().min(1),
+        includeCompleted: z.boolean().optional().default(false),
+        limit: z.number().int().min(1).max(40).optional().default(20),
+      }),
+      async execute(input, ctx) {
+        const needle = input.query.trim().toLowerCase();
+        const completedParam = input.includeCompleted
+          ? ""
+          : "&completed_since=now";
+        const matched: ReturnType<typeof formatTaskSummary>[] = [];
+
+        for (const sc of ctx.boundScopes) {
+          const tasks = await asanaFetch<AsanaTask[]>(
+            ctx.secret,
+            `/projects/${encodeURIComponent(sc.externalId)}/tasks?opt_fields=${encodeURIComponent(TASK_OPT_FIELDS)}${completedParam}&limit=50`,
+          );
+          for (const t of tasks) {
+            const haystack = `${t.name} ${t.notes ?? ""} ${t.assignee?.name ?? ""}`.toLowerCase();
+            if (haystack.includes(needle)) {
+              matched.push(formatTaskSummary(t));
+              if (matched.length >= input.limit) break;
+            }
+          }
+          if (matched.length >= input.limit) break;
+        }
+
+        return { total: matched.length, tasks: matched };
       },
     }),
 
@@ -208,7 +332,7 @@ export const asanaConnector: ConnectorDefinition = {
       async execute(input, ctx) {
         return asanaFetch<AsanaTask>(
           ctx.secret,
-          `/tasks/${encodeURIComponent(input.taskGid)}`,
+          `/tasks/${encodeURIComponent(input.taskGid)}?opt_fields=${encodeURIComponent(TASK_OPT_FIELDS)}`,
         );
       },
     }),

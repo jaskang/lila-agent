@@ -376,8 +376,11 @@ export class PluginHost {
     }
     const action = connector.actions.find((a) => a.name === params.actionName);
     if (!action) {
+      const available = connector.actions
+        .map((a) => `${a.name}(${a.riskLevel})`)
+        .join(", ");
       throw new Error(
-        `连接器 ${connector.displayName} 不支持动作「${params.actionName}」`,
+        `连接器 ${connector.displayName} 不支持动作「${params.actionName}」。可用动作：${available || "无"}`,
       );
     }
 

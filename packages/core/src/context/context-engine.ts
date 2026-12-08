@@ -1,3 +1,4 @@
+import type { ConnectorRegistry } from "@lila/plugins";
 import type {
   MemoryCategory,
   MessageSummary,
@@ -149,6 +150,7 @@ function buildFallbackSummary(
 export interface ContextEngineOptions {
   spaces: SpaceRepository;
   gateway: ModelGateway;
+  connectors?: ConnectorRegistry;
   emitEvent: (event: ServerEvent) => void;
   config?: Partial<ContextEngineConfig>;
   compactionTextRunner?: CompactionTextRunner;
@@ -157,6 +159,7 @@ export interface ContextEngineOptions {
 export class ContextEngine {
   private readonly spaces: SpaceRepository;
   private readonly gateway: ModelGateway;
+  private readonly connectors?: ConnectorRegistry;
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly config: ContextEngineConfig;
   private readonly compactionTextRunner?: CompactionTextRunner;
@@ -165,6 +168,7 @@ export class ContextEngine {
   constructor(options: ContextEngineOptions) {
     this.spaces = options.spaces;
     this.gateway = options.gateway;
+    this.connectors = options.connectors;
     this.emitEvent = options.emitEvent;
     this.config = { ...DEFAULT_CONTEXT_CONFIG, ...options.config };
     this.compactionTextRunner = options.compactionTextRunner;
@@ -194,6 +198,26 @@ export class ContextEngine {
 
     const topicNameById = new Map(topics.map((t) => [t.id, t.name]));
 
+    const boundConnectorIds = Array.from(
+      new Set(externalScopes.map((s) => s.connectorId)),
+    );
+    const connectorActionLines: string[] = [];
+    if (this.connectors && boundConnectorIds.length > 0) {
+      for (const cid of boundConnectorIds) {
+        const def = this.connectors.get(cid);
+        if (!def || def.actions.length === 0) continue;
+        const reads = def.actions
+          .filter((a) => a.riskLevel === "read")
+          .map((a) => a.name);
+        const writes = def.actions
+          .filter((a) => a.riskLevel !== "read")
+          .map((a) => a.name);
+        connectorActionLines.push(
+          `  - ${cid}（${def.displayName}）：只读(read_plugin_detail)=[${reads.join(", ") || "无"}]；写入(propose_action)=[${writes.join(", ") || "无"}]${def.promptHint ? `。提示：${def.promptHint}` : ""}`,
+        );
+      }
+    }
+
     // L0: Identity, boundaries, topics, team directory
     const l0Parts: string[] = [
       leadBot.systemPrompt,
@@ -212,7 +236,10 @@ export class ContextEngine {
         ? `- 已绑定本地工作区目录：${workspaceDirs.join("、")}`
         : "- 已绑定本地工作区目录：暂无",
       externalScopes.length > 0
-        ? `- 已绑定外部数据源：${externalScopes.map((s) => `${s.connectorId}:${s.scopeName}(${s.scopeExternalId})`).join("、")}`
+        ? `- 已绑定外部数据源：${externalScopes.map((s) => `${s.connectorId}:${s.scopeName}(id:${s.scopeExternalId})`).join("、")}`
+        : "",
+      connectorActionLines.length > 0
+        ? `- 已绑定连接器可用动作：\n${connectorActionLines.join("\n")}`
         : "",
     ].filter(Boolean);
 

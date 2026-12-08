@@ -222,6 +222,7 @@ export class CoreWsServer {
     this.contextEngine = new ContextEngine({
       spaces: options.spaces,
       gateway: options.gateway,
+      connectors: options.connectors,
       emitEvent: (event) => this.broadcast(event),
       config: options.contextConfig,
       compactionTextRunner: options.compactionTextRunner,
@@ -893,6 +894,8 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        // Trigger initial background sync right after binding a new external scope
+        void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
       }
 
@@ -923,6 +926,8 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        // Trigger initial background sync right after binding a new external scope
+        void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
       }
 
@@ -1184,6 +1189,8 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        // Trigger initial background sync right after binding a new external scope
+        void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
       }
 
