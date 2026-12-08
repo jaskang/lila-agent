@@ -9,6 +9,9 @@ const lilaBridge = {
   getCoreConnectionInfo(): Promise<CoreConnectionInfo> {
     return ipcRenderer.invoke("core:get-connection-info");
   },
+  setThemeSource(theme: "light" | "dark"): void {
+    ipcRenderer.send("theme:set-source", theme);
+  },
 };
 
 contextBridge.exposeInMainWorld("lila", lilaBridge);

@@ -30,18 +30,15 @@ export function TopTitlebar() {
     navigator.userAgent.includes("Mac");
 
   return (
-    <header className="app-drag flex h-[42px] shrink-0 items-center gap-[7px] pr-3 pl-[7px] select-none">
-      {/* Left slot aligns with 188px left pane on desktop */}
+    <header className="app-drag flex h-[42px] shrink-0 items-center gap-1.5 pr-3 pl-1.5 select-none">
+      {/* Left slot aligns with 188px left pane on desktop so Space Tabs sit flush with center pane */}
       <div
         className={cn(
-          "lila-left-slot flex shrink-0 items-center justify-between gap-2 pl-2",
+          "lila-left-slot flex shrink-0 items-center justify-start pl-1",
           leftClosed && "left-closed",
-          isElectronMac && "pl-[72px]",
+          isElectronMac && "pl-[76px]",
         )}
       >
-        <span className="text-[13px] font-semibold tracking-tight text-foreground">
-          Lila
-        </span>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -65,7 +62,7 @@ export function TopTitlebar() {
 
       {/* Space Tabs aligned flush with center main pane */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <div className="app-no-drag flex min-w-0 items-center gap-1 overflow-x-auto">
+        <div className="app-no-drag -mx-0.5 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-0.5 py-1">
           {spaces.map((space) => {
             const pendingCount = space.pendingItems.filter(
               (p) => p.status === "pending",
@@ -77,10 +74,10 @@ export function TopTitlebar() {
                 type="button"
                 onClick={() => setActiveSpace(space.id)}
                 className={cn(
-                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
+                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
                   active
-                    ? "bg-card text-card-foreground ring-1 ring-border shadow-2xs"
-                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    ? "border-border bg-card text-card-foreground shadow-xs"
+                    : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
                 {space.icon === "user" ? (

@@ -528,6 +528,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((state) => {
       const next = forceDark !== undefined ? forceDark : !state.dark;
       document.documentElement.classList.toggle("dark", next);
+      window.lila?.setThemeSource?.(next ? "dark" : "light");
       return { dark: next };
     }),
 

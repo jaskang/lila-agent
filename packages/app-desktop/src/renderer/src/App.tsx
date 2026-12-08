@@ -77,12 +77,12 @@ export function App() {
   const isSubview = view !== "chat";
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-sidebar text-foreground">
+    <div className="lila-shell flex h-screen w-screen flex-col overflow-hidden text-foreground">
       <TopTitlebar />
 
       <div
         className={cn(
-          "lila-panes-grid min-h-0 flex-1 px-[7px] pb-[7px]",
+          "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
           leftClosed && "left-closed",
           isSubview && "subview",
         )}

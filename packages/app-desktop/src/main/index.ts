@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
 
 const CORE_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
 
@@ -29,13 +29,16 @@ let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 
 function createMainWindow(): BrowserWindow {
+  const isMac = process.platform === "darwin";
+
   const win = new BrowserWindow({
     width: 1320,
     height: 860,
     minWidth: 960,
     minHeight: 640,
     title: "Lila",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    titleBarStyle: isMac ? "hiddenInset" : "default",
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       contextIsolation: true,
@@ -77,7 +80,13 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(() => {
+    nativeTheme.themeSource = "light";
     ipcMain.handle("core:get-connection-info", () => readCoreConnectionInfo());
+    ipcMain.on("theme:set-source", (_event, theme: unknown) => {
+      if (theme === "light" || theme === "dark") {
+        nativeTheme.themeSource = theme;
+      }
+    });
     mainWindow = createMainWindow();
 
     app.on("activate", () => {
