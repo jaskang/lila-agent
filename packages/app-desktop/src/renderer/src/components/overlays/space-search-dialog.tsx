@@ -1,0 +1,233 @@
+import type { SpaceHistorySearchResult, SpaceMessage } from "@lila/protocol";
+import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  LayersIcon,
+  MessageSquareIcon,
+  MoonIcon,
+  PlugIcon,
+  SlidersHorizontalIcon,
+  TerminalIcon,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { MarkdownContent } from "@/components/chat/markdown-content";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandDialog,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+
+type HistoryResponse = {
+  query: string;
+  result: SpaceHistorySearchResult | null;
+};
+
+const timestamp = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export function SpaceSearchDialog({ open }: { open: boolean }) {
+  const space = useActiveSpace();
+  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const searchTrigger = useWorkspaceStore((s) => s.searchTrigger);
+  const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
+  const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
+  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const setView = useWorkspaceStore((s) => s.setView);
+  const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
+  const setDark = useWorkspaceStore((s) => s.setDark);
+  const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
+
+  const [input, setInput] = useState("");
+  const [response, setResponse] = useState<HistoryResponse | null>(null);
+  const [message, setMessage] = useState<SpaceMessage | null>(null);
+  const query = input.trim();
+
+  useEffect(() => {
+    if (!open || !query || coreStatus !== "connected") return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await searchSpaceHistory(space.id, query);
+        if (!cancelled) setResponse({ query, result });
+      } catch {
+        if (!cancelled) setResponse({ query, result: null });
+      }
+    }, 160);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [coreStatus, open, query, searchSpaceHistory, space.id]);
+
+  const currentResponse = response?.query === query ? response : null;
+  const memories = currentResponse?.result?.memories ?? [];
+  const messages = currentResponse?.result?.messages ?? [];
+  const close = () => setActiveDialog(null);
+  const taskId =
+    space.bots.find((bot) => bot.taskId)?.taskId ??
+    space.artifacts.find((artifact) => artifact.taskId)?.taskId;
+  const commands = [
+    { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
+    { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
+    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, run: () => openAppSettings("models") },
+    { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
+    ...(taskId
+      ? [{ label: "查看任务轨迹", icon: TerminalIcon, run: () => openTaskSheet(taskId) }]
+      : []),
+    { label: "切换浅色 / 深色主题", icon: MoonIcon, run: () => setDark() },
+  ].filter(({ label }) =>
+    query
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => label.toLowerCase().includes(word)),
+  );
+
+  const status =
+    query &&
+    (coreStatus !== "connected"
+      ? "连接 Core 后可搜索空间历史"
+      : !currentResponse
+        ? "正在搜索…"
+        : !currentResponse.result
+          ? "暂时无法搜索空间历史，请稍后再试"
+          : !memories.length && !messages.length && !commands.length
+            ? "未找到匹配结果"
+            : "");
+  const sender =
+    message?.senderType === "user"
+      ? "你"
+      : (space.bots.find((bot) => bot.id === message?.senderBotId)?.name ??
+        (message?.senderType === "lead" ? "Lila" : space.name));
+
+  return (
+    <CommandDialog
+      open={open}
+      finalFocus={() => (searchTrigger?.isConnected ? searchTrigger : true)}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open) {
+          setInput("");
+          setResponse(null);
+          setMessage(null);
+        }
+      }}
+      title={message ? "历史消息" : "搜索与命令"}
+      description={message ? "历史消息的原文" : `搜索「${space.name}」的对话、记忆和可用命令`}
+    >
+      {message ? (
+        <div className="flex max-h-[55vh] min-w-0 flex-col">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border p-2">
+            <Button autoFocus variant="ghost" size="sm" onClick={() => setMessage(null)}>
+              <ArrowLeftIcon data-icon="inline-start" />
+              返回搜索
+            </Button>
+            {message.archivedInSummaryId && <Badge variant="secondary">已归档</Badge>}
+          </div>
+          <div className="min-h-0 overflow-auto px-4 py-3">
+            <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium">
+              {sender}
+              <time
+                className="text-xs font-normal text-muted-foreground"
+                dateTime={message.createdAt}
+              >
+                {timestamp.format(new Date(message.createdAt))}
+              </time>
+            </p>
+            {message.senderType === "user" ? (
+              <p className="select-text text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
+                {message.content}
+              </p>
+            ) : (
+              <MarkdownContent content={message.content} />
+            )}
+          </div>
+        </div>
+      ) : (
+        <Command shouldFilter={false}>
+          <CommandInput
+            autoFocus
+            value={input}
+            onValueChange={(value) => {
+              if (value.trim() !== query) setResponse(null);
+              setInput(value);
+            }}
+            placeholder={`搜索「${space.name}」的对话、记忆或命令…`}
+          />
+          <CommandList label="搜索结果">
+            {status && (
+              <p role="status" className="px-3 py-5 text-center text-sm text-muted-foreground">
+                {status}
+              </p>
+            )}
+            {messages.length > 0 && (
+              <CommandGroup heading="历史消息">
+                {messages.map((item) => (
+                  <CommandItem
+                    key={item.id}
+                    value={`message-${item.id}`}
+                    onSelect={() => setMessage(item)}
+                  >
+                    <MessageSquareIcon />
+                    <span className="min-w-0 flex-1 truncate">{item.content}</span>
+                    {item.archivedInSummaryId && (
+                      <span className="text-xs text-muted-foreground">已归档</span>
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {memories.length > 0 && (
+              <CommandGroup heading="空间记忆">
+                {memories.map((item) => (
+                  <CommandItem
+                    key={item.id}
+                    value={`memory-${item.id}`}
+                    onSelect={() => {
+                      close();
+                      openMemoriesView(item.id);
+                    }}
+                  >
+                    <BookOpenIcon />
+                    <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+                    <span className="max-w-1/2 truncate text-xs text-muted-foreground">
+                      {item.content}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {commands.length > 0 && (
+              <CommandGroup heading="快捷跳转">
+                {commands.map(({ label, icon: Icon, run }) => (
+                  <CommandItem
+                    key={label}
+                    value={label}
+                    onSelect={() => {
+                      close();
+                      run();
+                    }}
+                  >
+                    <Icon />
+                    <span>{label}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      )}
+    </CommandDialog>
+  );
+}

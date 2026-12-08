@@ -1,6 +1,6 @@
 import type { ScopeDescriptor } from "@lila/protocol";
 import { FolderPlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,9 +33,18 @@ export function ScopesView() {
 
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [loadingRemote, setLoadingRemote] = useState(false);
+  const [remoteError, setRemoteError] = useState(false);
   const [remoteScopes, setRemoteScopes] = useState<ScopeDescriptor[]>([]);
+  const scopeRequest = useRef(0);
   const [urgentKeywords, setUrgentKeywords] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("all");
+  const connectedAccounts = connectorAccounts.filter((account) => account.authState === "connected");
+  const selectedAccount = connectedAccounts.find((account) => account.id === selectedAccountId);
+  const canSync = space.scopes.some(
+    (scope) => scope.enabled && (
+      scope.icon === "github" || scope.icon === "asana" || scope.icon === "mail"
+    ),
+  );
 
   const handlePickDirectory = async () => {
     const picked = await window.lila?.pickDirectory?.();
@@ -47,23 +56,29 @@ export function ScopesView() {
   };
 
   const handleBindManual = async () => {
-    if (!manualPath.trim()) return;
+    const path = manualPath.trim();
+    if (binding || !path) return;
     setBinding(true);
-    await bindLocalWorkspace(manualPath.trim());
-    setManualPath("");
+    if (await bindLocalWorkspace(path)) {
+      setManualPath((current) => current.trim() === path ? "" : current);
+    }
     setBinding(false);
   };
 
   const handleFetchAccountScopes = async (accountId: string) => {
+    const request = ++scopeRequest.current;
     setSelectedAccountId(accountId);
     setRemoteScopes([]);
+    setRemoteError(false);
+    setLoadingRemote(Boolean(accountId));
     if (!accountId) return;
-    setLoadingRemote(true);
     try {
       const list = await listConnectorAccountScopes(accountId);
-      setRemoteScopes(list);
+      if (scopeRequest.current === request) setRemoteScopes(list);
+    } catch {
+      if (scopeRequest.current === request) setRemoteError(true);
     } finally {
-      setLoadingRemote(false);
+      if (scopeRequest.current === request) setLoadingRemote(false);
     }
   };
 
@@ -73,7 +88,9 @@ export function ScopesView() {
     setSyncing(false);
   };
 
-  const boundExternalIds = new Set(space.scopes.map((s) => s.detail));
+  const boundExternalIds = new Set(
+    space.scopes.filter((scope) => scope.accountId === selectedAccount?.id).map((scope) => scope.detail),
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -94,7 +111,7 @@ export function ScopesView() {
             <Button
               variant="secondary"
               size="xs"
-              disabled={syncing}
+              disabled={syncing || !canSync}
               className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
               onClick={() => void handleSyncNow()}
             >
@@ -131,7 +148,7 @@ export function ScopesView() {
       <div className="flex-1 overflow-y-auto px-8 py-6">
         <div className="mx-auto flex max-w-[760px] flex-col gap-5">
           <p className="text-[12.5px] text-muted-foreground">
-            为「{space.name}」空间绑定本地代码仓库目录（OS 沙箱写保护），或从已全局授权的 GitHub / Asana / Email 账号中勾选关注范围。
+            绑定本地目录供工程师使用，或从已连接的账号中选择当前空间要关注的资源。
           </p>
 
           {/* Local workspace quick bind */}
@@ -140,12 +157,13 @@ export function ScopesView() {
               value={manualPath}
               onChange={(e) => setManualPath(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && manualPath.trim()) {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleBindManual();
                 }
               }}
-              placeholder="输入本地代码目录绝对路径（如 /Users/you/code/my-app）…"
+              aria-label="本地目录的绝对路径"
+              placeholder="本地目录的绝对路径"
               className="h-8 flex-1 rounded-lg bg-background font-mono text-xs"
             />
             <Button
@@ -160,7 +178,7 @@ export function ScopesView() {
           </div>
 
           {/* Remote connector scope browser */}
-          {coreStatus === "connected" && connectorAccounts.length > 0 && (
+          {coreStatus === "connected" && connectedAccounts.length > 0 && (
             <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-foreground">
@@ -169,7 +187,8 @@ export function ScopesView() {
                 <div className="flex flex-wrap items-center gap-2">
                   <NativeSelect
                     size="sm"
-                    value={selectedAccountId}
+                    aria-label="外部账号"
+                    value={selectedAccount?.id ?? ""}
                     onChange={(e) =>
                       void handleFetchAccountScopes(e.target.value)
                     }
@@ -178,7 +197,7 @@ export function ScopesView() {
                     <NativeSelectOption value="">
                       选择外部账号…
                     </NativeSelectOption>
-                    {connectorAccounts.map((acc) => (
+                    {connectedAccounts.map((acc) => (
                       <NativeSelectOption key={acc.id} value={acc.id}>
                         {acc.displayName}
                       </NativeSelectOption>
@@ -188,6 +207,7 @@ export function ScopesView() {
                   {space.topics.length > 1 && (
                     <NativeSelect
                       size="sm"
+                      aria-label="数据源所属主题"
                       value={selectedTopicId}
                       onChange={(e) => setSelectedTopicId(e.target.value)}
                       className="w-[120px] bg-background text-xs"
@@ -207,19 +227,27 @@ export function ScopesView() {
                 </div>
               </div>
 
-              {selectedAccountId && (
+              {selectedAccount && (
                 <>
                   <Input
                     value={urgentKeywords}
                     onChange={(e) => setUrgentKeywords(e.target.value)}
-                    placeholder="可选：高优穿透关键词（逗号分隔，如 线上故障, 紧急, 陈总）"
+                    aria-label="优先提醒关键词（可选）"
+                    placeholder="优先提醒关键词（可选，逗号分隔）"
                     className="h-7 rounded-lg bg-background text-xs"
                   />
 
                   {loadingRemote ? (
                     <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
                       <Spinner className="size-3.5" />
-                      <span>正在拉取远端可选资源列表…</span>
+                      <span role="status">正在读取可绑定的资源…</span>
+                    </div>
+                  ) : remoteError ? (
+                    <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                      <span role="status">暂时无法读取该账号的资源。</span>
+                      <Button variant="outline" size="xs" onClick={() => void handleFetchAccountScopes(selectedAccount.id)}>
+                        重试
+                      </Button>
                     </div>
                   ) : remoteScopes.length === 0 ? (
                     <div className="py-2 text-xs text-muted-foreground">
@@ -251,7 +279,7 @@ export function ScopesView() {
                               className="h-6 shrink-0 rounded-md px-2.5 text-[11px]"
                               onClick={() =>
                                 void bindExternalScope({
-                                  accountId: selectedAccountId,
+                                  accountId: selectedAccount.id,
                                   scopeExternalId: item.externalId,
                                   scopeName: item.name,
                                   scopeType: item.scopeType,

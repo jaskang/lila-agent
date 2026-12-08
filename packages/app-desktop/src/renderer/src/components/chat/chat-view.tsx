@@ -1,8 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef } from "react";
 import {
   AlertCircleIcon,
-  CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   KeyRoundIcon,
   SparklesIcon,
@@ -35,10 +33,13 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Trace,
   TraceDescription,
@@ -51,7 +52,9 @@ import {
   resolveContactIdsInText,
 } from "@/lib/contact-display";
 import { cn } from "@/lib/utils";
-import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+import { type ThreadMessage, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+
+const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 
 export function ChatView() {
   const space = useActiveSpace();
@@ -61,8 +64,6 @@ export function ChatView() {
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
-  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
-  const modelSettings = useWorkspaceStore((s) => s.modelSettings);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const updatePendingDraft = useWorkspaceStore((s) => s.updatePendingDraft);
 
@@ -72,19 +73,34 @@ export function ChatView() {
   );
   const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
   const resolvePending = useWorkspaceStore((s) => s.resolvePending);
-
-  const [topicOpen, setTopicOpen] = useState(false);
-
-  const hasAnyModelKey =
-    modelSettings?.providers.some((p) => p.hasSecret) ?? false;
+  const topicTrigger = useRef<HTMLButtonElement>(null);
 
   const topicObj =
     space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
   const isFiltered = activeTopic !== "all";
 
   const visibleMessages = space.messages.filter((m) => {
-    if (activeTopic === "all" || m.kind === "digest") return true;
+    if (!isFiltered) return true;
+    if (m.kind === "digest") return m.sections.some((section) => section.topic === activeTopic);
     return m.topic === activeTopic;
+  });
+
+  const today = new Date();
+  const datedMessages = visibleMessages.flatMap<ThreadMessage | { kind: "date"; id: string; label: string }>((message, index) => {
+    const date = message.createdAt ? new Date(message.createdAt) : today;
+    const previousTime = visibleMessages[index - 1]?.createdAt;
+    const previousDate = previousTime ? new Date(previousTime) : today;
+    if (index > 0 && date.toDateString() === previousDate.toDateString()) {
+      return [message];
+    }
+    return [
+      {
+        kind: "date" as const,
+        id: `date-${message.id}`,
+        label: date.toDateString() === today.toDateString() ? "今天" : dayFormat.format(date),
+      },
+      message,
+    ];
   });
 
   return (
@@ -95,89 +111,48 @@ export function ChatView() {
           {space.name}
         </span>
 
-        <Popover open={topicOpen} onOpenChange={setTopicOpen}>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                title="按主题筛选当前对话与右侧待办"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
-                  isFiltered
-                    ? "bg-info/10 text-info-foreground"
-                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-                )}
-              />
-            }
+        <div className="flex min-w-0 items-center gap-1">
+          <Select
+            value={activeTopic}
+            onValueChange={(topic) => { if (topic) setActiveTopic(topic); }}
           >
-            {isFiltered ? (
-              <>
-                <StatusDot tone={topicObj.dot} />
-                <span>{topicObj.name}</span>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label="清除主题筛选"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveTopic("all");
-                    setTopicOpen(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.stopPropagation();
-                      setActiveTopic("all");
-                      setTopicOpen(false);
-                    }
-                  }}
-                  className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm hover:bg-info/15"
-                >
-                  <XIcon className="size-3" />
-                </span>
-              </>
-            ) : (
-              <>
-                <span>全部主题</span>
-                <ChevronDownIcon className="size-3.5" />
-              </>
-            )}
-          </PopoverTrigger>
-
-          <PopoverContent
-            align="end"
-            sideOffset={6}
-            className="w-[200px] gap-0.5 rounded-xl p-1.5"
-          >
-            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold text-muted-foreground/75">
-              按主题筛选视图
-            </div>
-            {space.topics.map((t) => {
-              const selected = activeTopic === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTopic(t.id);
-                    setTopicOpen(false);
-                  }}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-[7px] text-left text-[13px] transition-colors",
-                    selected
-                      ? "bg-accent font-medium text-accent-foreground"
-                      : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <StatusDot tone={t.dot} />
-                    <span className="truncate">{t.name}</span>
-                  </span>
-                  {selected && <CheckIcon className="size-3.5 shrink-0" />}
-                </button>
-              );
-            })}
-          </PopoverContent>
-        </Popover>
+            <SelectTrigger
+              ref={topicTrigger}
+              size="sm"
+              aria-label="按主题筛选"
+              className={cn("max-w-44", isFiltered && "text-info-foreground")}
+            >
+              <SelectValue>
+                {isFiltered && <StatusDot tone={topicObj.dot} />}
+                <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {space.topics.map((topic) => (
+                  <SelectItem key={topic.id} value={topic.id}>
+                    {topic.id !== "all" && <StatusDot tone={topic.dot} />}
+                    {topic.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {isFiltered && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="清除主题筛选"
+              onClick={() => {
+                setActiveTopic("all");
+                topicTrigger.current?.focus();
+              }}
+            >
+              <XIcon />
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Conversation Thread powered by shadcn MessageScroller */}
@@ -195,34 +170,29 @@ export function ChatView() {
                     </Avatar>
                     <div className="space-y-1">
                       <div className="text-sm font-semibold text-foreground">
-                        「{space.name}」永续空间已就绪
+                        {isFiltered ? `「${topicObj.name}」暂无消息` : `欢迎来到「${space.name}」`}
                       </div>
                       <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-                        {space.description ||
-                          "直接发消息与总管 Lila 对话；关闭窗口后本地 Core 仍保持运行，重新打开秒恢复。"}
+                        {isFiltered
+                          ? "可以查看全部主题，或在当前主题下开始对话。"
+                          : space.description || "在这里与 Lila 对话。"}
                       </p>
                     </div>
-                    {coreStatus === "connected" && !hasAnyModelKey && (
-                      <Button
-                        size="sm"
-                        className="mt-1 gap-1.5 rounded-lg"
-                        onClick={() => openAppSettings("models")}
-                      >
-                        <KeyRoundIcon className="size-3.5" />
-                        <span>配置 DeepSeek / 模型 API Key</span>
-                      </Button>
-                    )}
                   </div>
                 </MessageScrollerItem>
-              ) : (
-                <MessageScrollerItem messageId="marker-today">
-                  <Marker variant="separator" className="text-[11.5px]">
-                    <MarkerContent>今天</MarkerContent>
-                  </Marker>
-                </MessageScrollerItem>
-              )}
+              ) : null}
 
-              {visibleMessages.map((msg) => {
+              {datedMessages.map((msg) => {
+                if (msg.kind === "date") {
+                  return (
+                    <MessageScrollerItem key={msg.id} messageId={msg.id}>
+                      <Marker variant="separator" className="text-[11.5px]">
+                        <MarkerContent>{msg.label}</MarkerContent>
+                      </Marker>
+                    </MessageScrollerItem>
+                  );
+                }
+
                 if (msg.kind === "digest") {
                   const sections =
                     activeTopic === "all"

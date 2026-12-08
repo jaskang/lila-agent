@@ -182,7 +182,7 @@ async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> 
 
   return {
     wsUrl,
-    token: readToken(),
+    token: null,
   };
 }
 

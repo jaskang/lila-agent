@@ -50,7 +50,9 @@ export function TopTitlebar() {
                   !leftClosed && "text-foreground",
                 )}
                 onClick={toggleLeft}
-                aria-label="展开或收起左侧导航栏"
+                aria-controls="workspace-navigation"
+                aria-expanded={!leftClosed}
+                aria-label={leftClosed ? "展开左侧导航栏" : "收起左侧导航栏"}
               />
             }
           >
@@ -73,6 +75,7 @@ export function TopTitlebar() {
                 key={space.id}
                 type="button"
                 onClick={() => setActiveSpace(space.id)}
+                aria-current={active ? "true" : undefined}
                 className={cn(
                   "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
                   active

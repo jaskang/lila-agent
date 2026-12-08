@@ -20,6 +20,7 @@ interface NavItem {
 
 export function LeftNav() {
   const space = useActiveSpace();
+  const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const view = useWorkspaceStore((s) => s.view);
   const setView = useWorkspaceStore((s) => s.setView);
 
@@ -52,6 +53,7 @@ export function LeftNav() {
               type="button"
               onClick={() => setView(item.id)}
               title={item.label}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "lila-nav-btn relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors active:scale-[0.98]",
                 active
@@ -85,7 +87,12 @@ export function LeftNav() {
   };
 
   return (
-    <aside className="lila-pane lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150">
+    <nav
+      id="workspace-navigation"
+      aria-label="空间导航"
+      inert={leftClosed}
+      className="lila-pane lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150"
+    >
       <div className="lila-nav-section flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2.5">
         <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
           {space.name}空间
@@ -96,6 +103,6 @@ export function LeftNav() {
       <div className="lila-nav-section flex shrink-0 flex-col gap-0.5 p-2 shadow-[inset_0_1px_0_var(--border)]">
         {bottomItems.map(renderNavBtn)}
       </div>
-    </aside>
+    </nav>
   );
 }

@@ -1,6 +1,6 @@
 # UI 布局结构与组件映射（v2）
 
-> **设计系统权威入口**：颜色、浅/深双模式 OKLCH Token、轮廓阴影、圆角字号与组件视觉配方以仓库根目录 [DESIGN.md](../../DESIGN.md) 为唯一事实来源，实际全局样式位于 [index.css](../../packages/app-desktop/src/renderer/src/index.css)。本文档聚焦信息架构、空间布局结构与 `shadcn/ui（Base UI / base-nova）` 业务组件映射；可交互原型见 [prototype.html](./prototype.html)。
+> **设计系统权威入口**：颜色、浅/深双模式 OKLCH Token、轮廓阴影、圆角字号与组件视觉配方以仓库根目录 [DESIGN.md](../../DESIGN.md) 为唯一事实来源，实际全局样式位于 [index.css](../../packages/app-desktop/src/renderer/src/index.css)。本文档聚焦信息架构、空间布局结构与 `shadcn/ui（Base UI / base-nova）` 业务组件映射。可按[本地开发指南](../../README.md#本地开发)启动桌面应用。
 
 ---
 

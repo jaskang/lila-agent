@@ -17,5 +17,5 @@
 | [architecture.md](./architecture.md)         | 总体进程拓扑、技术栈与成熟社区方案选型、空间编排引擎、永续上下文与三层记忆、多模型路由网关、工程师 Bot 安全沙箱                 |
 | [data-and-plugins.md](./data-and-plugins.md) | SQLite + FTS5 表结构与幂等约束、统一 Connector TS 接口契约、首批 4 大外部插件 + 本地工作区 + MCP 落地规格、WebSocket 领域协议 |
 | [ui-design.md](./ui-design.md)               | 正统 `shadcn/ui（Base UI）` Neutral 主题规范、扩充语义 Token、极简呼吸感布局与 AI 组件组合清单                              |
-| [prototype.html](./prototype.html)           | 基于同一套 shadcn/ui OKLCH Token 的高保真可交互桌面原型（浏览器直接打开可点选体验全部核心交互）                             |
+| [本地开发](../../README.md#本地开发)         | 安装依赖、运行桌面应用与 Core、配置首次对话所需的模型                                                                      |
 | [roadmap-phase1.md](./roadmap-phase1.md)     | Phase 1（M0~M5）垂直切片里程碑、坚决不做清单、风险预案与评审确认清单                                                          |

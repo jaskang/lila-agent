@@ -7,3 +7,4 @@ out
 *.db-shm
 *.tsbuildinfo
 .DS_Store
+/.lila-dev/

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 import {
   app,
   BrowserWindow,
@@ -8,6 +9,12 @@ import {
   shell,
 } from "electron";
 import { ensureCoreRunning } from "./core-daemon";
+
+const devProfile = process.env.LILA_DEV_PROFILE;
+if (devProfile) {
+  mkdirSync(devProfile, { recursive: true });
+  app.setPath("userData", devProfile);
+}
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -20,7 +27,7 @@ function createMainWindow(): BrowserWindow {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: "Lila",
+    title: devProfile ? "Lila Dev" : "Lila",
     titleBarStyle: isMac ? "hiddenInset" : "default",
     ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
     webPreferences: {
@@ -30,6 +37,10 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+
+  if (devProfile) {
+    win.on("page-title-updated", (event) => event.preventDefault());
+  }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (
@@ -77,7 +88,7 @@ if (!gotSingleInstanceLock) {
   void app.whenReady().then(() => {
     nativeTheme.themeSource = "light";
     // Warm up / reuse detached persistent Core daemon on app start
-    void ensureCoreRunning();
+    void ensureCoreRunning().catch(() => {});
 
     ipcMain.handle("core:get-connection-info", () => ensureCoreRunning());
     ipcMain.handle("dialog:pick-directory", async () => {

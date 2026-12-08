@@ -30,7 +30,7 @@ import type {
 } from "@lila/protocol";
 import { create } from "zustand";
 import { toast } from "@/components/ui/toast";
-import { coreClient } from "@/lib/core-client";
+import { coreClient, type CoreConnectionState } from "@/lib/core-client";
 
 export type ViewMode =
   | "chat"
@@ -54,6 +54,7 @@ export interface SpaceTopic {
 
 export interface SpaceScope {
   id: string;
+  accountId?: string;
   icon: ChannelIcon;
   name: string;
   detail: string;
@@ -86,6 +87,7 @@ export interface SpaceBot {
   name: string;
   role: string;
   roleKey?: string;
+  modelProfile?: ModelProfileKey;
   executorKind?: BotExecutorKind;
   status: string;
   tone: Tone;
@@ -132,7 +134,7 @@ export interface DigestSection {
   items: DigestItem[];
 }
 
-export type ThreadMessage =
+export type ThreadMessage = { createdAt?: string } & (
   | {
       id: string;
       topic: string;
@@ -181,7 +183,8 @@ export type ThreadMessage =
       topic: string;
       kind: "approval";
       pendingId: string;
-    };
+    }
+);
 
 export interface PendingItem {
   id: string;
@@ -506,7 +509,7 @@ const PROFILE_META: Record<
   },
 };
 
-function formatClockTime(iso: string): string {
+function formatClockTime(iso: string, includeDate = true): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "刚刚";
   const now = new Date();
@@ -516,7 +519,7 @@ function formatClockTime(iso: string): string {
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
-  if (sameDay) return `${hh}:${mm}`;
+  if (sameDay || !includeDate) return `${hh}:${mm}`;
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${month}-${day} ${hh}:${mm}`;
@@ -586,6 +589,7 @@ function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
               : "plug";
   return {
     id: sc.id,
+    accountId: sc.accountId,
     icon,
     name:
       sc.connectorId === "local-workspace"
@@ -715,13 +719,14 @@ function mapCoreMessageToThread(
   bots: CoreBot[],
 ): ThreadMessage {
   const topic = msg.topicId ?? "all";
-  const time = formatClockTime(msg.createdAt);
+  const time = formatClockTime(msg.createdAt, false);
   const meta = msg.meta ?? {};
 
   if (msg.kind === "digest" && Array.isArray(meta.sections)) {
     const bot = bots.find((b) => b.id === msg.senderBotId);
     return {
       id: msg.id,
+      createdAt: msg.createdAt,
       topic: "all",
       kind: "digest",
       author: bot?.name ?? "Lila",
@@ -739,6 +744,7 @@ function mapCoreMessageToThread(
   if (msg.kind === "pending_notice" && typeof meta.pendingId === "string") {
     return {
       id: msg.id,
+      createdAt: msg.createdAt,
       topic,
       kind: "approval",
       pendingId: meta.pendingId,
@@ -748,6 +754,7 @@ function mapCoreMessageToThread(
   if (msg.senderType === "user") {
     return {
       id: msg.id,
+      createdAt: msg.createdAt,
       topic,
       kind: "user",
       time,
@@ -811,6 +818,7 @@ function mapCoreMessageToThread(
 
   return {
     id: msg.id,
+    createdAt: msg.createdAt,
     topic,
     kind: "lead",
     author: bot?.name ?? "Lila",
@@ -895,6 +903,7 @@ function mapCoreBotToSpaceBot(
         ? EXECUTOR_LABELS[bot.executorKind]
         : `${bot.roleKey} · ${modelHint}`,
     roleKey: bot.roleKey,
+    modelProfile: bot.modelProfile,
     executorKind: bot.executorKind,
     status: statusText,
     tone,
@@ -1036,11 +1045,13 @@ export interface WorkspaceStore {
   leftClosed: boolean;
   sheetOpen: boolean;
   activeDialog: ActiveDialog;
-  composerText: string;
+  searchTrigger: HTMLElement | null;
+  draftsBySpace: Partial<Record<string, string>>;
+  sendingBySpace: Partial<Record<string, boolean>>;
   composerFocusNonce: number;
   editingMemoryId: string | null;
   memorySearch: string;
-  coreStatus: "connecting" | "connected" | "standalone";
+  coreStatus: CoreConnectionState;
   coreUrl: string;
   coreSynced: boolean;
   spaces: WorkspaceSpace[];
@@ -1116,7 +1127,7 @@ export interface WorkspaceStore {
   }) => Promise<boolean>;
   deleteSchedule: (scheduleId: string) => void;
   runScheduleNow: (scheduleId?: string) => Promise<void>;
-  bindLocalWorkspace: (directoryPath: string, topicId?: string | null) => Promise<void>;
+  bindLocalWorkspace: (directoryPath: string, topicId?: string | null) => Promise<boolean>;
   removeScope: (scopeId: string) => void;
   updateBotExecutor: (botId: string, executorKind: BotExecutorKind) => void;
   setActiveDialog: (dialog: ActiveDialog) => void;
@@ -1125,9 +1136,9 @@ export interface WorkspaceStore {
   mentionMember: (name: string) => void;
   setEditingMemoryId: (id: string | null) => void;
   setMemorySearch: (q: string) => void;
-  setCoreStatus: (status: "connecting" | "connected" | "standalone") => void;
+  setCoreStatus: (status: CoreConnectionState) => void;
   setCoreUrl: (url: string) => void;
-  bootstrapFromCore: () => Promise<void>;
+  bootstrapFromCore: () => Promise<boolean>;
   openSpaceFromCore: (spaceId: string) => Promise<void>;
   handleCoreEvent: (event: ServerEvent) => void;
   upsertModelProvider: (input: {
@@ -1187,7 +1198,7 @@ export interface WorkspaceStore {
   saveMemory: (memId: string, content: string) => void;
   togglePinMemory: (memId: string) => void;
   deleteMemory: (memId: string) => void;
-  searchSpaceHistory: (query: string) => Promise<SpaceHistorySearchResult>;
+  searchSpaceHistory: (spaceId: string, query: string) => Promise<SpaceHistorySearchResult>;
 }
 
 function updateActiveSpace(
@@ -1209,11 +1220,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   leftClosed: false,
   sheetOpen: false,
   activeDialog: null,
-  composerText: "",
+  searchTrigger: null,
+  draftsBySpace: {},
+  sendingBySpace: {},
   composerFocusNonce: 0,
   editingMemoryId: null,
   memorySearch: "",
-  coreStatus: "standalone",
+  coreStatus: typeof window !== "undefined" && window.lila ? "connecting" : "standalone",
   coreUrl: "ws://127.0.0.1:47890",
   coreSynced: false,
   spaces: INITIAL_SPACES,
@@ -1603,7 +1616,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   bindLocalWorkspace: async (directoryPath, topicId = null) => {
     const state = get();
     const trimmed = directoryPath.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     if (state.coreStatus === "connected") {
       try {
         await coreClient.request({
@@ -1613,13 +1626,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           topicId,
         });
         toast.add({ title: `已绑定本地工作区：${trimmed}`, type: "success" });
+        return true;
       } catch (err) {
         toast.add({
           title: `绑定失败：${err instanceof Error ? err.message : String(err)}`,
           type: "error",
         });
+        return false;
       }
-      return;
     }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
@@ -1638,6 +1652,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
     toast.add({ title: `已绑定本地工作区：${trimmed}`, type: "success" });
+    return true;
   },
 
   removeScope: (scopeId) => {
@@ -1708,29 +1723,38 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
   },
-  setActiveDialog: (activeDialog) => set({ activeDialog }),
-  setComposerText: (composerText) => set({ composerText }),
+  setActiveDialog: (activeDialog) =>
+    set((s) => ({
+      activeDialog,
+      ...(activeDialog === "cmd" && s.activeDialog !== "cmd"
+        ? { searchTrigger: document.activeElement instanceof HTMLElement ? document.activeElement : null }
+        : {}),
+    })),
+  setComposerText: (text) =>
+    set((s) => ({ draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: text } })),
   fillComposer: (text) =>
     set((s) => ({
       view: "chat",
-      composerText: text,
+      draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: text },
       composerFocusNonce: s.composerFocusNonce + 1,
     })),
   mentionMember: (name) =>
     set((s) => {
+      const draft = s.draftsBySpace[s.activeSpaceId] ?? "";
       const nextText =
         name !== "Lila"
-          ? `@${name} ${s.composerText.replace(/^@\S+\s*/, "")}`
-          : s.composerText;
+          ? `@${name} ${draft.replace(/^@\S+\s*/, "")}`
+          : draft;
       return {
         view: "chat",
-        composerText: nextText,
+        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: nextText },
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
   setEditingMemoryId: (editingMemoryId) => set({ editingMemoryId }),
   setMemorySearch: (memorySearch) => set({ memorySearch }),
-  setCoreStatus: (coreStatus) => set({ coreStatus }),
+  setCoreStatus: (coreStatus) =>
+    set((s) => ({ coreStatus, coreSynced: coreStatus === "connected" && s.coreSynced })),
   setCoreUrl: (coreUrl) => set({ coreUrl }),
 
   bootstrapFromCore: async () => {
@@ -1776,11 +1800,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         spaces: mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES,
         activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
       });
+      return true;
     } catch (err) {
       toast.add({
         title: `同步本地 Core 失败：${err instanceof Error ? err.message : String(err)}`,
         type: "error",
       });
+      return false;
     }
   },
 
@@ -2367,30 +2393,46 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   sendMessage: () => {
     const state = get();
-    const text = state.composerText.trim();
-    if (!text) return;
+    const spaceId = state.activeSpaceId;
+    const draft = state.draftsBySpace[spaceId] ?? "";
+    const text = draft.trim();
+    if (!text || state.sendingBySpace[spaceId]) return;
 
-    const currentSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
+    const currentSpace = state.spaces.find((s) => s.id === spaceId);
     if (!currentSpace) return;
 
     if (state.coreStatus === "connected") {
+      if (state.modelSettings && !selectLeadProvider(state)?.hasSecret) return;
       const topicId = state.activeTopic === "all" ? null : state.activeTopic;
-      set({ composerText: "" });
+      set((s) => ({ sendingBySpace: { ...s.sendingBySpace, [spaceId]: true } }));
       void coreClient
         .request({
           type: "message.send",
-          spaceId: currentSpace.id,
+          spaceId,
           topicId,
           content: text,
         })
+        .then(() => {
+          set((s) =>
+            s.draftsBySpace[spaceId] === draft
+              ? { draftsBySpace: { ...s.draftsBySpace, [spaceId]: "" } }
+              : s,
+          );
+        })
         .catch((err) => {
           toast.add({
-            title: `发送失败：${err instanceof Error ? err.message : String(err)}`,
+            title: "未能确认消息已发送",
+            description: err instanceof Error ? err.message : String(err),
             type: "error",
           });
+        })
+        .finally(() => {
+          set((s) => ({ sendingBySpace: { ...s.sendingBySpace, [spaceId]: false } }));
         });
       return;
     }
+
+    if (window.lila) return;
 
     const topic =
       state.activeTopic === "all"
@@ -2406,19 +2448,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     };
 
     set({
-      composerText: "",
-      spaces: updateActiveSpace(state.spaces, state.activeSpaceId, (s) => ({
+      draftsBySpace: { ...state.draftsBySpace, [spaceId]: "" },
+      spaces: updateActiveSpace(state.spaces, spaceId, (s) => ({
         ...s,
         messages: [...s.messages, userMsg],
       })),
     });
 
     const isDispatch = text.includes("工程师") || text.includes("排查");
-    const targetSpaceId = state.activeSpaceId;
-
     setTimeout(() => {
       set((latest) => ({
-        spaces: updateActiveSpace(latest.spaces, targetSpaceId, (s) => ({
+        spaces: updateActiveSpace(latest.spaces, spaceId, (s) => ({
           ...s,
           messages: [
             ...s.messages,
@@ -3136,19 +3176,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     toast.add({ title: "已删除该记忆条目", type: "info" });
   },
 
-  searchSpaceHistory: async (query) => {
+  searchSpaceHistory: async (spaceId, query) => {
     const trimmed = query.trim();
-    const state = get();
     if (!trimmed) return { messages: [], memories: [] };
-    if (state.coreStatus === "connected") {
-      return coreClient.request<SpaceHistorySearchResult>({
-        type: "space.search_history",
-        spaceId: state.activeSpaceId,
-        query: trimmed,
-        limit: 12,
-      });
-    }
-    return { messages: [], memories: [] };
+    return coreClient.request<SpaceHistorySearchResult>({
+      type: "space.search_history",
+      spaceId,
+      query: trimmed,
+      limit: 12,
+    });
   },
 }));
 
@@ -3156,4 +3192,12 @@ export function useActiveSpace(): WorkspaceSpace {
   return useWorkspaceStore(
     (s) => s.spaces.find((sp) => sp.id === s.activeSpaceId) ?? s.spaces[0]!,
   );
+}
+
+export function selectLeadProvider(state: WorkspaceStore) {
+  const settings = state.modelSettings;
+  const space = state.spaces.find((item) => item.id === state.activeSpaceId);
+  const profile = space?.bots.find((bot) => bot.isLead)?.modelProfile ?? "lead";
+  const binding = settings?.profiles.find((item) => item.profile === profile);
+  return settings?.providers.find((provider) => provider.id === binding?.providerId);
 }

@@ -443,7 +443,7 @@ export function AppSettingsView() {
                     外部连接账号（全局授权）
                   </h2>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    账号只需在此全局授权一次（凭据加密存系统钥匙串），再到各空间「数据源」按需勾选范围。
+                    在这里连接账号，然后到各空间的「数据源」选择要关注的资源。
                   </p>
                 </div>
 
@@ -560,17 +560,14 @@ export function AppSettingsView() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11.5px] text-muted-foreground/75">
-                            钥匙串加密
-                          </span>
+                        <div className="flex items-center justify-end">
                           {c.id === "whatsapp" ? (
                             <Button
                               size="xs"
                               className="h-[26px] rounded-lg px-2.5 text-xs"
                               onClick={() => setActiveDialog("qr")}
                             >
-                              扫码重连
+                              {waAccount ? "扫码重连" : "扫码连接"}
                             </Button>
                           ) : isCoreConnected && isPollSupported ? (
                             <div className="flex items-center gap-1.5">
@@ -627,7 +624,7 @@ export function AppSettingsView() {
                       模型与路由
                     </h2>
                     <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                      基于 Vercel AI SDK 多厂商中立路由：国内优先 DeepSeek 与兼容网关，API Key 加密存入系统钥匙串。
+                      为日常对话、深度分析和后台任务选择服务商与模型。
                     </p>
                   </div>
                   {isCoreConnected && (
@@ -916,7 +913,7 @@ export function AppSettingsView() {
               {form.id ? `配置模型服务商 · ${form.name}` : "新增模型服务商"}
             </DialogTitle>
             <DialogDescription>
-              API Key 将加密保存在系统钥匙串中，不落明文到数据库。
+              API Key 会保存在本机的加密凭据存储中。
             </DialogDescription>
           </DialogHeader>
 
@@ -985,7 +982,7 @@ export function AppSettingsView() {
                 }
                 placeholder={
                   form.hasExistingSecret
-                    ? "已保存在钥匙串，留空则保持不变"
+                    ? "已有凭据，留空则保留"
                     : "sk-..."
                 }
                 className="font-mono text-xs"

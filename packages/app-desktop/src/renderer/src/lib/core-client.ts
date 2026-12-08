@@ -4,7 +4,7 @@ import type {
   ServerFrame,
 } from "@lila/protocol";
 
-export type CoreConnectionState = "connecting" | "connected" | "standalone";
+export type CoreConnectionState = "connecting" | "connected" | "reconnecting" | "standalone";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type ClientCommandInput = DistributiveOmit<ClientCommand, "reqId">;
@@ -129,7 +129,7 @@ class CoreClient {
       this.ws = null;
     }
 
-    this.setStatus("connecting");
+    this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
     const socket = new WebSocket(this.wsUrl, [`lila.${this.token}`]);
     this.ws = socket;
 
@@ -180,7 +180,7 @@ class CoreClient {
         this.setStatus("standalone");
         return;
       }
-      this.setStatus("connecting");
+      this.setStatus("reconnecting");
       const delayMs = Math.min(5000, 800 * 2 ** this.reconnectAttempt);
       this.reconnectAttempt += 1;
       this.reconnectTimer = setTimeout(() => {

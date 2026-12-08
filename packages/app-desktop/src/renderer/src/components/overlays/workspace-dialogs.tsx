@@ -1,25 +1,8 @@
-import type { SpaceHistorySearchResult } from "@lila/protocol";
-import {
-  BookOpenIcon,
-  LayersIcon,
-  MessageSquareIcon,
-  PlugIcon,
-  SlidersHorizontalIcon,
-  TerminalIcon,
-} from "lucide-react";
 import { useEffect, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { SpaceSearchDialog } from "@/components/overlays/space-search-dialog";
 import {
   Dialog,
   DialogContent,
@@ -80,50 +63,12 @@ export function WorkspaceDialogs() {
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const whatsappAuth = useWorkspaceStore((s) => s.whatsappAuth);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
-  const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
-  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setView = useWorkspaceStore((s) => s.setView);
-  const setSheetOpen = useWorkspaceStore((s) => s.setSheetOpen);
-  const setDark = useWorkspaceStore((s) => s.setDark);
   const addBot = useWorkspaceStore((s) => s.addBot);
   const createSpace = useWorkspaceStore((s) => s.createSpace);
-  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
-  const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
   const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
-  const [cmdQuery, setCmdQuery] = useState("");
-  const [searchResult, setSearchResult] =
-    useState<SpaceHistorySearchResult | null>(null);
   const [customSpaceName, setCustomSpaceName] = useState("");
-
-  useEffect(() => {
-    if (activeDialog !== "cmd") {
-      setCmdQuery("");
-      setSearchResult(null);
-      return;
-    }
-    const trimmed = cmdQuery.trim();
-    if (!trimmed || coreStatus !== "connected") {
-      setSearchResult(null);
-      return;
-    }
-
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      void searchSpaceHistory(trimmed)
-        .then((res) => {
-          if (!cancelled) setSearchResult(res);
-        })
-        .catch(() => {
-          if (!cancelled) setSearchResult(null);
-        });
-    }, 180);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [activeDialog, cmdQuery, coreStatus, searchSpaceHistory]);
 
   useEffect(() => {
     if (
@@ -139,125 +84,7 @@ export function WorkspaceDialogs() {
 
   return (
     <>
-      {/* ⌘K Command Palette with FTS5 History & Memory Search */}
-      <CommandDialog
-        open={activeDialog === "cmd"}
-        onOpenChange={(open) => setActiveDialog(open ? "cmd" : null)}
-        title="搜索与命令"
-        description="搜索历史原话（FTS5）、空间记忆或快捷跳转"
-      >
-        <Command shouldFilter={cmdQuery.trim().length === 0}>
-          <CommandInput
-            value={cmdQuery}
-            onValueChange={setCmdQuery}
-            placeholder="搜索历史原话、空间记忆或快捷跳转…"
-          />
-          <CommandList>
-            <CommandEmpty>未找到匹配的历史记录或命令</CommandEmpty>
-
-            {searchResult && searchResult.memories.length > 0 && (
-              <CommandGroup heading="空间长期记忆（L3）">
-                {searchResult.memories.map((mem) => (
-                  <CommandItem
-                    key={mem.id}
-                    value={`mem-${mem.id}-${mem.title}`}
-                    onSelect={() => {
-                      close();
-                      openMemoriesView(mem.id);
-                    }}
-                  >
-                    <BookOpenIcon />
-                    <span className="truncate font-medium">{mem.title}</span>
-                    <span className="ml-2 truncate text-xs text-muted-foreground">
-                      {mem.content}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-
-            {searchResult && searchResult.messages.length > 0 && (
-              <CommandGroup heading="历史对话原话（FTS5 召回）">
-                {searchResult.messages.map((msg) => (
-                  <CommandItem
-                    key={msg.id}
-                    value={`msg-${msg.id}-${msg.content.slice(0, 40)}`}
-                    onSelect={() => {
-                      close();
-                      fillComposer(
-                        `回顾一下这条历史记录：「${msg.content.slice(0, 80)}」`,
-                      );
-                    }}
-                  >
-                    <MessageSquareIcon />
-                    <span className="truncate">
-                      {msg.archivedInSummaryId ? "[已归档] " : ""}
-                      {msg.content}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-
-            <CommandGroup heading="快捷跳转">
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  openMemoriesView();
-                }}
-              >
-                <BookOpenIcon />
-                <span>管理当前空间长期记忆</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  setView("scopes");
-                }}
-              >
-                <SlidersHorizontalIcon />
-                <span>配置当前空间数据源</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  openAppSettings("models");
-                }}
-              >
-                <LayersIcon />
-                <span>应用设置 · 模型与 API Key</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  openAppSettings("accounts");
-                }}
-              >
-                <PlugIcon />
-                <span>应用设置 · 全局外部账号授权</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  setSheetOpen(true);
-                }}
-              >
-                <TerminalIcon />
-                <span>查看工程师执行轨迹与代码变更</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => {
-                  close();
-                  setDark();
-                }}
-              >
-                <LayersIcon />
-                <span>切换浅色 / 深色主题</span>
-              </CommandItem>
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </CommandDialog>
+      <SpaceSearchDialog key={space.id} open={activeDialog === "cmd"} />
 
       {/* Add Team Member Dialog */}
       <Dialog
@@ -324,7 +151,7 @@ export function WorkspaceDialogs() {
                 value={customSpaceName}
                 onChange={(e) => setCustomSpaceName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && customSpaceName.trim()) {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && customSpaceName.trim()) {
                     e.preventDefault();
                     createSpace(customSpaceName.trim(), "work-default");
                     setCustomSpaceName("");

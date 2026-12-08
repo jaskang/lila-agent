@@ -314,6 +314,7 @@ export class CoreWsServer {
     await this.whatsappManager?.stopAll();
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
+      for (const client of this.wss.clients) client.terminate();
     });
   }
 
