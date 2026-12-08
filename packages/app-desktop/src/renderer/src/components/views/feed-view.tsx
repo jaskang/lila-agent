@@ -1,20 +1,41 @@
+import { RefreshCwIcon, SparklesIcon } from "lucide-react";
+import { useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function FeedView() {
   const space = useActiveSpace();
+  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const feedFilter = useWorkspaceStore((s) => s.feedFilter);
   const setFeedFilter = useWorkspaceStore((s) => s.setFeedFilter);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
+  const syncActiveSpaceNow = useWorkspaceStore((s) => s.syncActiveSpaceNow);
+  const runScheduleNow = useWorkspaceStore((s) => s.runScheduleNow);
+
+  const [syncing, setSyncing] = useState(false);
+  const [digesting, setDigesting] = useState(false);
 
   const sources = ["all", ...Array.from(new Set(space.events.map((e) => e.source)))];
   const filtered =
     feedFilter === "all"
       ? space.events
       : space.events.filter((e) => e.source === feedFilter);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    await syncActiveSpaceNow();
+    setSyncing(false);
+  };
+
+  const handleDigest = async () => {
+    setDigesting(true);
+    await runScheduleNow();
+    setDigesting(false);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -23,19 +44,44 @@ export function FeedView() {
           <span className="text-[13.5px] font-semibold tracking-tight">
             「{space.name}」动态与简报
           </span>
-          <Badge variant="secondary" className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground">
+          <Badge
+            variant="secondary"
+            className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
+          >
             默认静默入库
           </Badge>
         </div>
-        <Button
-          size="xs"
-          className="h-[26px] rounded-lg px-2.5 text-xs"
-          onClick={() =>
-            fillComposer("汇总最近未读的 WhatsApp、Asana、GitHub 和邮件动态")
-          }
-        >
-          让 Lila 汇总未读
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {coreStatus === "connected" && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={syncing}
+              className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+              onClick={() => void handleSync()}
+            >
+              {syncing ? (
+                <Spinner className="size-3" />
+              ) : (
+                <RefreshCwIcon className="size-3" />
+              )}
+              <span>立即同步</span>
+            </Button>
+          )}
+          <Button
+            size="xs"
+            disabled={digesting}
+            className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+            onClick={() => void handleDigest()}
+          >
+            {digesting ? (
+              <Spinner className="size-3" />
+            ) : (
+              <SparklesIcon className="size-3" />
+            )}
+            <span>生成简报</span>
+          </Button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
@@ -69,7 +115,7 @@ export function FeedView() {
           <div className="flex flex-col gap-2.5">
             {filtered.length === 0 ? (
               <div className="py-10 text-center text-xs text-muted-foreground/75">
-                暂无已采集的外部动态
+                暂无已采集的外部动态。绑定 GitHub / Asana / Email 数据源后点击右上角「立即同步」即可拉取。
               </div>
             ) : (
               filtered.map((ev) => (

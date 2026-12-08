@@ -21,6 +21,8 @@ import {
   type ModelGateway,
 } from "../model/gateway.js";
 import type { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
+import type { PluginHost } from "../plugins/plugin-host.js";
+import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
 export interface LeadStreamParams {
@@ -57,6 +59,8 @@ export interface LeadChatServiceOptions {
   gateway: ModelGateway;
   contextEngine: ContextEngine;
   orchestrator?: SpaceOrchestrator;
+  plugins?: PluginRepository;
+  pluginHost?: PluginHost;
   emitEvent: (event: ServerEvent) => void;
   streamRunner?: LeadStreamRunner;
 }
@@ -66,6 +70,8 @@ export class LeadChatService {
   private readonly gateway: ModelGateway;
   private readonly contextEngine: ContextEngine;
   private readonly orchestrator?: SpaceOrchestrator;
+  private readonly plugins?: PluginRepository;
+  private readonly pluginHost?: PluginHost;
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly streamRunner: LeadStreamRunner;
   private readonly spaceQueues = new Map<string, Promise<void>>();
@@ -75,6 +81,8 @@ export class LeadChatService {
     this.gateway = options.gateway;
     this.contextEngine = options.contextEngine;
     this.orchestrator = options.orchestrator;
+    this.plugins = options.plugins;
+    this.pluginHost = options.pluginHost;
     this.emitEvent = options.emitEvent;
     this.streamRunner = options.streamRunner ?? defaultStreamRunner;
   }
@@ -163,6 +171,7 @@ export class LeadChatService {
 
   private createLeadTools(params: {
     spaceId: string;
+    leadBotId: string;
     userMessageId: string;
     onMemorySaved: (memory: SpaceMemory) => void;
     onTaskDispatched: (task: Task, botName: string) => void;
@@ -341,6 +350,112 @@ export class LeadChatService {
       });
     }
 
+    if (this.plugins) {
+      const plugins = this.plugins;
+      tools.query_events = tool({
+        description:
+          "按关键词、来源（github / asana / email / whatsapp）或高优标记查询当前空间已采集入库的外部动态事件。",
+        inputSchema: z.object({
+          query: z.string().optional().describe("可选 FTS5 检索关键词"),
+          connectorId: z
+            .enum(["github", "asana", "email", "whatsapp"])
+            .optional(),
+          onlyUrgent: z.boolean().optional(),
+          limit: z.number().int().min(1).max(30).optional().default(12),
+        }),
+        execute: async ({ query, connectorId, onlyUrgent, limit }) => {
+          const events = query?.trim()
+            ? plugins.searchEvents(params.spaceId, query, {
+                connectorId,
+                limit: limit ?? 12,
+              })
+            : plugins.listEvents(params.spaceId, {
+                connectorId,
+                onlyUrgent,
+                limit: limit ?? 12,
+              });
+          return {
+            total: events.length,
+            events: events.map((e) => ({
+              id: e.id,
+              source: e.connectorId,
+              type: e.eventType,
+              author: e.author,
+              title: e.title,
+              body: e.body.slice(0, 400),
+              occurredAt: e.occurredAt,
+              urgent: e.isUrgent,
+              url: e.rawUrl,
+            })),
+          };
+        },
+      });
+    }
+
+    if (this.pluginHost) {
+      const pluginHost = this.pluginHost;
+      tools.read_plugin_detail = tool({
+        description:
+          "调用已绑定外部插件的只读动作获取实时详情（如 github:get_pr_diff / github:list_issues / asana:get_task / email:search_emails）。",
+        inputSchema: z.object({
+          connectorId: z.string().min(1),
+          actionName: z.string().min(1),
+          input: z.record(z.string(), z.unknown()),
+        }),
+        execute: async ({ connectorId, actionName, input }) => {
+          try {
+            const res = await pluginHost.invokeAction({
+              spaceId: params.spaceId,
+              botId: params.leadBotId,
+              connectorId,
+              actionName,
+              input,
+            });
+            return { ok: true, ...res };
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+      });
+
+      tools.propose_action = tool({
+        description:
+          "提议一个外部写操作（如 github:create_issue / github:comment_issue / asana:create_task / asana:update_task / email:send_email）。Core 会强制拦截并生成待拍板预览卡片等待用户确认，绝不会静默外发。",
+        inputSchema: z.object({
+          connectorId: z.string().min(1),
+          actionName: z.string().min(1),
+          input: z.record(z.string(), z.unknown()),
+          topicId: z.string().nullable().optional(),
+        }),
+        execute: async ({ connectorId, actionName, input, topicId }) => {
+          try {
+            const res = await pluginHost.invokeAction({
+              spaceId: params.spaceId,
+              botId: params.leadBotId,
+              connectorId,
+              actionName,
+              input,
+              topicId: topicId ?? null,
+            });
+            return {
+              ok: true,
+              pendingId: res.pendingItem?.id,
+              title: res.pendingItem?.title,
+              status: "awaiting_user_approval",
+            };
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+      });
+    }
+
     return tools;
   }
 
@@ -382,6 +497,7 @@ export class LeadChatService {
 
       const tools = this.createLeadTools({
         spaceId: params.spaceId,
+        leadBotId: params.leadBotId,
         userMessageId: params.userMessageId,
         onMemorySaved: (mem) => {
           savedMemories.push(mem);

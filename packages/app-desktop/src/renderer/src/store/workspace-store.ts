@@ -2,21 +2,28 @@ import type {
   Bot as CoreBot,
   BotExecutorKind,
   CodingExecutorStatus,
+  ConnectorAccountsListResult,
+  ConnectorAccountView,
+  ConnectorScopesListResult,
   ExecutorStatusResult,
+  ExternalEventRecord,
   MemoryCategory,
   ModelProfileKey,
   ModelProviderKind,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
   PendingItem as CorePendingItem,
+  ScopeDescriptor,
   ServerEvent,
   Space as CoreSpace,
   SpaceArtifact as CoreSpaceArtifact,
   SpaceHistorySearchResult,
   SpaceMemory as CoreSpaceMemory,
   SpaceMessage as CoreSpaceMessage,
+  SpaceScheduleRecord,
   SpaceScope as CoreSpaceScope,
   SpaceSnapshot,
+  SpaceSyncNowResult,
   SpaceTopic as CoreSpaceTopic,
   Task as CoreTask,
   TaskInspectResult,
@@ -609,6 +616,52 @@ function mapCoreArtifactToSpaceArtifact(art: CoreSpaceArtifact): SpaceArtifact {
   };
 }
 
+function connectorIdToIcon(connectorId: string): ChannelIcon {
+  if (connectorId === "github") return "github";
+  if (connectorId === "asana") return "asana";
+  if (connectorId === "email") return "mail";
+  if (connectorId === "whatsapp") return "whatsapp";
+  if (connectorId === "local-workspace") return "folder";
+  return "plug";
+}
+
+function connectorIdToLabel(connectorId: string): string {
+  if (connectorId === "github") return "GitHub";
+  if (connectorId === "asana") return "Asana";
+  if (connectorId === "email") return "Email";
+  if (connectorId === "whatsapp") return "WhatsApp";
+  if (connectorId === "local-workspace") return "本地工作区";
+  return connectorId;
+}
+
+function mapCoreEventToSpaceEvent(
+  ev: ExternalEventRecord,
+  topicNameById: Map<string, string>,
+): SpaceEvent {
+  return {
+    id: ev.id,
+    source: connectorIdToLabel(ev.connectorId),
+    icon: connectorIdToIcon(ev.connectorId),
+    time: formatClockTime(ev.occurredAt),
+    author: ev.author,
+    urgent: ev.isUrgent,
+    topicName:
+      (ev.topicId ? topicNameById.get(ev.topicId) : null) ?? "日常通用",
+    title: ev.title ?? ev.body.slice(0, 60),
+    body: ev.body,
+  };
+}
+
+function mapCoreScheduleToSpaceSchedule(sc: SpaceScheduleRecord): SpaceSchedule {
+  return {
+    id: sc.id,
+    name: sc.name,
+    cron: sc.cronExpr,
+    desc: sc.promptTemplate,
+    enabled: sc.enabled,
+  };
+}
+
 function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
   const preview = item.preview ?? {};
   const summary =
@@ -620,9 +673,15 @@ function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
       ? preview.warning
       : "请确认是否允许执行该操作。";
   const botName =
-    typeof preview.botName === "string" ? preview.botName : "工程师";
+    typeof preview.botName === "string" ? preview.botName : "Lila";
   const workspaceDir =
     typeof preview.workspaceDir === "string" ? preview.workspaceDir : "";
+  const connectorId =
+    typeof preview.connectorId === "string" ? preview.connectorId : undefined;
+  const connectorName =
+    typeof preview.connectorName === "string" ? preview.connectorName : undefined;
+  const previewDraft =
+    typeof preview.draft === "string" ? preview.draft : undefined;
 
   const mappedStatus: "pending" | "approved" | "rejected" =
     item.status === "pending"
@@ -631,19 +690,20 @@ function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
         ? "rejected"
         : "approved";
 
+  const isConnectorAction = Boolean(connectorId);
   return {
     id: item.id,
     topic: item.topicId ?? "all",
     taskId: item.taskId,
-    kind: "command",
-    icon: "folder",
-    channel: `${botName} · 审批`,
+    kind: isConnectorAction ? "message" : "command",
+    icon: connectorId ? connectorIdToIcon(connectorId) : "folder",
+    channel: connectorName ? `${connectorName} · 确认` : `${botName} · 审批`,
     title: item.title,
     shortTitle: item.title,
     shortMeta: command ?? summary.slice(0, 60),
-    target: workspaceDir || botName,
+    target: connectorName || workspaceDir || botName,
     command,
-    draft: command ? `${summary}\n\n$ ${command}` : summary,
+    draft: previewDraft ?? (command ? `${summary}\n\n$ ${command}` : summary),
     warning,
     status: mappedStatus,
   };
@@ -656,6 +716,24 @@ function mapCoreMessageToThread(
   const topic = msg.topicId ?? "all";
   const time = formatClockTime(msg.createdAt);
   const meta = msg.meta ?? {};
+
+  if (msg.kind === "digest" && Array.isArray(meta.sections)) {
+    const bot = bots.find((b) => b.id === msg.senderBotId);
+    return {
+      id: msg.id,
+      topic: "all",
+      kind: "digest",
+      author: bot?.name ?? "Lila",
+      tag: typeof meta.tag === "string" ? meta.tag : "定时简报",
+      time,
+      sources: Array.isArray(meta.sources)
+        ? (meta.sources as DigestSource[])
+        : [],
+      sections: meta.sections as DigestSection[],
+      archivedCount:
+        typeof meta.archivedCount === "number" ? meta.archivedCount : 0,
+    };
+  }
 
   if (msg.kind === "pending_notice" && typeof meta.pendingId === "string") {
     return {
@@ -892,6 +970,14 @@ function mapSnapshotToWorkspaceSpace(
     mapCoreMemoryToSpaceMemory,
   );
 
+  const topicNameById = new Map(snapshot.topics.map((t) => [t.id, t.name]));
+  const events: SpaceEvent[] = (snapshot.events ?? []).map((ev) =>
+    mapCoreEventToSpaceEvent(ev, topicNameById),
+  );
+  const schedules: SpaceSchedule[] = (snapshot.schedules ?? []).map(
+    mapCoreScheduleToSpaceSchedule,
+  );
+
   return {
     id: snapshot.space.id,
     name: snapshot.space.name,
@@ -900,8 +986,8 @@ function mapSnapshotToWorkspaceSpace(
     summaryCount: snapshot.summaries?.length ?? 0,
     topics,
     scopes,
-    events: [],
-    schedules: [],
+    events,
+    schedules,
     bots:
       bots.length > 0
         ? bots
@@ -961,6 +1047,7 @@ export interface WorkspaceStore {
   modelProfiles: ModelProfile[];
   modelSettings: ModelSettingsSnapshot | null;
   executorStatuses: CodingExecutorStatus[];
+  connectorAccounts: ConnectorAccountView[];
   activeTaskId: string | null;
   activeTaskDetail: TaskInspectResult | null;
 
@@ -977,6 +1064,30 @@ export interface WorkspaceStore {
   cancelActiveTask: () => void;
   resumeActiveTask: () => void;
   refreshExecutorStatuses: () => Promise<void>;
+  startConnectorAuth: (input: {
+    connectorId: string;
+    displayName?: string;
+    params: Record<string, unknown>;
+  }) => Promise<boolean>;
+  deleteConnectorAccount: (accountId: string) => Promise<void>;
+  listConnectorAccountScopes: (accountId: string) => Promise<ScopeDescriptor[]>;
+  bindExternalScope: (input: {
+    accountId: string;
+    scopeExternalId: string;
+    scopeName: string;
+    scopeType: string;
+    topicId?: string | null;
+    urgentKeywords?: string[];
+    urgentAuthors?: string[];
+  }) => Promise<boolean>;
+  syncActiveSpaceNow: () => Promise<SpaceSyncNowResult | null>;
+  upsertSchedule: (input: {
+    name: string;
+    cronExpr: string;
+    promptTemplate?: string;
+  }) => Promise<boolean>;
+  deleteSchedule: (scheduleId: string) => void;
+  runScheduleNow: (scheduleId?: string) => Promise<void>;
   bindLocalWorkspace: (directoryPath: string, topicId?: string | null) => Promise<void>;
   removeScope: (scopeId: string) => void;
   updateBotExecutor: (botId: string, executorKind: BotExecutorKind) => void;
@@ -1083,6 +1194,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   modelProfiles: MODEL_PROFILES,
   modelSettings: null,
   executorStatuses: [],
+  connectorAccounts: [],
   activeTaskId: null,
   activeTaskDetail: null,
 
@@ -1171,6 +1283,193 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       set({ executorStatuses: res.executors });
     } catch {
       // ignore probe errors
+    }
+  },
+
+  startConnectorAuth: async (input) => {
+    if (get().coreStatus !== "connected") return false;
+    try {
+      const res = await coreClient.request<{
+        account: ConnectorAccountView;
+        accounts: ConnectorAccountView[];
+      }>(
+        {
+          type: "connector.auth.start",
+          ...input,
+        },
+        25000,
+      );
+      set({ connectorAccounts: res.accounts });
+      toast.add({
+        title: `已授权连接「${res.account.displayName}」`,
+        type: "success",
+      });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `授权失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
+  deleteConnectorAccount: async (accountId) => {
+    if (get().coreStatus !== "connected") return;
+    try {
+      const res = await coreClient.request<{ accounts: ConnectorAccountView[] }>({
+        type: "connector.account.delete",
+        accountId,
+      });
+      set({ connectorAccounts: res.accounts });
+      toast.add({ title: "已移除该外部账号授权", type: "info" });
+    } catch (err) {
+      toast.add({
+        title: `移除失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+    }
+  },
+
+  listConnectorAccountScopes: async (accountId) => {
+    if (get().coreStatus !== "connected") return [];
+    const res = await coreClient.request<ConnectorScopesListResult>(
+      {
+        type: "connector.scopes.list",
+        accountId,
+      },
+      20000,
+    );
+    return res.scopes;
+  },
+
+  bindExternalScope: async (input) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return false;
+    try {
+      await coreClient.request({
+        type: "space.scope.bind",
+        spaceId: state.activeSpaceId,
+        ...input,
+      });
+      toast.add({ title: `已绑定数据源「${input.scopeName}」`, type: "success" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `绑定失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
+  syncActiveSpaceNow: async () => {
+    const state = get();
+    if (state.coreStatus !== "connected") return null;
+    try {
+      const res = await coreClient.request<SpaceSyncNowResult>(
+        {
+          type: "space.sync.now",
+          spaceId: state.activeSpaceId,
+        },
+        30000,
+      );
+      if (res.errors.length > 0) {
+        toast.add({
+          title: `同步完成（新增 ${res.ingestedCount} 条，${res.errors.length} 项报错）`,
+          type: "info",
+        });
+      } else {
+        toast.add({
+          title:
+            res.ingestedCount > 0
+              ? `已同步 ${res.ingestedCount} 条最新动态`
+              : "已是最新，暂无新增外部动态",
+          type: "success",
+        });
+      }
+      return res;
+    } catch (err) {
+      toast.add({
+        title: `同步失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return null;
+    }
+  },
+
+  upsertSchedule: async (input) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return false;
+    try {
+      await coreClient.request({
+        type: "schedule.upsert",
+        spaceId: state.activeSpaceId,
+        name: input.name,
+        cronExpr: input.cronExpr,
+        promptTemplate: input.promptTemplate,
+        kind: "digest",
+        enabled: true,
+      });
+      toast.add({ title: `已添加定时汇报「${input.name}」`, type: "success" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `保存定时汇报失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
+  deleteSchedule: (scheduleId) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return;
+    void coreClient
+      .request({
+        type: "schedule.delete",
+        spaceId: state.activeSpaceId,
+        scheduleId,
+      })
+      .then(() => {
+        toast.add({ title: "已删除该定时汇报", type: "info" });
+      })
+      .catch((err) => {
+        toast.add({
+          title: `删除失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      });
+  },
+
+  runScheduleNow: async (scheduleId) => {
+    const state = get();
+    if (state.coreStatus !== "connected") {
+      state.fillComposer("汇总最近未读的外部动态");
+      return;
+    }
+    try {
+      const res = await coreClient.request<{ eventCount: number }>(
+        {
+          type: "schedule.run_now",
+          spaceId: state.activeSpaceId,
+          scheduleId,
+        },
+        30000,
+      );
+      set({ view: "chat" });
+      toast.add({
+        title:
+          res.eventCount > 0
+            ? `已生成结构化简报（汇总 ${res.eventCount} 条动态）`
+            : "已推送最新状态简报（暂无未读外部动态）",
+        type: "success",
+      });
+    } catch (err) {
+      toast.add({
+        title: `生成简报失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
     }
   },
 
@@ -1309,13 +1608,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   bootstrapFromCore: async () => {
     try {
-      const [spaceListRes, modelSettings, execStatusRes] = await Promise.all([
-        coreClient.request<{ spaces: CoreSpace[] }>({ type: "space.list" }),
-        coreClient.request<ModelSettingsSnapshot>({ type: "model.settings.get" }),
-        coreClient
-          .request<ExecutorStatusResult>({ type: "executor.status" })
-          .catch(() => ({ executors: [] })),
-      ]);
+      const [spaceListRes, modelSettings, execStatusRes, accountsRes] =
+        await Promise.all([
+          coreClient.request<{ spaces: CoreSpace[] }>({ type: "space.list" }),
+          coreClient.request<ModelSettingsSnapshot>({ type: "model.settings.get" }),
+          coreClient
+            .request<ExecutorStatusResult>({ type: "executor.status" })
+            .catch(() => ({ executors: [] })),
+          coreClient
+            .request<ConnectorAccountsListResult>({
+              type: "connector.accounts.list",
+            })
+            .catch(() => ({ accounts: [] })),
+        ]);
 
       const coreSpaces = spaceListRes.spaces;
       const currentActiveId = get().activeSpaceId;
@@ -1340,6 +1645,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         modelSettings,
         modelProfiles: deriveModelProfiles(modelSettings),
         executorStatuses: execStatusRes.executors,
+        connectorAccounts: accountsRes.accounts,
         spaces: mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES,
         activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
       });
@@ -1720,6 +2026,51 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           };
         });
         return;
+
+      case "connector.accounts.updated":
+        set({ connectorAccounts: event.accounts });
+        return;
+
+      case "event.ingested":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const topicMap = new Map(sp.topics.map((t) => [t.id, t.name]));
+            const incoming = event.events.map((ev) =>
+              mapCoreEventToSpaceEvent(ev, topicMap),
+            );
+            const existingIds = new Set(sp.events.map((e) => e.id));
+            const uniqueNew = incoming.filter((e) => !existingIds.has(e.id));
+            return {
+              ...sp,
+              events: [...uniqueNew, ...sp.events].slice(0, 120),
+            };
+          }),
+        }));
+        return;
+
+      case "schedule.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const mapped = mapCoreScheduleToSpaceSchedule(event.schedule);
+            const exists = sp.schedules.some((sc) => sc.id === mapped.id);
+            return {
+              ...sp,
+              schedules: exists
+                ? sp.schedules.map((sc) => (sc.id === mapped.id ? mapped : sc))
+                : [...sp.schedules, mapped],
+            };
+          }),
+        }));
+        return;
+
+      case "schedule.deleted":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            schedules: sp.schedules.filter((sc) => sc.id !== event.scheduleId),
+          })),
+        }));
+        return;
     }
   },
 
@@ -2093,6 +2444,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const target = space?.schedules.find((sc) => sc.id === schedId);
     if (!target) return;
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "schedule.toggle",
+          spaceId: state.activeSpaceId,
+          scheduleId: schedId,
+          enabled: !target.enabled,
+        })
+        .then(() => {
+          toast.add({
+            title: `${target.name} 已${!target.enabled ? "启用" : "暂停"}`,
+            type: "info",
+          });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `更新失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,

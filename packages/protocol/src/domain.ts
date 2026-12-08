@@ -220,6 +220,47 @@ export interface CodingExecutorStatus {
   ghCliAvailable?: boolean;
 }
 
+export interface ConnectorAccountView {
+  id: string;
+  connectorId: string;
+  displayName: string;
+  authState: "connected" | "reauth_required" | "error";
+  meta: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export interface ExternalEventRecord {
+  id: string;
+  accountId: string;
+  spaceId: string;
+  scopeId: string;
+  topicId: string | null;
+  connectorId: string;
+  externalId: string;
+  eventType: string;
+  author: string;
+  title: string | null;
+  body: string;
+  rawUrl: string | null;
+  occurredAt: string;
+  ingestedAt: string;
+  isUrgent: boolean;
+  digestedAt: string | null;
+}
+
+export interface SpaceScheduleRecord {
+  id: string;
+  spaceId: string;
+  name: string;
+  cronExpr: string;
+  timezone: string;
+  kind: "digest" | "custom_prompt";
+  promptTemplate: string;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+}
+
 export interface SpaceSnapshot {
   space: Space;
   topics: SpaceTopic[];
@@ -231,4 +272,6 @@ export interface SpaceSnapshot {
   pendingItems: PendingItem[];
   memories: SpaceMemory[];
   artifacts: SpaceArtifact[];
+  events: ExternalEventRecord[];
+  schedules: SpaceScheduleRecord[];
 }

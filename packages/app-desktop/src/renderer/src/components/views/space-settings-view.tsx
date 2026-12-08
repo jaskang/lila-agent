@@ -1,6 +1,6 @@
 import type { BotExecutorKind } from "@lila/protocol";
 import { useEffect, useState } from "react";
-import { ClockIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon, XIcon } from "lucide-react";
+import { ClockIcon, PlayIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon, UsersIcon, XIcon } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -27,13 +27,19 @@ export function SpaceSettingsView() {
   const removeBot = useWorkspaceStore((s) => s.removeBot);
   const updateBotExecutor = useWorkspaceStore((s) => s.updateBotExecutor);
   const executorStatuses = useWorkspaceStore((s) => s.executorStatuses);
+  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const toggleSchedule = useWorkspaceStore((s) => s.toggleSchedule);
+  const upsertSchedule = useWorkspaceStore((s) => s.upsertSchedule);
+  const deleteSchedule = useWorkspaceStore((s) => s.deleteSchedule);
+  const runScheduleNow = useWorkspaceStore((s) => s.runScheduleNow);
   const updateSpaceName = useWorkspaceStore((s) => s.updateSpaceName);
   const addTopic = useWorkspaceStore((s) => s.addTopic);
   const archiveTopic = useWorkspaceStore((s) => s.archiveTopic);
 
   const [nameDraft, setNameDraft] = useState(space.name);
   const [newTopic, setNewTopic] = useState("");
+  const [newSchedName, setNewSchedName] = useState("");
+  const [newSchedCron, setNewSchedCron] = useState("30 13 * * 1-5");
 
   useEffect(() => {
     setNameDraft(space.name);
@@ -293,15 +299,69 @@ export function SpaceSettingsView() {
                             {sc.desc}
                           </p>
                         </div>
-                        <Switch
-                          checked={sc.enabled}
-                          onCheckedChange={() => toggleSchedule(sc.id)}
-                          aria-label={`开关 ${sc.name}`}
-                        />
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            className="h-6 gap-1 rounded-md px-2 text-[11px]"
+                            onClick={() => void runScheduleNow(sc.id)}
+                          >
+                            <PlayIcon className="size-3" />
+                            <span>立即运行</span>
+                          </Button>
+                          <Switch
+                            checked={sc.enabled}
+                            onCheckedChange={() => toggleSchedule(sc.id)}
+                            aria-label={`开关 ${sc.name}`}
+                          />
+                          {coreStatus === "connected" && (
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={`删除 ${sc.name}`}
+                              className="size-6 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                              onClick={() => deleteSchedule(sc.id)}
+                            >
+                              <Trash2Icon className="size-3" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     ))
                   )}
                 </div>
+
+                {coreStatus === "connected" && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface p-3.5">
+                    <Input
+                      value={newSchedName}
+                      onChange={(e) => setNewSchedName(e.target.value)}
+                      placeholder="定时汇报名称（如 午间简报）"
+                      className="h-8 min-w-[180px] flex-1 rounded-lg bg-background text-xs"
+                    />
+                    <Input
+                      value={newSchedCron}
+                      onChange={(e) => setNewSchedCron(e.target.value)}
+                      placeholder="Cron 表达式（如 30 13 * * 1-5）"
+                      className="h-8 w-[170px] rounded-lg bg-background font-mono text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!newSchedName.trim() || !newSchedCron.trim()}
+                      className="h-8 rounded-lg px-3 text-xs"
+                      onClick={async () => {
+                        const ok = await upsertSchedule({
+                          name: newSchedName.trim(),
+                          cronExpr: newSchedCron.trim(),
+                        });
+                        if (ok) setNewSchedName("");
+                      }}
+                    >
+                      + 新增定时汇报
+                    </Button>
+                  </div>
+                )}
               </>
             )}
 

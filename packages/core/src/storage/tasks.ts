@@ -338,6 +338,30 @@ export class TaskRepository {
     return row ? mapPendingRow(row) : null;
   }
 
+  getPendingActionPayload(pendingId: string): Record<string, unknown> | null {
+    const row = this.db
+      .prepare("SELECT action_payload_json FROM pending_items WHERE id = ?")
+      .get(pendingId) as unknown as { action_payload_json: string | null } | undefined;
+    if (!row?.action_payload_json) return null;
+    return safeParseJson<Record<string, unknown> | null>(
+      row.action_payload_json,
+      null,
+    );
+  }
+
+  savePendingExecutionResult(
+    pendingId: string,
+    result: Record<string, unknown>,
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE pending_items
+         SET execution_result_json = ?
+         WHERE id = ?`,
+      )
+      .run(JSON.stringify(result), pendingId);
+  }
+
   listPendingByTask(taskId: string): PendingItem[] {
     const rows = this.db
       .prepare(

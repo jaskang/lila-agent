@@ -1,4 +1,7 @@
 import type { AuthMode, ConnectorDefinition, IngestMode } from "@lila/protocol";
+import { asanaConnector } from "./connectors/asana.js";
+import { emailConnector } from "./connectors/email.js";
+import { githubConnector } from "./connectors/github.js";
 
 function createPlannedConnector(spec: {
   id: string;
@@ -33,28 +36,9 @@ export const builtinConnectors: ConnectorDefinition[] = [
     authMode: "local_path",
     ingestMode: "none",
   }),
-  createPlannedConnector({
-    id: "github",
-    displayName: "GitHub",
-    description:
-      "轻量 Octokit 增量采集 Issue/PR/通知与基础动作；工程师 Bot 本机可用时优先使用 gh CLI。",
-    authMode: "oauth",
-    ingestMode: "poll",
-  }),
-  createPlannedConnector({
-    id: "asana",
-    displayName: "Asana",
-    description: "按 Workspace / Project 增量同步任务与评论，支持经确认后更新任务状态。",
-    authMode: "credentials",
-    ingestMode: "poll",
-  }),
-  createPlannedConnector({
-    id: "email",
-    displayName: "Email 邮箱",
-    description: "基于 IMAP/SMTP 增量拉取邮件并支持经确认卡片发送回复。",
-    authMode: "credentials",
-    ingestMode: "poll",
-  }),
+  githubConnector,
+  asanaConnector,
+  emailConnector,
   createPlannedConnector({
     id: "whatsapp",
     displayName: "WhatsApp（个人号）",

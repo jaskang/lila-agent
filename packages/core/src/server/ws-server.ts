@@ -29,8 +29,11 @@ import {
   type ModelGateway,
 } from "../model/gateway.js";
 import { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
+import { PluginHost } from "../plugins/plugin-host.js";
+import { ScheduleService } from "../schedules/schedule-service.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 import type { ModelSettingsRepository } from "../storage/model-settings.js";
+import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 import type { TaskRepository } from "../storage/tasks.js";
 
@@ -128,11 +131,13 @@ export interface CoreServerOptions {
   token: string;
   spaces: SpaceRepository;
   tasks?: TaskRepository;
+  plugins?: PluginRepository;
   connectors: ConnectorRegistry;
   modelSettings: ModelSettingsRepository;
   gateway: ModelGateway;
   secrets: SecretStore;
   artifactsDir?: string;
+  enableBackgroundTimers?: boolean;
   streamRunner?: LeadStreamRunner;
   providerTester?: ProviderTester;
   contextConfig?: Partial<ContextEngineConfig>;
@@ -145,18 +150,22 @@ export class CoreWsServer {
   private readonly readyPromise: Promise<number>;
   private readonly startedAt = Date.now();
   private readonly spaces: SpaceRepository;
+  private readonly plugins?: PluginRepository;
   private readonly connectors: ConnectorRegistry;
   private readonly modelSettings: ModelSettingsRepository;
   private readonly gateway: ModelGateway;
   private readonly secrets: SecretStore;
   private readonly executors: CodingExecutorRegistry;
   private readonly orchestrator?: SpaceOrchestrator;
+  private readonly pluginHost?: PluginHost;
+  private readonly scheduleService?: ScheduleService;
   private readonly contextEngine: ContextEngine;
   private readonly leadChat: LeadChatService;
   private readonly providerTester: ProviderTester;
 
   constructor(options: CoreServerOptions) {
     this.spaces = options.spaces;
+    this.plugins = options.plugins;
     this.connectors = options.connectors;
     this.modelSettings = options.modelSettings;
     this.gateway = options.gateway;
@@ -177,6 +186,28 @@ export class CoreWsServer {
       });
       this.orchestrator.recoverInterruptedOnBoot();
     }
+    if (options.plugins && options.tasks) {
+      this.pluginHost = new PluginHost({
+        connectors: options.connectors,
+        plugins: options.plugins,
+        spaces: options.spaces,
+        tasks: options.tasks,
+        secrets: options.secrets,
+        emitEvent: (event) => this.broadcast(event),
+      });
+      this.scheduleService = new ScheduleService({
+        spaces: options.spaces,
+        plugins: options.plugins,
+        pluginHost: this.pluginHost,
+        gateway: options.gateway,
+        emitEvent: (event) => this.broadcast(event),
+        enableCronTimers: options.enableBackgroundTimers !== false,
+      });
+      this.scheduleService.start();
+      if (options.enableBackgroundTimers !== false) {
+        this.pluginHost.startPollingLoop();
+      }
+    }
     this.contextEngine = new ContextEngine({
       spaces: options.spaces,
       gateway: options.gateway,
@@ -189,6 +220,8 @@ export class CoreWsServer {
       gateway: options.gateway,
       contextEngine: this.contextEngine,
       orchestrator: this.orchestrator,
+      plugins: options.plugins,
+      pluginHost: this.pluginHost,
       emitEvent: (event) => this.broadcast(event),
       streamRunner: options.streamRunner,
     });
@@ -263,6 +296,8 @@ export class CoreWsServer {
   }
 
   async close(): Promise<void> {
+    this.pluginHost?.stopPollingLoop();
+    this.scheduleService?.stop();
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
     });
@@ -364,6 +399,12 @@ export class CoreWsServer {
           templateId: cmd.templateId,
           description: cmd.description,
         });
+        if (this.plugins) {
+          const defaults = this.plugins.ensureDefaultSchedules(space.id);
+          for (const sched of defaults) {
+            this.scheduleService?.syncScheduleTimer(sched);
+          }
+        }
         this.send(ws, {
           kind: "response",
           reqId: cmd.reqId,
@@ -983,6 +1024,20 @@ export class CoreWsServer {
       }
 
       case "pending.resolve": {
+        if (this.pluginHost?.isConnectorActionPending(cmd.pendingId)) {
+          const result = await this.pluginHost.resolveConnectorPending(
+            cmd.pendingId,
+            cmd.decision,
+            cmd.response,
+          );
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: true,
+            data: result,
+          });
+          return;
+        }
         if (!this.orchestrator) {
           this.send(ws, {
             kind: "response",
@@ -1002,6 +1057,274 @@ export class CoreWsServer {
           reqId: cmd.reqId,
           ok: true,
           data: { item },
+        });
+        return;
+      }
+
+      case "connector.accounts.list": {
+        const accounts = this.pluginHost?.listAccounts() ?? [];
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { accounts },
+        });
+        return;
+      }
+
+      case "connector.auth.start": {
+        if (!this.pluginHost) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginHost not initialized" },
+          });
+          return;
+        }
+        const result = await this.pluginHost.startAuth({
+          connectorId: cmd.connectorId,
+          accountId: cmd.accountId,
+          displayName: cmd.displayName,
+          params: cmd.params,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "connector.account.delete": {
+        if (!this.pluginHost) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginHost not initialized" },
+          });
+          return;
+        }
+        const accounts = await this.pluginHost.deleteAccount(cmd.accountId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { accounts },
+        });
+        return;
+      }
+
+      case "connector.scopes.list": {
+        if (!this.pluginHost) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginHost not initialized" },
+          });
+          return;
+        }
+        const result = await this.pluginHost.listAccountScopes(cmd.accountId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "space.scope.bind": {
+        if (!this.plugins || !this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const scope = this.plugins.bindScope({
+          spaceId: cmd.spaceId,
+          accountId: cmd.accountId,
+          scopeExternalId: cmd.scopeExternalId,
+          scopeName: cmd.scopeName,
+          scopeType: cmd.scopeType,
+          topicId: cmd.topicId ?? null,
+          urgentRules: {
+            keywords: cmd.urgentKeywords,
+            authors: cmd.urgentAuthors,
+          },
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scope },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "scope.updated",
+          spaceId: cmd.spaceId,
+          scope,
+        });
+        return;
+      }
+
+      case "space.sync.now": {
+        if (!this.pluginHost) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginHost not initialized" },
+          });
+          return;
+        }
+        const result = await this.pluginHost.syncSpace(cmd.spaceId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "schedule.upsert": {
+        if (!this.plugins || !this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const schedule = this.plugins.upsertSchedule({
+          spaceId: cmd.spaceId,
+          id: cmd.id,
+          name: cmd.name,
+          cronExpr: cmd.cronExpr,
+          timezone: cmd.timezone,
+          kind: cmd.kind,
+          promptTemplate: cmd.promptTemplate,
+          enabled: cmd.enabled,
+        });
+        this.scheduleService?.syncScheduleTimer(schedule);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { schedule },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "schedule.updated",
+          spaceId: cmd.spaceId,
+          schedule,
+        });
+        return;
+      }
+
+      case "schedule.toggle": {
+        if (!this.plugins) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginRepository not initialized" },
+          });
+          return;
+        }
+        const schedule = this.plugins.toggleSchedule(
+          cmd.spaceId,
+          cmd.scheduleId,
+          cmd.enabled,
+        );
+        if (!schedule) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Schedule not found: ${cmd.scheduleId}` },
+          });
+          return;
+        }
+        this.scheduleService?.syncScheduleTimer(schedule);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { schedule },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "schedule.updated",
+          spaceId: cmd.spaceId,
+          schedule,
+        });
+        return;
+      }
+
+      case "schedule.delete": {
+        if (!this.plugins) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginRepository not initialized" },
+          });
+          return;
+        }
+        const deleted = this.plugins.deleteSchedule(cmd.spaceId, cmd.scheduleId);
+        if (!deleted) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Schedule not found: ${cmd.scheduleId}` },
+          });
+          return;
+        }
+        this.scheduleService?.removeJob(cmd.scheduleId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scheduleId: cmd.scheduleId },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "schedule.deleted",
+          spaceId: cmd.spaceId,
+          scheduleId: cmd.scheduleId,
+        });
+        return;
+      }
+
+      case "schedule.run_now": {
+        if (!this.scheduleService) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "ScheduleService not initialized" },
+          });
+          return;
+        }
+        const result = await this.scheduleService.runDigestNow(
+          cmd.spaceId,
+          cmd.scheduleId,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
         });
         return;
       }

@@ -182,7 +182,11 @@ export class ContextEngine {
     const leadBot = this.spaces.ensureLeadBot(params.spaceId);
     const topics = this.spaces.listTopics(params.spaceId);
     const bots = this.spaces.listBots(params.spaceId);
-    const workspaceDirs = this.spaces.listEnabledWorkspaceDirs(params.spaceId);
+    const scopes = this.spaces.listScopes(params.spaceId).filter((s) => s.enabled);
+    const workspaceDirs = scopes
+      .filter((s) => s.connectorId === "local-workspace")
+      .map((s) => s.scopeExternalId);
+    const externalScopes = scopes.filter((s) => s.connectorId !== "local-workspace");
     const memories = this.spaces.listMemories(params.spaceId);
     const summaries = this.spaces.listSummaries(params.spaceId, 20);
     const activeTasks = this.spaces.listActiveAndRecentTasks(params.spaceId);
@@ -207,6 +211,9 @@ export class ContextEngine {
       workspaceDirs.length > 0
         ? `- 已绑定本地工作区目录：${workspaceDirs.join("、")}`
         : "- 已绑定本地工作区目录：暂无",
+      externalScopes.length > 0
+        ? `- 已绑定外部数据源：${externalScopes.map((s) => `${s.connectorId}:${s.scopeName}(${s.scopeExternalId})`).join("、")}`
+        : "",
     ].filter(Boolean);
 
     // L3: Long-term structured memories (always injected first within budget)

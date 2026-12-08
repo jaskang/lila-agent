@@ -213,6 +213,7 @@ export function AppSettingsView() {
   const connectors = useWorkspaceStore((s) => s.connectors);
   const modelProfiles = useWorkspaceStore((s) => s.modelProfiles);
   const modelSettings = useWorkspaceStore((s) => s.modelSettings);
+  const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const coreUrl = useWorkspaceStore((s) => s.coreUrl);
   const setTab = useWorkspaceStore((s) => s.setAppSettingsTab);
@@ -223,6 +224,22 @@ export function AppSettingsView() {
   const deleteModelProvider = useWorkspaceStore((s) => s.deleteModelProvider);
   const testModelProvider = useWorkspaceStore((s) => s.testModelProvider);
   const updateModelProfile = useWorkspaceStore((s) => s.updateModelProfile);
+  const startConnectorAuth = useWorkspaceStore((s) => s.startConnectorAuth);
+  const deleteConnectorAccount = useWorkspaceStore(
+    (s) => s.deleteConnectorAccount,
+  );
+
+  const [authDialogConnector, setAuthDialogConnector] = useState<
+    null | "github" | "asana" | "email"
+  >(null);
+  const [authToken, setAuthToken] = useState("");
+  const [authBaseUrl, setAuthBaseUrl] = useState("");
+  const [emailPreset, setEmailPreset] = useState("gmail");
+  const [emailUser, setEmailUser] = useState("");
+  const [emailPass, setEmailPass] = useState("");
+  const [emailImapHost, setEmailImapHost] = useState("");
+  const [emailSmtpHost, setEmailSmtpHost] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [form, setForm] = useState<ProviderFormState>({
@@ -254,6 +271,52 @@ export function AppSettingsView() {
       )
     : undefined;
 
+  const openConnectorAuth = (connectorId: "github" | "asana" | "email") => {
+    setAuthToken("");
+    setAuthBaseUrl("");
+    setEmailPreset("gmail");
+    setEmailUser("");
+    setEmailPass("");
+    setEmailImapHost("");
+    setEmailSmtpHost("");
+    setAuthDialogConnector(connectorId);
+  };
+
+  const handleSubmitConnectorAuth = async () => {
+    if (!authDialogConnector) return;
+    setAuthSubmitting(true);
+    let ok = false;
+    if (authDialogConnector === "github") {
+      ok = await startConnectorAuth({
+        connectorId: "github",
+        params: {
+          token: authToken.trim(),
+          ...(authBaseUrl.trim() ? { baseUrl: authBaseUrl.trim() } : {}),
+        },
+      });
+    } else if (authDialogConnector === "asana") {
+      ok = await startConnectorAuth({
+        connectorId: "asana",
+        params: { token: authToken.trim() },
+      });
+    } else if (authDialogConnector === "email") {
+      ok = await startConnectorAuth({
+        connectorId: "email",
+        params: {
+          preset: emailPreset,
+          user: emailUser.trim(),
+          pass: emailPass.trim(),
+          ...(emailImapHost.trim() ? { imapHost: emailImapHost.trim() } : {}),
+          ...(emailSmtpHost.trim() ? { smtpHost: emailSmtpHost.trim() } : {}),
+        },
+      });
+    }
+    setAuthSubmitting(false);
+    if (ok) {
+      setAuthDialogConnector(null);
+    }
+  };
+
   const tabs: {
     id: AppSettingsTab;
     label: string;
@@ -264,7 +327,9 @@ export function AppSettingsView() {
       id: "accounts",
       label: "连接账号",
       icon: PlugIcon,
-      meta: connectors.filter((c) => c.tone !== "muted").length,
+      meta: isCoreConnected
+        ? connectorAccounts.length
+        : connectors.filter((c) => c.tone !== "muted").length,
     },
     {
       id: "models",
@@ -431,70 +496,146 @@ export function AppSettingsView() {
                 </div>
 
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-3">
-                  {connectors.map((c) => (
-                    <div
-                      key={c.id}
-                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface p-4"
-                    >
-                      <div className="flex flex-col gap-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
-                              <ChannelGlyph icon={c.icon} />
-                            </span>
-                            <div>
-                              <div className="text-[13.5px] font-semibold text-foreground">
-                                {c.name}
-                              </div>
-                              <div className="text-[11.5px] text-muted-foreground">
-                                {c.mode}
+                  {connectors.map((c) => {
+                    const liveAccounts = isCoreConnected
+                      ? connectorAccounts.filter((a) => a.connectorId === c.id)
+                      : [];
+                    const isPollSupported =
+                      c.id === "github" || c.id === "asana" || c.id === "email";
+                    const liveConnected = liveAccounts.length > 0;
+                    const displayStatus = isCoreConnected
+                      ? c.id === "local"
+                        ? "OS 沙箱保护"
+                        : isPollSupported
+                          ? liveConnected
+                            ? `已授权 ${liveAccounts.length} 个`
+                            : "未授权"
+                          : "M4 规划中"
+                      : c.statusLabel;
+                    const displayTone = isCoreConnected
+                      ? c.id === "local"
+                        ? "muted"
+                        : liveConnected
+                          ? "success"
+                          : "muted"
+                      : c.tone;
+
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface p-4"
+                      >
+                        <div className="flex flex-col gap-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
+                                <ChannelGlyph icon={c.icon} />
+                              </span>
+                              <div>
+                                <div className="text-[13.5px] font-semibold text-foreground">
+                                  {c.name}
+                                </div>
+                                <div className="text-[11.5px] text-muted-foreground">
+                                  {c.mode}
+                                </div>
                               </div>
                             </div>
+                            <Badge
+                              variant="secondary"
+                              className={cn(
+                                "h-5 rounded-md px-2 text-[11px] font-medium",
+                                displayTone === "success"
+                                  ? "bg-success/10 text-success-foreground"
+                                  : displayTone === "info"
+                                    ? "bg-info/10 text-info-foreground"
+                                    : "bg-background text-muted-foreground ring-1 ring-border",
+                              )}
+                            >
+                              {displayStatus}
+                            </Badge>
                           </div>
-                          <Badge
-                            variant="secondary"
-                            className={cn(
-                              "h-5 rounded-md px-2 text-[11px] font-medium",
-                              c.tone === "success"
-                                ? "bg-success/10 text-success-foreground"
-                                : c.tone === "info"
-                                  ? "bg-info/10 text-info-foreground"
-                                  : "bg-background text-muted-foreground ring-1 ring-border",
-                            )}
-                          >
-                            {c.statusLabel}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {c.scopes}
-                        </p>
-                      </div>
 
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11.5px] text-muted-foreground/75">
-                          钥匙串加密
-                        </span>
-                        {c.id === "whatsapp" ? (
-                          <Button
-                            size="xs"
-                            className="h-[26px] rounded-lg px-2.5 text-xs"
-                            onClick={() => setActiveDialog("qr")}
-                          >
-                            扫码重连
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            className="h-[26px] rounded-lg px-2.5 text-xs"
-                            onClick={() => setView("scopes")}
-                          >
-                            按空间分配范围
-                          </Button>
-                        )}
+                          {isCoreConnected && liveAccounts.length > 0 ? (
+                            <div className="flex flex-col gap-1">
+                              {liveAccounts.map((acc) => (
+                                <div
+                                  key={acc.id}
+                                  className="flex items-center justify-between gap-2 rounded-md bg-background px-2.5 py-1 text-xs ring-1 ring-border"
+                                >
+                                  <span className="truncate text-foreground">
+                                    {acc.displayName}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`移除 ${acc.displayName}`}
+                                    onClick={() =>
+                                      void deleteConnectorAccount(acc.id)
+                                    }
+                                    className="text-muted-foreground hover:text-destructive-foreground"
+                                  >
+                                    <Trash2Icon className="size-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              {c.scopes}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11.5px] text-muted-foreground/75">
+                            钥匙串加密
+                          </span>
+                          {c.id === "whatsapp" ? (
+                            <Button
+                              size="xs"
+                              className="h-[26px] rounded-lg px-2.5 text-xs"
+                              onClick={() => setActiveDialog("qr")}
+                            >
+                              扫码重连
+                            </Button>
+                          ) : isCoreConnected && isPollSupported ? (
+                            <div className="flex items-center gap-1.5">
+                              {liveConnected && (
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  className="h-[26px] rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                                  onClick={() => setView("scopes")}
+                                >
+                                  分配范围
+                                </Button>
+                              )}
+                              <Button
+                                variant={liveConnected ? "outline" : "default"}
+                                size="xs"
+                                className="h-[26px] rounded-lg px-2.5 text-xs"
+                                onClick={() =>
+                                  openConnectorAuth(
+                                    c.id as "github" | "asana" | "email",
+                                  )
+                                }
+                              >
+                                {liveConnected ? "新增账号" : "授权连接"}
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              className="h-[26px] rounded-lg px-2.5 text-xs"
+                              onClick={() => setView("scopes")}
+                            >
+                              按空间分配范围
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -781,6 +922,191 @@ export function AppSettingsView() {
           </div>
         </div>
       </div>
+
+      {/* External Connector Auth Dialog */}
+      <Dialog
+        open={authDialogConnector !== null}
+        onOpenChange={(open) => {
+          if (!open) setAuthDialogConnector(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>
+              授权连接{" "}
+              {authDialogConnector === "github"
+                ? "GitHub"
+                : authDialogConnector === "asana"
+                  ? "Asana"
+                  : "Email 邮箱"}
+            </DialogTitle>
+            <DialogDescription>
+              凭据仅加密存放在本机系统钥匙串中，不会以明文写入数据库。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-3 py-1">
+            {authDialogConnector === "github" && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="gh-pat" className="text-xs">
+                    Personal Access Token (repo / read:user)
+                  </Label>
+                  <Input
+                    id="gh-pat"
+                    type="password"
+                    value={authToken}
+                    onChange={(e) => setAuthToken(e.target.value)}
+                    placeholder="ghp_... 或 github_pat_..."
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="gh-base" className="text-xs">
+                    API Base URL（可选，默认官方 GitHub）
+                  </Label>
+                  <Input
+                    id="gh-base"
+                    value={authBaseUrl}
+                    onChange={(e) => setAuthBaseUrl(e.target.value)}
+                    placeholder="https://api.github.com"
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </>
+            )}
+
+            {authDialogConnector === "asana" && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="asana-pat" className="text-xs">
+                  Asana Personal Access Token
+                </Label>
+                <Input
+                  id="asana-pat"
+                  type="password"
+                  value={authToken}
+                  onChange={(e) => setAuthToken(e.target.value)}
+                  placeholder="2/1234567890..."
+                  className="font-mono text-xs"
+                />
+              </div>
+            )}
+
+            {authDialogConnector === "email" && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="email-preset" className="text-xs">
+                    邮箱服务商预设
+                  </Label>
+                  <NativeSelect
+                    id="email-preset"
+                    value={emailPreset}
+                    onChange={(e) => setEmailPreset(e.target.value)}
+                    className="w-full"
+                  >
+                    <NativeSelectOption value="gmail">
+                      Gmail (imap.gmail.com)
+                    </NativeSelectOption>
+                    <NativeSelectOption value="outlook">
+                      Outlook / Office 365
+                    </NativeSelectOption>
+                    <NativeSelectOption value="qq_exmail">
+                      腾讯企业邮 (imap.exmail.qq.com)
+                    </NativeSelectOption>
+                    <NativeSelectOption value="aliyun">
+                      阿里企业邮 (imap.qiye.aliyun.com)
+                    </NativeSelectOption>
+                    <NativeSelectOption value="netease">
+                      网易邮箱 (imap.163.com)
+                    </NativeSelectOption>
+                    <NativeSelectOption value="custom">
+                      自定义 IMAP / SMTP
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="email-user" className="text-xs">
+                    邮箱账号
+                  </Label>
+                  <Input
+                    id="email-user"
+                    value={emailUser}
+                    onChange={(e) => setEmailUser(e.target.value)}
+                    placeholder="you@company.com"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="email-pass" className="text-xs">
+                    应用专用密码 / 授权码
+                  </Label>
+                  <Input
+                    id="email-pass"
+                    type="password"
+                    value={emailPass}
+                    onChange={(e) => setEmailPass(e.target.value)}
+                    placeholder="应用专用密码"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                {emailPreset === "custom" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="email-imap" className="text-xs">
+                        IMAP 主机
+                      </Label>
+                      <Input
+                        id="email-imap"
+                        value={emailImapHost}
+                        onChange={(e) => setEmailImapHost(e.target.value)}
+                        placeholder="imap.example.com"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="email-smtp" className="text-xs">
+                        SMTP 主机
+                      </Label>
+                      <Input
+                        id="email-smtp"
+                        value={emailSmtpHost}
+                        onChange={(e) => setEmailSmtpHost(e.target.value)}
+                        placeholder="smtp.example.com"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setAuthDialogConnector(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={authSubmitting}
+              onClick={() => void handleSubmitConnectorAuth()}
+            >
+              {authSubmitting ? (
+                <>
+                  <Spinner className="mr-1.5 size-3.5" />
+                  <span>验证并连接…</span>
+                </>
+              ) : (
+                "验证并保存"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Model Provider Create / Edit Dialog */}
       <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>

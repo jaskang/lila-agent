@@ -7,6 +7,7 @@ import type {
   BotExecutorConfig,
   BotExecutorKind,
   BotStatus,
+  ExternalEventRecord,
   MemoryCategory,
   MessageKind,
   MessageSenderType,
@@ -19,6 +20,7 @@ import type {
   SpaceArtifact,
   SpaceMemory,
   SpaceMessage,
+  SpaceScheduleRecord,
   SpaceScope,
   SpaceSnapshot,
   SpaceTopic,
@@ -1383,6 +1385,85 @@ export class SpaceRepository {
 
     const memories = this.listMemories(spaceId);
 
+    const eventRows = this.db
+      .prepare(
+        `SELECT id, account_id, space_id, scope_id, topic_id, connector_id, external_id, event_type, author, title, body, raw_url, occurred_at, ingested_at, is_urgent, digested_at
+         FROM external_events
+         WHERE space_id = ?
+         ORDER BY occurred_at DESC
+         LIMIT 80`,
+      )
+      .all(spaceId) as unknown as Array<{
+      id: string;
+      account_id: string;
+      space_id: string;
+      scope_id: string;
+      topic_id: string | null;
+      connector_id: string;
+      external_id: string;
+      event_type: string;
+      author: string;
+      title: string | null;
+      body: string;
+      raw_url: string | null;
+      occurred_at: string;
+      ingested_at: string;
+      is_urgent: number;
+      digested_at: string | null;
+    }>;
+
+    const events: ExternalEventRecord[] = eventRows.map((row) => ({
+      id: row.id,
+      accountId: row.account_id,
+      spaceId: row.space_id,
+      scopeId: row.scope_id,
+      topicId: row.topic_id,
+      connectorId: row.connector_id,
+      externalId: row.external_id,
+      eventType: row.event_type,
+      author: row.author,
+      title: row.title,
+      body: row.body,
+      rawUrl: row.raw_url,
+      occurredAt: row.occurred_at,
+      ingestedAt: row.ingested_at,
+      isUrgent: row.is_urgent === 1,
+      digestedAt: row.digested_at,
+    }));
+
+    const scheduleRows = this.db
+      .prepare(
+        `SELECT id, space_id, name, cron_expr, timezone, kind, prompt_template, enabled, last_run_at, next_run_at
+         FROM schedules
+         WHERE space_id = ?
+         ORDER BY rowid ASC`,
+      )
+      .all(spaceId) as unknown as Array<{
+      id: string;
+      space_id: string;
+      name: string;
+      cron_expr: string;
+      timezone: string;
+      kind: "digest" | "custom_prompt";
+      prompt_template: string;
+      enabled: number;
+      last_run_at: string | null;
+      next_run_at: string | null;
+    }>;
+
+    const schedules: SpaceScheduleRecord[] = scheduleRows.map((row) => ({
+      id: row.id,
+      spaceId: row.space_id,
+      name: row.name,
+      cronExpr: row.cron_expr,
+      timezone: row.timezone,
+      kind: row.kind,
+      promptTemplate: row.prompt_template,
+      enabled: row.enabled === 1,
+      lastRunAt: row.last_run_at,
+      nextRunAt: row.next_run_at,
+    }));
+
     return {
       space,
       topics,
@@ -1394,6 +1475,8 @@ export class SpaceRepository {
       pendingItems,
       memories,
       artifacts,
+      events,
+      schedules,
     };
   }
 }

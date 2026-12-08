@@ -3,6 +3,8 @@ import type {
   Bot,
   BotStatus,
   CodingExecutorStatus,
+  ConnectorAccountView,
+  ExternalEventRecord,
   MessageSummary,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
@@ -11,12 +13,14 @@ import type {
   SpaceArtifact,
   SpaceMemory,
   SpaceMessage,
+  SpaceScheduleRecord,
   SpaceScope,
   SpaceSnapshot,
   SpaceTopic,
   Task,
   TaskStep,
 } from "./domain.js";
+import type { ScopeDescriptor } from "./connector.js";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -208,6 +212,76 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("connector.accounts.list"),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("connector.auth.start"),
+    connectorId: z.string().min(1),
+    accountId: z.string().min(1).optional(),
+    displayName: z.string().max(120).optional(),
+    params: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("connector.account.delete"),
+    accountId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("connector.scopes.list"),
+    accountId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("space.scope.bind"),
+    spaceId: z.string().min(1),
+    accountId: z.string().min(1),
+    scopeExternalId: z.string().min(1),
+    scopeName: z.string().min(1).max(200),
+    scopeType: z.string().min(1).max(60),
+    topicId: z.string().nullable().optional(),
+    urgentKeywords: z.array(z.string()).optional(),
+    urgentAuthors: z.array(z.string()).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("space.sync.now"),
+    spaceId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("schedule.upsert"),
+    spaceId: z.string().min(1),
+    id: z.string().min(1).optional(),
+    name: z.string().min(1).max(80),
+    cronExpr: z.string().min(1).max(80),
+    timezone: z.string().min(1).max(80).optional(),
+    kind: z.enum(["digest", "custom_prompt"]).optional(),
+    promptTemplate: z.string().max(2000).optional(),
+    enabled: z.boolean().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("schedule.toggle"),
+    spaceId: z.string().min(1),
+    scheduleId: z.string().min(1),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("schedule.delete"),
+    spaceId: z.string().min(1),
+    scheduleId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("schedule.run_now"),
+    spaceId: z.string().min(1),
+    scheduleId: z.string().min(1).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("model.settings.get"),
   }),
   z.object({
@@ -394,6 +468,29 @@ export type ServerEvent =
       kind: "event";
       type: "model.settings.updated";
       settings: ModelSettingsSnapshot;
+    }
+  | {
+      kind: "event";
+      type: "connector.accounts.updated";
+      accounts: ConnectorAccountView[];
+    }
+  | {
+      kind: "event";
+      type: "event.ingested";
+      spaceId: string;
+      events: ExternalEventRecord[];
+    }
+  | {
+      kind: "event";
+      type: "schedule.updated";
+      spaceId: string;
+      schedule: SpaceScheduleRecord;
+    }
+  | {
+      kind: "event";
+      type: "schedule.deleted";
+      spaceId: string;
+      scheduleId: string;
     };
 
 export type ServerFrame = ServerResponse | ServerEvent;
@@ -438,4 +535,20 @@ export interface TaskInspectResult {
 
 export interface ExecutorStatusResult {
   executors: CodingExecutorStatus[];
+}
+
+export interface ConnectorAccountsListResult {
+  accounts: ConnectorAccountView[];
+}
+
+export interface ConnectorScopesListResult {
+  accountId: string;
+  connectorId: string;
+  scopes: ScopeDescriptor[];
+}
+
+export interface SpaceSyncNowResult {
+  ingestedCount: number;
+  urgentCount: number;
+  errors: string[];
 }

@@ -5,6 +5,7 @@ import { CoreSecretStore } from "./secrets/secret-store.js";
 import { CoreWsServer, loadOrCreateCoreToken } from "./server/ws-server.js";
 import { openCoreDatabase } from "./storage/db.js";
 import { ModelSettingsRepository } from "./storage/model-settings.js";
+import { PluginRepository } from "./storage/plugins.js";
 import { SpaceRepository } from "./storage/spaces.js";
 import { TaskRepository } from "./storage/tasks.js";
 
@@ -16,6 +17,7 @@ async function bootstrap(): Promise<void> {
   const db = openCoreDatabase(paths.dbPath);
   const spaces = new SpaceRepository(db);
   const tasks = new TaskRepository(db);
+  const plugins = new PluginRepository(db);
   const modelSettings = new ModelSettingsRepository(db);
   const secrets = new CoreSecretStore({ dataDir: paths.dataDir });
   const gateway = new ModelGateway(secrets);
@@ -41,6 +43,7 @@ async function bootstrap(): Promise<void> {
     token,
     spaces,
     tasks,
+    plugins,
     connectors,
     modelSettings,
     gateway,
