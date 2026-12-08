@@ -6,10 +6,25 @@ import {
   ClientCommandSchema,
   PROTOCOL_VERSION,
   type ClientCommand,
+  type ModelProviderTestResult,
   type ServerEvent,
   type ServerResponse,
 } from "@lila/protocol";
+import { generateText } from "ai";
 import { WebSocket, WebSocketServer } from "ws";
+import { LeadChatService, type LeadStreamRunner } from "../chat/lead-chat.js";
+import {
+  ContextEngine,
+  type CompactionTextRunner,
+  type ContextEngineConfig,
+} from "../context/context-engine.js";
+import {
+  buildLanguageModel,
+  defaultModelIdForKind,
+  type ModelGateway,
+} from "../model/gateway.js";
+import type { SecretStore } from "../secrets/secret-store.js";
+import type { ModelSettingsRepository } from "../storage/model-settings.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
 const SUBPROTOCOL_PREFIX = "lila.";
@@ -62,11 +77,57 @@ function tokensEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
+export type ProviderTester = (params: {
+  kind: "deepseek" | "openai_compatible" | "openai" | "anthropic" | "google";
+  name: string;
+  baseUrl?: string;
+  apiKey: string;
+  modelId: string;
+}) => Promise<ModelProviderTestResult>;
+
+async function defaultProviderTester(params: {
+  kind: "deepseek" | "openai_compatible" | "openai" | "anthropic" | "google";
+  name: string;
+  baseUrl?: string;
+  apiKey: string;
+  modelId: string;
+}): Promise<ModelProviderTestResult> {
+  const startedAt = Date.now();
+  try {
+    const model = buildLanguageModel(params);
+    const result = await generateText({
+      model,
+      prompt: "Reply with OK only.",
+      maxOutputTokens: 8,
+    });
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      modelId: params.modelId,
+      replyPreview: result.text.trim().slice(0, 60) || "OK",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      modelId: params.modelId,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export interface CoreServerOptions {
   port: number;
   token: string;
   spaces: SpaceRepository;
   connectors: ConnectorRegistry;
+  modelSettings: ModelSettingsRepository;
+  gateway: ModelGateway;
+  secrets: SecretStore;
+  streamRunner?: LeadStreamRunner;
+  providerTester?: ProviderTester;
+  contextConfig?: Partial<ContextEngineConfig>;
+  compactionTextRunner?: CompactionTextRunner;
 }
 
 export class CoreWsServer {
@@ -75,10 +136,34 @@ export class CoreWsServer {
   private readonly startedAt = Date.now();
   private readonly spaces: SpaceRepository;
   private readonly connectors: ConnectorRegistry;
+  private readonly modelSettings: ModelSettingsRepository;
+  private readonly gateway: ModelGateway;
+  private readonly secrets: SecretStore;
+  private readonly contextEngine: ContextEngine;
+  private readonly leadChat: LeadChatService;
+  private readonly providerTester: ProviderTester;
 
   constructor(options: CoreServerOptions) {
     this.spaces = options.spaces;
     this.connectors = options.connectors;
+    this.modelSettings = options.modelSettings;
+    this.gateway = options.gateway;
+    this.secrets = options.secrets;
+    this.providerTester = options.providerTester ?? defaultProviderTester;
+    this.contextEngine = new ContextEngine({
+      spaces: options.spaces,
+      gateway: options.gateway,
+      emitEvent: (event) => this.broadcast(event),
+      config: options.contextConfig,
+      compactionTextRunner: options.compactionTextRunner,
+    });
+    this.leadChat = new LeadChatService({
+      spaces: options.spaces,
+      gateway: options.gateway,
+      contextEngine: this.contextEngine,
+      emitEvent: (event) => this.broadcast(event),
+      streamRunner: options.streamRunner,
+    });
 
     this.wss = new WebSocketServer({
       host: "127.0.0.1",
@@ -136,6 +221,14 @@ export class CoreWsServer {
     return addr.port;
   }
 
+  async waitForIdle(): Promise<void> {
+    await this.leadChat.waitForIdle();
+  }
+
+  getContextEngine(): ContextEngine {
+    return this.contextEngine;
+  }
+
   async close(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
@@ -157,11 +250,11 @@ export class CoreWsServer {
     this.send(ws, hello);
 
     ws.on("message", (raw) => {
-      this.handleRawMessage(ws, String(raw));
+      void this.handleRawMessage(ws, String(raw));
     });
   }
 
-  private handleRawMessage(ws: WebSocket, raw: string): void {
+  private async handleRawMessage(ws: WebSocket, raw: string): Promise<void> {
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(raw);
@@ -193,10 +286,22 @@ export class CoreWsServer {
       return;
     }
 
-    this.dispatchCommand(ws, parsed.data);
+    try {
+      await this.dispatchCommand(ws, parsed.data);
+    } catch (err) {
+      this.send(ws, {
+        kind: "response",
+        reqId: parsed.data.reqId,
+        ok: false,
+        error: {
+          code: "INTERNAL_ERROR",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
   }
 
-  private dispatchCommand(ws: WebSocket, cmd: ClientCommand): void {
+  private async dispatchCommand(ws: WebSocket, cmd: ClientCommand): Promise<void> {
     switch (cmd.type) {
       case "health.ping":
         this.send(ws, {
@@ -236,6 +341,30 @@ export class CoreWsServer {
         return;
       }
 
+      case "space.update": {
+        const updated = this.spaces.update(cmd.spaceId, {
+          name: cmd.name,
+          description: cmd.description,
+        });
+        if (!updated) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { space: updated },
+        });
+        this.broadcast({ kind: "event", type: "space.updated", space: updated });
+        return;
+      }
+
       case "space.open": {
         const snapshot = this.spaces.openSnapshot(cmd.spaceId);
         if (!snapshot) {
@@ -256,7 +385,328 @@ export class CoreWsServer {
         return;
       }
 
-      case "message.send":
+      case "space.search_history": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const limit = cmd.limit ?? 20;
+        const messages = this.spaces.searchMessages(cmd.spaceId, cmd.query, limit);
+        const memories = this.spaces.searchMemories(cmd.spaceId, cmd.query, limit);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { messages, memories },
+        });
+        return;
+      }
+
+      case "topic.upsert": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const topic = this.spaces.upsertTopic({
+          spaceId: cmd.spaceId,
+          id: cmd.id,
+          name: cmd.name,
+          color: cmd.color,
+          description: cmd.description,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { topic },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "topic.updated",
+          spaceId: cmd.spaceId,
+          topic,
+        });
+        return;
+      }
+
+      case "topic.archive": {
+        const archived = this.spaces.archiveTopic(cmd.spaceId, cmd.topicId);
+        if (!archived) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Topic not found: ${cmd.topicId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { topicId: cmd.topicId },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "topic.archived",
+          spaceId: cmd.spaceId,
+          topicId: cmd.topicId,
+        });
+        return;
+      }
+
+      case "memory.upsert": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const memory = this.spaces.upsertMemory({
+          spaceId: cmd.spaceId,
+          id: cmd.id,
+          topicId: cmd.topicId,
+          category: cmd.category,
+          title: cmd.title,
+          content: cmd.content,
+          pinned: cmd.pinned,
+          updatedBy: "user",
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { memory },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "memory.updated",
+          spaceId: cmd.spaceId,
+          memory,
+        });
+        return;
+      }
+
+      case "memory.delete": {
+        const deleted = this.spaces.deleteMemory(cmd.spaceId, cmd.memoryId);
+        if (!deleted) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Memory not found: ${cmd.memoryId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { memoryId: cmd.memoryId },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "memory.deleted",
+          spaceId: cmd.spaceId,
+          memoryId: cmd.memoryId,
+        });
+        return;
+      }
+
+      case "message.send": {
+        const space = this.spaces.get(cmd.spaceId);
+        if (!space) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const result = this.leadChat.sendUserMessage({
+          spaceId: cmd.spaceId,
+          topicId: cmd.topicId ?? null,
+          content: cmd.content,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "model.settings.get": {
+        const settings = await this.modelSettings.getSnapshot(this.secrets);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: settings,
+        });
+        return;
+      }
+
+      case "model.provider.upsert": {
+        if (cmd.kind === "openai_compatible" && !cmd.baseUrl?.trim()) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: {
+              code: "INVALID_PARAMS",
+              message: "OpenAI 兼容端点必须填写 Base URL",
+            },
+          });
+          return;
+        }
+        const { provider, settings } = await this.modelSettings.upsertProvider(
+          {
+            id: cmd.id,
+            kind: cmd.kind,
+            name: cmd.name,
+            baseUrl: cmd.baseUrl,
+            apiKey: cmd.apiKey,
+          },
+          this.secrets,
+          this.gateway,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { providerId: provider.id, settings },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "model.settings.updated",
+          settings,
+        });
+        return;
+      }
+
+      case "model.provider.delete": {
+        const settings = await this.modelSettings.deleteProvider(
+          cmd.providerId,
+          this.secrets,
+          this.gateway,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: settings,
+        });
+        this.broadcast({
+          kind: "event",
+          type: "model.settings.updated",
+          settings,
+        });
+        return;
+      }
+
+      case "model.provider.test": {
+        const storedProvider = cmd.providerId
+          ? this.modelSettings.getProvider(cmd.providerId)
+          : null;
+        const kind = cmd.kind ?? storedProvider?.kind;
+        const name = cmd.name?.trim() || storedProvider?.name || "Custom";
+        const baseUrl =
+          cmd.baseUrl !== undefined ? cmd.baseUrl : storedProvider?.baseUrl;
+
+        if (!kind) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "INVALID_PARAMS", message: "请指定要测试的模型服务商类型" },
+          });
+          return;
+        }
+
+        let apiKey = cmd.apiKey?.trim() || null;
+        if (!apiKey && storedProvider) {
+          apiKey = await this.gateway.resolveApiKey(storedProvider);
+        }
+
+        if (!apiKey) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: true,
+            data: {
+              ok: false,
+              error: "尚未提供 API Key，请填写后再测试连接。",
+            } satisfies ModelProviderTestResult,
+          });
+          return;
+        }
+
+        const boundProfile = storedProvider
+          ? this.modelSettings
+              .listProfiles()
+              .find((p) => p.providerId === storedProvider.id)
+          : undefined;
+        const modelId =
+          cmd.modelId?.trim() || boundProfile?.modelId || defaultModelIdForKind(kind);
+
+        const result = await this.providerTester({
+          kind,
+          name,
+          baseUrl,
+          apiKey,
+          modelId,
+        });
+
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "model.profile.update": {
+        const settings = await this.modelSettings.updateProfile(
+          {
+            profile: cmd.profile,
+            providerId: cmd.providerId,
+            modelId: cmd.modelId,
+            temperature: cmd.temperature,
+          },
+          this.secrets,
+          this.gateway,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: settings,
+        });
+        this.broadcast({
+          kind: "event",
+          type: "model.settings.updated",
+          settings,
+        });
+        return;
+      }
+
       case "pending.resolve":
         this.send(ws, {
           kind: "response",
@@ -264,7 +714,7 @@ export class CoreWsServer {
           ok: false,
           error: {
             code: "NOT_IMPLEMENTED",
-            message: `Command "${cmd.type}" will be implemented in M1/M2`,
+            message: `Command "${cmd.type}" will be implemented in M2`,
           },
         });
         return;

@@ -15,11 +15,33 @@ export interface ModelProviderConfig {
   secretRef: string;
 }
 
+export interface ModelProviderView {
+  id: string;
+  kind: ModelProviderKind;
+  name: string;
+  baseUrl?: string;
+  hasSecret: boolean;
+  secretSource?: "keychain" | "encrypted_file" | "env" | "none";
+}
+
 export interface ModelProfileBinding {
   profile: ModelProfileKey;
   providerId: string;
   modelId: string;
   temperature?: number;
+}
+
+export interface ModelSettingsSnapshot {
+  providers: ModelProviderView[];
+  profiles: ModelProfileBinding[];
+}
+
+export interface ModelProviderTestResult {
+  ok: boolean;
+  latencyMs?: number;
+  modelId?: string;
+  replyPreview?: string;
+  error?: string;
 }
 
 export interface Space {
@@ -137,11 +159,24 @@ export interface PendingItem {
   createdAt: string;
 }
 
+export interface MessageSummary {
+  id: string;
+  spaceId: string;
+  topicIds: string[];
+  firstMessageId: string;
+  lastMessageId: string;
+  summaryText: string;
+  keyDecisions: string[];
+  relatedTaskIds: string[];
+  createdAt: string;
+}
+
 export interface SpaceSnapshot {
   space: Space;
   topics: SpaceTopic[];
   bots: Bot[];
   messages: SpaceMessage[];
+  summaries: MessageSummary[];
   tasks: Task[];
   pendingItems: PendingItem[];
   memories: SpaceMemory[];

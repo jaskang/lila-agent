@@ -1,15 +1,42 @@
 import { z } from "zod";
 import type {
   BotStatus,
+  MessageSummary,
+  ModelProviderTestResult,
+  ModelSettingsSnapshot,
   PendingItem,
   Space,
   SpaceMemory,
   SpaceMessage,
   SpaceSnapshot,
+  SpaceTopic,
   Task,
 } from "./domain.js";
 
 export const PROTOCOL_VERSION = 1;
+
+export const MemoryCategorySchema = z.enum([
+  "fact",
+  "decision",
+  "contact",
+  "preference",
+  "rule",
+]);
+
+export const ModelProviderKindSchema = z.enum([
+  "deepseek",
+  "openai_compatible",
+  "openai",
+  "anthropic",
+  "google",
+]);
+
+export const ModelProfileKeySchema = z.enum([
+  "lead",
+  "worker_reasoning",
+  "worker_coding",
+  "utility",
+]);
 
 export const ClientCommandSchema = z.discriminatedUnion("type", [
   z.object({
@@ -29,8 +56,54 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("space.update"),
+    spaceId: z.string().min(1),
+    name: z.string().min(1).max(80).optional(),
+    description: z.string().max(400).nullable().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("space.open"),
     spaceId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("space.search_history"),
+    spaceId: z.string().min(1),
+    query: z.string().min(1).max(200),
+    limit: z.number().int().min(1).max(50).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("topic.upsert"),
+    spaceId: z.string().min(1),
+    id: z.string().min(1).optional(),
+    name: z.string().min(1).max(60),
+    color: z.string().max(32).optional(),
+    description: z.string().max(300).nullable().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("topic.archive"),
+    spaceId: z.string().min(1),
+    topicId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("memory.upsert"),
+    spaceId: z.string().min(1),
+    id: z.string().min(1).optional(),
+    topicId: z.string().nullable().optional(),
+    category: MemoryCategorySchema,
+    title: z.string().min(1).max(120),
+    content: z.string().min(1).max(4000),
+    pinned: z.boolean().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("memory.delete"),
+    spaceId: z.string().min(1),
+    memoryId: z.string().min(1),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -45,6 +118,42 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     pendingId: z.string().min(1),
     decision: z.enum(["approved", "edited_approved", "rejected", "answered"]),
     response: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.settings.get"),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.provider.upsert"),
+    id: z.string().min(1).max(64).optional(),
+    kind: ModelProviderKindSchema,
+    name: z.string().min(1).max(80),
+    baseUrl: z.string().trim().optional(),
+    apiKey: z.string().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.provider.delete"),
+    providerId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.provider.test"),
+    providerId: z.string().min(1).optional(),
+    kind: ModelProviderKindSchema.optional(),
+    name: z.string().optional(),
+    baseUrl: z.string().trim().optional(),
+    apiKey: z.string().optional(),
+    modelId: z.string().min(1).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.profile.update"),
+    profile: ModelProfileKeySchema,
+    providerId: z.string().min(1),
+    modelId: z.string().min(1).max(120),
+    temperature: z.number().min(0).max(2).optional(),
   }),
 ]);
 
@@ -96,6 +205,20 @@ export type ServerEvent =
     }
   | {
       kind: "event";
+      type: "message.completed";
+      spaceId: string;
+      message: SpaceMessage;
+    }
+  | {
+      kind: "event";
+      type: "message.failed";
+      spaceId: string;
+      messageId: string;
+      error: string;
+      code?: string;
+    }
+  | {
+      kind: "event";
       type: "bot.status_changed";
       spaceId: string;
       botId: string;
@@ -118,6 +241,35 @@ export type ServerEvent =
       type: "memory.updated";
       spaceId: string;
       memory: SpaceMemory;
+    }
+  | {
+      kind: "event";
+      type: "memory.deleted";
+      spaceId: string;
+      memoryId: string;
+    }
+  | {
+      kind: "event";
+      type: "topic.updated";
+      spaceId: string;
+      topic: SpaceTopic;
+    }
+  | {
+      kind: "event";
+      type: "topic.archived";
+      spaceId: string;
+      topicId: string;
+    }
+  | {
+      kind: "event";
+      type: "summary.created";
+      spaceId: string;
+      summary: MessageSummary;
+    }
+  | {
+      kind: "event";
+      type: "model.settings.updated";
+      settings: ModelSettingsSnapshot;
     };
 
 export type ServerFrame = ServerResponse | ServerEvent;
@@ -133,3 +285,22 @@ export interface SpaceListResult {
 }
 
 export type SpaceOpenResult = SpaceSnapshot;
+
+export interface MessageSendResult {
+  userMessage: SpaceMessage;
+  assistantMessageId: string;
+}
+
+export type ModelSettingsResult = ModelSettingsSnapshot;
+
+export interface ModelProviderUpsertResult {
+  providerId: string;
+  settings: ModelSettingsSnapshot;
+}
+
+export type ModelProviderTestCommandResult = ModelProviderTestResult;
+
+export interface SpaceHistorySearchResult {
+  messages: SpaceMessage[];
+  memories: SpaceMemory[];
+}

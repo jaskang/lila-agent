@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ClockIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon } from "lucide-react";
+import { ClockIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon, XIcon } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +23,7 @@ export function SpaceSettingsView() {
   const toggleSchedule = useWorkspaceStore((s) => s.toggleSchedule);
   const updateSpaceName = useWorkspaceStore((s) => s.updateSpaceName);
   const addTopic = useWorkspaceStore((s) => s.addTopic);
+  const archiveTopic = useWorkspaceStore((s) => s.archiveTopic);
 
   const [nameDraft, setNameDraft] = useState(space.name);
   const [newTopic, setNewTopic] = useState("");
@@ -130,7 +131,7 @@ export function SpaceSettingsView() {
 
                 <div className="flex flex-col gap-2">
                   {space.bots.map((b) => {
-                    const isLead = b.id.startsWith("lead");
+                    const isLead = b.isLead ?? b.id.startsWith("lead");
                     return (
                       <div
                         key={b.id}
@@ -289,10 +290,20 @@ export function SpaceSettingsView() {
                       <Badge
                         key={t.id}
                         variant="secondary"
-                        className="h-6 gap-1.5 rounded-md bg-background px-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                        className="h-6 gap-1.5 rounded-md bg-background pr-1.5 pl-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
                       >
                         <StatusDot tone={t.dot} />
-                        {t.name}
+                        <span>{t.name}</span>
+                        {customTopics.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`归档主题 ${t.name}`}
+                            onClick={() => archiveTopic(t.id)}
+                            className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
+                          >
+                            <XIcon className="size-3" />
+                          </button>
+                        )}
                       </Badge>
                     ))}
                   </div>
@@ -301,6 +312,13 @@ export function SpaceSettingsView() {
                     <Input
                       value={newTopic}
                       onChange={(e) => setNewTopic(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && newTopic.trim()) {
+                          e.preventDefault();
+                          addTopic(newTopic);
+                          setNewTopic("");
+                        }
+                      }}
                       placeholder="新增主题名，例如：Q1 性能优化…"
                       className="h-8 flex-1 rounded-lg bg-background text-[13px]"
                     />

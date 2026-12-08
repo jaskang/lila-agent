@@ -1,10 +1,13 @@
+import type { SpaceHistorySearchResult } from "@lila/protocol";
 import {
   BookOpenIcon,
   LayersIcon,
+  MessageSquareIcon,
   PlugIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -25,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 const BOT_PRESETS = [
@@ -63,6 +67,7 @@ const QR_PATTERN = [
 export function WorkspaceDialogs() {
   const space = useActiveSpace();
   const activeDialog = useWorkspaceStore((s) => s.activeDialog);
+  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
@@ -71,22 +76,107 @@ export function WorkspaceDialogs() {
   const setDark = useWorkspaceStore((s) => s.setDark);
   const addBot = useWorkspaceStore((s) => s.addBot);
   const createSpace = useWorkspaceStore((s) => s.createSpace);
+  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
+  const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
+
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [searchResult, setSearchResult] =
+    useState<SpaceHistorySearchResult | null>(null);
+  const [customSpaceName, setCustomSpaceName] = useState("");
+
+  useEffect(() => {
+    if (activeDialog !== "cmd") {
+      setCmdQuery("");
+      setSearchResult(null);
+      return;
+    }
+    const trimmed = cmdQuery.trim();
+    if (!trimmed || coreStatus !== "connected") {
+      setSearchResult(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void searchSpaceHistory(trimmed)
+        .then((res) => {
+          if (!cancelled) setSearchResult(res);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResult(null);
+        });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeDialog, cmdQuery, coreStatus, searchSpaceHistory]);
 
   const close = () => setActiveDialog(null);
 
   return (
     <>
-      {/* ⌘K Command Palette */}
+      {/* ⌘K Command Palette with FTS5 History & Memory Search */}
       <CommandDialog
         open={activeDialog === "cmd"}
         onOpenChange={(open) => setActiveDialog(open ? "cmd" : null)}
         title="搜索与命令"
-        description="搜索历史记录、空间记忆或快捷跳转"
+        description="搜索历史原话（FTS5）、空间记忆或快捷跳转"
       >
-        <Command>
-          <CommandInput placeholder="搜索历史记录、空间记忆或快捷跳转…" />
+        <Command shouldFilter={cmdQuery.trim().length === 0}>
+          <CommandInput
+            value={cmdQuery}
+            onValueChange={setCmdQuery}
+            placeholder="搜索历史原话、空间记忆或快捷跳转…"
+          />
           <CommandList>
-            <CommandEmpty>未找到匹配命令</CommandEmpty>
+            <CommandEmpty>未找到匹配的历史记录或命令</CommandEmpty>
+
+            {searchResult && searchResult.memories.length > 0 && (
+              <CommandGroup heading="空间长期记忆（L3）">
+                {searchResult.memories.map((mem) => (
+                  <CommandItem
+                    key={mem.id}
+                    value={`mem-${mem.id}-${mem.title}`}
+                    onSelect={() => {
+                      close();
+                      openMemoriesView(mem.id);
+                    }}
+                  >
+                    <BookOpenIcon />
+                    <span className="truncate font-medium">{mem.title}</span>
+                    <span className="ml-2 truncate text-xs text-muted-foreground">
+                      {mem.content}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+
+            {searchResult && searchResult.messages.length > 0 && (
+              <CommandGroup heading="历史对话原话（FTS5 召回）">
+                {searchResult.messages.map((msg) => (
+                  <CommandItem
+                    key={msg.id}
+                    value={`msg-${msg.id}-${msg.content.slice(0, 40)}`}
+                    onSelect={() => {
+                      close();
+                      fillComposer(
+                        `回顾一下这条历史记录：「${msg.content.slice(0, 80)}」`,
+                      );
+                    }}
+                  >
+                    <MessageSquareIcon />
+                    <span className="truncate">
+                      {msg.archivedInSummaryId ? "[已归档] " : ""}
+                      {msg.content}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+
             <CommandGroup heading="快捷跳转">
               <CommandItem
                 onSelect={() => {
@@ -105,6 +195,15 @@ export function WorkspaceDialogs() {
               >
                 <SlidersHorizontalIcon />
                 <span>配置当前空间数据源</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => {
+                  close();
+                  openAppSettings("models");
+                }}
+              >
+                <LayersIcon />
+                <span>应用设置 · 模型与 API Key</span>
               </CommandItem>
               <CommandItem
                 onSelect={() => {
@@ -184,20 +283,68 @@ export function WorkspaceDialogs() {
       {/* New Space Dialog */}
       <Dialog
         open={activeDialog === "new-space"}
-        onOpenChange={(open) => setActiveDialog(open ? "new-space" : null)}
+        onOpenChange={(open) => {
+          setActiveDialog(open ? "new-space" : null);
+          if (!open) setCustomSpaceName("");
+        }}
       >
         <DialogContent className="sm:max-w-[440px]">
           <DialogHeader>
             <DialogTitle>新建空间</DialogTitle>
             <DialogDescription>
-              按上下文边界划分：耦合项目放一起，需保密或隔离的外部领域再新建空间。
+              按上下文边界划分：耦合项目放一起，需保密或隔离的领域再新建空间。
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex flex-col gap-2">
+            <div className="flex gap-2 pb-1">
+              <Input
+                value={customSpaceName}
+                onChange={(e) => setCustomSpaceName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customSpaceName.trim()) {
+                    e.preventDefault();
+                    createSpace(customSpaceName.trim(), "work-default");
+                    setCustomSpaceName("");
+                  }
+                }}
+                placeholder="输入自定义空间名称…"
+                className="h-8 flex-1 text-[13px]"
+              />
+              <Button
+                size="sm"
+                disabled={!customSpaceName.trim()}
+                className="h-8 rounded-lg px-3 text-xs"
+                onClick={() => {
+                  if (!customSpaceName.trim()) return;
+                  createSpace(customSpaceName.trim(), "work-default");
+                  setCustomSpaceName("");
+                }}
+              >
+                创建
+              </Button>
+            </div>
+
+            <div className="text-[11px] font-medium text-muted-foreground">
+              或从内置模板快速创建
+            </div>
+
             <button
               type="button"
-              onClick={() => createSpace("客户交付")}
+              onClick={() => createSpace("个人", "personal")}
+              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
+            >
+              <div className="text-[13px] font-semibold text-foreground">
+                个人
+              </div>
+              <div className="text-xs text-muted-foreground">
+                个人生活、学习笔记与私密事务，与工作空间彻底隔离
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => createSpace("客户交付", "client-delivery")}
               className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">
@@ -210,7 +357,7 @@ export function WorkspaceDialogs() {
 
             <button
               type="button"
-              onClick={() => createSpace("技术攻坚")}
+              onClick={() => createSpace("技术攻坚", "deep-tech")}
               className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
             >
               <div className="text-[13px] font-semibold text-foreground">

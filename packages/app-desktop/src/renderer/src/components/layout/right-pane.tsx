@@ -58,7 +58,7 @@ export function RightPane() {
           <div className="flex flex-col gap-1">
             {space.bots.map((bot) => {
               const hasTask = Boolean(bot.taskTitle);
-              const isLead = bot.id.startsWith("lead");
+              const isLead = bot.isLead ?? bot.id.startsWith("lead");
               return (
                 <button
                   key={bot.id}

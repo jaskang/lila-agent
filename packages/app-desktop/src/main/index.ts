@@ -1,29 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
-
-const CORE_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
-
-function resolveTokenPath(): string {
-  const dataDir =
-    process.env.LILA_DATA_DIR ??
-    (process.platform === "darwin"
-      ? join(homedir(), "Library", "Application Support", "Lila")
-      : process.platform === "win32"
-        ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Lila")
-        : join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "lila"));
-  return join(dataDir, "core-token");
-}
-
-function readCoreConnectionInfo(): { wsUrl: string; token: string | null } {
-  const tokenPath = resolveTokenPath();
-  const token = existsSync(tokenPath) ? readFileSync(tokenPath, "utf8").trim() : null;
-  return {
-    wsUrl: `ws://127.0.0.1:${CORE_PORT}`,
-    token,
-  };
-}
+import { ensureCoreRunning } from "./core-daemon";
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -81,7 +58,10 @@ if (!gotSingleInstanceLock) {
 
   void app.whenReady().then(() => {
     nativeTheme.themeSource = "light";
-    ipcMain.handle("core:get-connection-info", () => readCoreConnectionInfo());
+    // Warm up / reuse detached persistent Core daemon on app start
+    void ensureCoreRunning();
+
+    ipcMain.handle("core:get-connection-info", () => ensureCoreRunning());
     ipcMain.on("theme:set-source", (_event, theme: unknown) => {
       if (theme === "light" || theme === "dark") {
         nativeTheme.themeSource = theme;

@@ -1,7 +1,10 @@
 import { createDefaultConnectorRegistry } from "@lila/plugins";
+import { ModelGateway } from "./model/gateway.js";
 import { resolveCorePaths } from "./paths.js";
+import { CoreSecretStore } from "./secrets/secret-store.js";
 import { CoreWsServer, loadOrCreateCoreToken } from "./server/ws-server.js";
 import { openCoreDatabase } from "./storage/db.js";
+import { ModelSettingsRepository } from "./storage/model-settings.js";
 import { SpaceRepository } from "./storage/spaces.js";
 
 const DEFAULT_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
@@ -11,7 +14,13 @@ async function bootstrap(): Promise<void> {
   const token = loadOrCreateCoreToken(paths.tokenPath);
   const db = openCoreDatabase(paths.dbPath);
   const spaces = new SpaceRepository(db);
+  const modelSettings = new ModelSettingsRepository(db);
+  const secrets = new CoreSecretStore({ dataDir: paths.dataDir });
+  const gateway = new ModelGateway(secrets);
   const connectors = createDefaultConnectorRegistry();
+
+  modelSettings.ensureDefaults();
+  modelSettings.syncGateway(gateway);
 
   if (spaces.list().length === 0) {
     spaces.create({
@@ -19,6 +28,10 @@ async function bootstrap(): Promise<void> {
       templateId: "work-default",
       description: "默认工作域：统筹日常多项目事务、外部消息汇总与异步任务。",
     });
+  } else {
+    for (const space of spaces.list()) {
+      spaces.ensureLeadBot(space.id);
+    }
   }
 
   const server = new CoreWsServer({
@@ -26,6 +39,9 @@ async function bootstrap(): Promise<void> {
     token,
     spaces,
     connectors,
+    modelSettings,
+    gateway,
+    secrets,
   });
 
   const port = await server.ready();

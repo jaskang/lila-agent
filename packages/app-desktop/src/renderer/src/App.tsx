@@ -1,4 +1,3 @@
-import type { ServerFrame } from "@lila/protocol";
 import { useEffect } from "react";
 import { ChatView } from "@/components/chat/chat-view";
 import { LeftNav } from "@/components/layout/left-nav";
@@ -11,6 +10,7 @@ import { FeedView } from "@/components/views/feed-view";
 import { MemoriesView } from "@/components/views/memories-view";
 import { ScopesView } from "@/components/views/scopes-view";
 import { SpaceSettingsView } from "@/components/views/space-settings-view";
+import { coreClient } from "@/lib/core-client";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace-store";
 
@@ -19,48 +19,46 @@ export function App() {
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setCoreStatus = useWorkspaceStore((s) => s.setCoreStatus);
+  const setCoreUrl = useWorkspaceStore((s) => s.setCoreUrl);
+  const bootstrapFromCore = useWorkspaceStore((s) => s.bootstrapFromCore);
+  const handleCoreEvent = useWorkspaceStore((s) => s.handleCoreEvent);
 
   // Sync with local Electron Core daemon when running inside Electron
   useEffect(() => {
     let active = true;
-    let ws: WebSocket | null = null;
 
-    async function connect() {
+    const unsubscribeStatus = coreClient.onStatusChange((status) => {
+      if (!active) return;
+      setCoreStatus(status);
+      if (status === "connected") {
+        void bootstrapFromCore();
+      }
+    });
+
+    const unsubscribeEvents = coreClient.onEvent((event) => {
+      if (!active) return;
+      handleCoreEvent(event);
+    });
+
+    async function init() {
       const info = await window.lila?.getCoreConnectionInfo();
       if (!active || !info?.token) {
         setCoreStatus("standalone");
         return;
       }
-
-      setCoreStatus("connecting");
-      ws = new WebSocket(info.wsUrl, [`lila.${info.token}`]);
-      ws.onopen = () => {
-        if (!active) return;
-        setCoreStatus("connected");
-        ws?.send(JSON.stringify({ reqId: "init-spaces", type: "space.list" }));
-      };
-      ws.onmessage = (event) => {
-        if (!active) return;
-        try {
-          const frame = JSON.parse(String(event.data)) as ServerFrame;
-          if (frame.kind === "event" && frame.type === "core.hello") {
-            setCoreStatus("connected");
-          }
-        } catch {
-          // Ignore malformed frames
-        }
-      };
-      ws.onclose = () => {
-        if (active) setCoreStatus("standalone");
-      };
+      setCoreUrl(info.wsUrl);
+      coreClient.connect(info.wsUrl, info.token);
     }
 
-    void connect();
+    void init();
+
     return () => {
       active = false;
-      ws?.close();
+      unsubscribeStatus();
+      unsubscribeEvents();
+      coreClient.disconnect();
     };
-  }, [setCoreStatus]);
+  }, [bootstrapFromCore, handleCoreEvent, setCoreStatus, setCoreUrl]);
 
   // Global ⌘K shortcut
   useEffect(() => {

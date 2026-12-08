@@ -1,5 +1,21 @@
+import type {
+  Bot as CoreBot,
+  MemoryCategory,
+  ModelProfileKey,
+  ModelProviderKind,
+  ModelProviderTestResult,
+  ModelSettingsSnapshot,
+  ServerEvent,
+  Space as CoreSpace,
+  SpaceHistorySearchResult,
+  SpaceMemory as CoreSpaceMemory,
+  SpaceMessage as CoreSpaceMessage,
+  SpaceSnapshot,
+  SpaceTopic as CoreSpaceTopic,
+} from "@lila/protocol";
 import { create } from "zustand";
 import { toast } from "@/components/ui/toast";
+import { coreClient } from "@/lib/core-client";
 
 export type ViewMode =
   | "chat"
@@ -57,6 +73,7 @@ export interface SpaceBot {
   status: string;
   tone: Tone;
   busy: boolean;
+  isLead?: boolean;
   avatar: string;
   taskTitle?: string;
   taskDesc?: string;
@@ -122,6 +139,10 @@ export type ThreadMessage =
       tag: string;
       time: string;
       paragraphs: string[];
+      streaming?: boolean;
+      error?: string;
+      errorCode?: string;
+      modelLabel?: string;
       trace?: {
         bot: string;
         title: string;
@@ -166,11 +187,13 @@ export interface PendingItem {
 export interface SpaceMemory {
   id: string;
   topic: string;
+  category?: MemoryCategory;
   catLabel: string;
   tone: "info" | "muted";
   title: string;
   content: string;
   pinned: boolean;
+  updatedBy?: "ai" | "user";
 }
 
 export interface WorkspaceSpace {
@@ -178,6 +201,7 @@ export interface WorkspaceSpace {
   name: string;
   icon: SpaceIconKind;
   description: string;
+  summaryCount?: number;
   topics: SpaceTopic[];
   scopes: SpaceScope[];
   events: SpaceEvent[];
@@ -436,6 +460,272 @@ const MODEL_PROFILES: ModelProfile[] = [
   { label: "后台归档（Utility）", model: "DeepSeek-V3 / 兼容网关", desc: "滚动摘要压缩与定时早报初筛" },
 ];
 
+const PROFILE_META: Record<
+  ModelProfileKey,
+  { label: string; desc: string }
+> = {
+  lead: {
+    label: "Lila 主对话",
+    desc: "日常对话、轻查询直办与任务调度",
+  },
+  worker_reasoning: {
+    label: "深度分析（Reasoning）",
+    desc: "跨项目排期分析与复杂文档梳理",
+  },
+  worker_coding: {
+    label: "工程师（Coding）",
+    desc: "本地仓库排查、编辑与沙箱测试",
+  },
+  utility: {
+    label: "后台归档（Utility）",
+    desc: "滚动摘要压缩与定时早报初筛",
+  },
+};
+
+function formatClockTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "刚刚";
+  const now = new Date();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${month}-${day} ${hh}:${mm}`;
+}
+
+function splitParagraphs(content: string): string[] {
+  if (!content) return [];
+  return content.split(/\n{2,}/);
+}
+
+const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
+  fact: "事实",
+  decision: "关键决策",
+  contact: "联系人",
+  preference: "偏好",
+  rule: "规则",
+};
+
+function mapCoreMemoryToSpaceMemory(m: CoreSpaceMemory): SpaceMemory {
+  return {
+    id: m.id,
+    topic: m.topicId ?? "all",
+    category: m.category,
+    catLabel: MEMORY_CATEGORY_LABELS[m.category] ?? m.category,
+    tone: m.pinned || m.category === "decision" ? "info" : "muted",
+    title: m.title,
+    content: m.content,
+    pinned: m.pinned,
+    updatedBy: m.updatedBy,
+  };
+}
+
+function mapCoreTopicToSpaceTopic(t: CoreSpaceTopic): SpaceTopic {
+  return {
+    id: t.id,
+    name: t.name,
+    dot:
+      t.color === "#f59e0b"
+        ? "warning"
+        : t.color === "#10b981"
+          ? "success"
+          : t.color === "#ef4444"
+            ? "destructive"
+            : "info",
+  };
+}
+
+function mapCoreMessageToThread(
+  msg: CoreSpaceMessage,
+  bots: CoreBot[],
+): ThreadMessage {
+  const topic = msg.topicId ?? "all";
+  const time = formatClockTime(msg.createdAt);
+
+  if (msg.senderType === "user") {
+    return {
+      id: msg.id,
+      topic,
+      kind: "user",
+      time,
+      content: msg.content,
+    };
+  }
+
+  const bot = bots.find((b) => b.id === msg.senderBotId);
+  const meta = msg.meta ?? {};
+  const isStreaming = meta.streaming === true;
+  const errorText = typeof meta.error === "string" ? meta.error : undefined;
+  const errorCode =
+    typeof meta.errorCode === "string" ? meta.errorCode : undefined;
+  const modelId = typeof meta.modelId === "string" ? meta.modelId : undefined;
+  const providerName =
+    typeof meta.providerName === "string" ? meta.providerName : undefined;
+  const modelLabel =
+    providerName && modelId
+      ? `${providerName} · ${modelId}`
+      : modelId ?? undefined;
+  const rawMemoryNote = meta.memoryNote;
+  const memoryNote =
+    rawMemoryNote &&
+    typeof rawMemoryNote === "object" &&
+    "memoryId" in rawMemoryNote &&
+    "text" in rawMemoryNote &&
+    typeof rawMemoryNote.memoryId === "string" &&
+    typeof rawMemoryNote.text === "string"
+      ? { memoryId: rawMemoryNote.memoryId, text: rawMemoryNote.text }
+      : undefined;
+
+  return {
+    id: msg.id,
+    topic,
+    kind: "lead",
+    author: bot?.name ?? "Lila",
+    tag: errorText
+      ? "调用失败"
+      : isStreaming
+        ? "生成中"
+        : modelLabel ?? "回复",
+    time,
+    paragraphs: splitParagraphs(msg.content),
+    streaming: isStreaming,
+    error: errorText,
+    errorCode,
+    modelLabel,
+    memoryNote,
+  };
+}
+
+function mapCoreBotToSpaceBot(
+  bot: CoreBot,
+  modelSettings: ModelSettingsSnapshot | null,
+): SpaceBot {
+  const binding = modelSettings?.profiles.find(
+    (p) => p.profile === bot.modelProfile,
+  );
+  const provider = modelSettings?.providers.find(
+    (p) => p.id === binding?.providerId,
+  );
+  const modelHint = binding
+    ? `${provider?.name ?? binding.providerId} · ${binding.modelId}`
+    : bot.modelProfile;
+
+  const isBusy = bot.status === "busy";
+  return {
+    id: bot.id,
+    name: bot.name,
+    role: bot.isLead ? `主助手 · ${modelHint}` : `${bot.roleKey} · ${modelHint}`,
+    status: isBusy ? "思考中" : bot.isLead ? "在线" : "空闲",
+    tone: isBusy ? "info" : bot.isLead ? "success" : "muted",
+    busy: isBusy,
+    isLead: bot.isLead,
+    avatar: bot.name.slice(0, 1).toUpperCase() || "L",
+    progress: null,
+  };
+}
+
+function createSkeletonSpace(coreSpace: CoreSpace): WorkspaceSpace {
+  return {
+    id: coreSpace.id,
+    name: coreSpace.name,
+    icon: coreSpace.templateId === "personal" ? "user" : "space",
+    description: coreSpace.description ?? "",
+    summaryCount: 0,
+    topics: [{ id: "all", name: "全部主题", dot: "muted" }],
+    scopes: [],
+    events: [],
+    schedules: [],
+    bots: [
+      {
+        id: `lead-${coreSpace.id}`,
+        name: "Lila",
+        role: "主助手",
+        status: "在线",
+        tone: "success",
+        busy: false,
+        isLead: true,
+        avatar: "L",
+        progress: null,
+      },
+    ],
+    artifacts: [],
+    messages: [],
+    pendingItems: [],
+    memories: [],
+  };
+}
+
+function mapSnapshotToWorkspaceSpace(
+  snapshot: SpaceSnapshot,
+  modelSettings: ModelSettingsSnapshot | null,
+): WorkspaceSpace {
+  const topics: SpaceTopic[] = [
+    { id: "all", name: "全部主题", dot: "muted" },
+    ...snapshot.topics.map(mapCoreTopicToSpaceTopic),
+  ];
+
+  const bots: SpaceBot[] = snapshot.bots.map((b) =>
+    mapCoreBotToSpaceBot(b, modelSettings),
+  );
+
+  const messages: ThreadMessage[] = snapshot.messages.map((m) =>
+    mapCoreMessageToThread(m, snapshot.bots),
+  );
+
+  const memories: SpaceMemory[] = snapshot.memories.map(
+    mapCoreMemoryToSpaceMemory,
+  );
+
+  return {
+    id: snapshot.space.id,
+    name: snapshot.space.name,
+    icon: snapshot.space.templateId === "personal" ? "user" : "space",
+    description: snapshot.space.description ?? "",
+    summaryCount: snapshot.summaries?.length ?? 0,
+    topics,
+    scopes: [],
+    events: [],
+    schedules: [],
+    bots:
+      bots.length > 0
+        ? bots
+        : [
+            {
+              id: `lead-${snapshot.space.id}`,
+              name: "Lila",
+              role: "主助手",
+              status: "在线",
+              tone: "success",
+              busy: false,
+              isLead: true,
+              avatar: "L",
+              progress: null,
+            },
+          ],
+    artifacts: [],
+    messages,
+    pendingItems: [],
+    memories,
+  };
+}
+
+function deriveModelProfiles(settings: ModelSettingsSnapshot): ModelProfile[] {
+  return settings.profiles.map((binding) => {
+    const meta = PROFILE_META[binding.profile];
+    const provider = settings.providers.find((p) => p.id === binding.providerId);
+    return {
+      label: meta.label,
+      model: provider ? `${provider.name} (${binding.modelId})` : binding.modelId,
+      desc: meta.desc,
+    };
+  });
+}
+
 export interface WorkspaceStore {
   dark: boolean;
   view: ViewMode;
@@ -452,10 +742,13 @@ export interface WorkspaceStore {
   editingMemoryId: string | null;
   memorySearch: string;
   coreStatus: "connecting" | "connected" | "standalone";
+  coreUrl: string;
+  coreSynced: boolean;
   spaces: WorkspaceSpace[];
   drawerSteps: DrawerStep[];
   connectors: GlobalConnector[];
   modelProfiles: ModelProfile[];
+  modelSettings: ModelSettingsSnapshot | null;
 
   setDark: (dark?: boolean) => void;
   setView: (view: ViewMode) => void;
@@ -473,6 +766,31 @@ export interface WorkspaceStore {
   setEditingMemoryId: (id: string | null) => void;
   setMemorySearch: (q: string) => void;
   setCoreStatus: (status: "connecting" | "connected" | "standalone") => void;
+  setCoreUrl: (url: string) => void;
+  bootstrapFromCore: () => Promise<void>;
+  openSpaceFromCore: (spaceId: string) => Promise<void>;
+  handleCoreEvent: (event: ServerEvent) => void;
+  upsertModelProvider: (input: {
+    id?: string;
+    kind: ModelProviderKind;
+    name: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => Promise<boolean>;
+  deleteModelProvider: (providerId: string) => Promise<boolean>;
+  testModelProvider: (input: {
+    providerId?: string;
+    kind?: ModelProviderKind;
+    name?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    modelId?: string;
+  }) => Promise<ModelProviderTestResult>;
+  updateModelProfile: (input: {
+    profile: ModelProfileKey;
+    providerId: string;
+    modelId: string;
+  }) => Promise<boolean>;
   openSpaceSettings: (tab?: SpaceSettingsTab) => void;
   openAppSettings: (tab?: AppSettingsTab) => void;
   openMemoriesView: (editMemId?: string | null) => void;
@@ -486,13 +804,23 @@ export interface WorkspaceStore {
   toggleSchedule: (schedId: string) => void;
   updateSpaceName: (name: string) => void;
   addTopic: (name: string) => void;
+  archiveTopic: (topicId: string) => void;
   addBot: (tpl: { name: string; avatar: string; role: string }) => void;
   removeBot: (botId: string) => void;
-  createSpace: (templateName: string) => void;
+  createSpace: (templateName: string, templateId?: string) => void;
   addMemory: () => void;
+  upsertMemory: (input: {
+    id?: string;
+    topicId?: string | null;
+    category: MemoryCategory;
+    title: string;
+    content: string;
+    pinned?: boolean;
+  }) => Promise<void>;
   saveMemory: (memId: string, content: string) => void;
   togglePinMemory: (memId: string) => void;
   deleteMemory: (memId: string) => void;
+  searchSpaceHistory: (query: string) => Promise<SpaceHistorySearchResult>;
 }
 
 function updateActiveSpace(
@@ -519,10 +847,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   editingMemoryId: null,
   memorySearch: "",
   coreStatus: "standalone",
+  coreUrl: "ws://127.0.0.1:47890",
+  coreSynced: false,
   spaces: INITIAL_SPACES,
   drawerSteps: INITIAL_DRAWER_STEPS,
   connectors: INITIAL_CONNECTORS,
   modelProfiles: MODEL_PROFILES,
+  modelSettings: null,
 
   setDark: (forceDark) =>
     set((state) => {
@@ -536,8 +867,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setSpaceSettingsTab: (spaceSettingsTab) => set({ spaceSettingsTab }),
   setAppSettingsTab: (appSettingsTab) => set({ appSettingsTab }),
   setFeedFilter: (feedFilter) => set({ feedFilter }),
-  setActiveSpace: (activeSpaceId) =>
-    set({ activeSpaceId, activeTopic: "all", view: "chat", feedFilter: "all" }),
+  setActiveSpace: (activeSpaceId) => {
+    set({ activeSpaceId, activeTopic: "all", view: "chat", feedFilter: "all" });
+    if (get().coreStatus === "connected") {
+      void get().openSpaceFromCore(activeSpaceId);
+    }
+  },
   setActiveTopic: (activeTopic) => set({ activeTopic }),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
   setSheetOpen: (sheetOpen) => set({ sheetOpen }),
@@ -564,6 +899,331 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setEditingMemoryId: (editingMemoryId) => set({ editingMemoryId }),
   setMemorySearch: (memorySearch) => set({ memorySearch }),
   setCoreStatus: (coreStatus) => set({ coreStatus }),
+  setCoreUrl: (coreUrl) => set({ coreUrl }),
+
+  bootstrapFromCore: async () => {
+    try {
+      const [spaceListRes, modelSettings] = await Promise.all([
+        coreClient.request<{ spaces: CoreSpace[] }>({ type: "space.list" }),
+        coreClient.request<ModelSettingsSnapshot>({ type: "model.settings.get" }),
+      ]);
+
+      const coreSpaces = spaceListRes.spaces;
+      const currentActiveId = get().activeSpaceId;
+      const targetId =
+        coreSpaces.find((s) => s.id === currentActiveId)?.id ??
+        coreSpaces[0]?.id;
+
+      let mappedSpaces = coreSpaces.map(createSkeletonSpace);
+      if (targetId) {
+        const snapshot = await coreClient.request<SpaceSnapshot>({
+          type: "space.open",
+          spaceId: targetId,
+        });
+        const hydrated = mapSnapshotToWorkspaceSpace(snapshot, modelSettings);
+        mappedSpaces = mappedSpaces.map((s) =>
+          s.id === targetId ? hydrated : s,
+        );
+      }
+
+      set({
+        coreSynced: true,
+        modelSettings,
+        modelProfiles: deriveModelProfiles(modelSettings),
+        spaces: mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES,
+        activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
+      });
+    } catch (err) {
+      toast.add({
+        title: `同步本地 Core 失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+    }
+  },
+
+  openSpaceFromCore: async (spaceId) => {
+    try {
+      const snapshot = await coreClient.request<SpaceSnapshot>({
+        type: "space.open",
+        spaceId,
+      });
+      const hydrated = mapSnapshotToWorkspaceSpace(snapshot, get().modelSettings);
+      set((s) => {
+        const exists = s.spaces.some((sp) => sp.id === spaceId);
+        return {
+          spaces: exists
+            ? s.spaces.map((sp) => (sp.id === spaceId ? hydrated : sp))
+            : [...s.spaces, hydrated],
+        };
+      });
+    } catch (err) {
+      toast.add({
+        title: `加载空间失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+    }
+  },
+
+  handleCoreEvent: (event) => {
+    switch (event.type) {
+      case "space.updated":
+        set((s) => {
+          const exists = s.spaces.some((sp) => sp.id === event.space.id);
+          return {
+            spaces: exists
+              ? s.spaces.map((sp) =>
+                  sp.id === event.space.id
+                    ? {
+                        ...sp,
+                        name: event.space.name,
+                        description: event.space.description ?? "",
+                      }
+                    : sp,
+                )
+              : [...s.spaces, createSkeletonSpace(event.space)],
+          };
+        });
+        return;
+
+      case "message.created":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            if (sp.messages.some((m) => m.id === event.message.id)) {
+              return sp;
+            }
+            const threadMsg = mapCoreMessageToThread(event.message, []);
+            return {
+              ...sp,
+              messages: [...sp.messages, threadMsg],
+            };
+          }),
+        }));
+        return;
+
+      case "message.delta":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            messages: sp.messages.map((m) => {
+              if (m.id !== event.messageId || m.kind !== "lead") return m;
+              const prevText = m.paragraphs.join("\n\n");
+              const nextText = prevText + event.delta;
+              return {
+                ...m,
+                tag: "生成中",
+                streaming: true,
+                paragraphs: splitParagraphs(nextText),
+              };
+            }),
+          })),
+        }));
+        return;
+
+      case "message.completed":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const nextMsg = mapCoreMessageToThread(event.message, []);
+            const exists = sp.messages.some((m) => m.id === event.message.id);
+            return {
+              ...sp,
+              messages: exists
+                ? sp.messages.map((m) => (m.id === event.message.id ? nextMsg : m))
+                : [...sp.messages, nextMsg],
+            };
+          }),
+        }));
+        return;
+
+      case "message.failed":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            messages: sp.messages.map((m) => {
+              if (m.id !== event.messageId || m.kind !== "lead") return m;
+              return {
+                ...m,
+                tag: "调用失败",
+                streaming: false,
+                error: event.error,
+                errorCode: event.code,
+                paragraphs:
+                  m.paragraphs.length > 0 ? m.paragraphs : [event.error],
+              };
+            }),
+          })),
+        }));
+        return;
+
+      case "bot.status_changed":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            bots: sp.bots.map((b) =>
+              b.id === event.botId
+                ? {
+                    ...b,
+                    busy: event.status === "busy",
+                    status: event.status === "busy" ? "思考中" : "在线",
+                    tone: event.status === "busy" ? "info" : "success",
+                  }
+                : b,
+            ),
+          })),
+        }));
+        return;
+
+      case "model.settings.updated":
+        set({
+          modelSettings: event.settings,
+          modelProfiles: deriveModelProfiles(event.settings),
+        });
+        return;
+
+      case "topic.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const mapped = mapCoreTopicToSpaceTopic(event.topic);
+            const exists = sp.topics.some((t) => t.id === mapped.id);
+            return {
+              ...sp,
+              topics: exists
+                ? sp.topics.map((t) => (t.id === mapped.id ? mapped : t))
+                : [...sp.topics, mapped],
+            };
+          }),
+        }));
+        return;
+
+      case "topic.archived":
+        set((s) => ({
+          activeTopic:
+            s.activeSpaceId === event.spaceId && s.activeTopic === event.topicId
+              ? "all"
+              : s.activeTopic,
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            topics: sp.topics.filter((t) => t.id !== event.topicId),
+          })),
+        }));
+        return;
+
+      case "memory.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const mapped = mapCoreMemoryToSpaceMemory(event.memory);
+            const exists = sp.memories.some((m) => m.id === mapped.id);
+            const nextList = exists
+              ? sp.memories.map((m) => (m.id === mapped.id ? mapped : m))
+              : [mapped, ...sp.memories];
+            nextList.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+            return { ...sp, memories: nextList };
+          }),
+        }));
+        return;
+
+      case "memory.deleted":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            memories: sp.memories.filter((m) => m.id !== event.memoryId),
+          })),
+        }));
+        return;
+
+      case "summary.created":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            summaryCount: (sp.summaryCount ?? 0) + 1,
+          })),
+        }));
+        return;
+    }
+  },
+
+  upsertModelProvider: async (input) => {
+    try {
+      const res = await coreClient.request<{
+        providerId: string;
+        settings: ModelSettingsSnapshot;
+      }>({
+        type: "model.provider.upsert",
+        ...input,
+      });
+      set({
+        modelSettings: res.settings,
+        modelProfiles: deriveModelProfiles(res.settings),
+      });
+      toast.add({ title: `已保存模型服务商「${input.name}」`, type: "success" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `保存失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
+  deleteModelProvider: async (providerId) => {
+    try {
+      const settings = await coreClient.request<ModelSettingsSnapshot>({
+        type: "model.provider.delete",
+        providerId,
+      });
+      set({
+        modelSettings: settings,
+        modelProfiles: deriveModelProfiles(settings),
+      });
+      toast.add({ title: "已移除模型服务商", type: "info" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `删除失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
+  testModelProvider: async (input) => {
+    try {
+      return await coreClient.request<ModelProviderTestResult>(
+        {
+          type: "model.provider.test",
+          ...input,
+        },
+        25000,
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+
+  updateModelProfile: async (input) => {
+    try {
+      const settings = await coreClient.request<ModelSettingsSnapshot>({
+        type: "model.profile.update",
+        ...input,
+      });
+      set({
+        modelSettings: settings,
+        modelProfiles: deriveModelProfiles(settings),
+      });
+      toast.add({ title: "已更新模型路由配置", type: "success" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `更新失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
   openSpaceSettings: (tab = "team") =>
     set({ view: "space-settings", spaceSettingsTab: tab }),
   openAppSettings: (tab = "accounts") =>
@@ -578,6 +1238,26 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     const currentSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
     if (!currentSpace) return;
+
+    if (state.coreStatus === "connected") {
+      const topicId = state.activeTopic === "all" ? null : state.activeTopic;
+      set({ composerText: "" });
+      void coreClient
+        .request({
+          type: "message.send",
+          spaceId: currentSpace.id,
+          topicId,
+          content: text,
+        })
+        .catch((err) => {
+          toast.add({
+            title: `发送失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+
     const topic =
       state.activeTopic === "all"
         ? currentSpace.topics[1]?.id ?? "all"
@@ -781,6 +1461,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   updateSpaceName: (name) => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "space.update",
+          spaceId: state.activeSpaceId,
+          name: trimmed,
+        })
+        .then(() => {
+          toast.add({ title: `空间名称已更新为「${trimmed}」`, type: "success" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `更新失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
@@ -793,6 +1492,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   addTopic: (name) => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "topic.upsert",
+          spaceId: state.activeSpaceId,
+          name: trimmed,
+        })
+        .then(() => {
+          toast.add({ title: `已新增主题「${trimmed}」`, type: "success" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `新增主题失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
@@ -800,6 +1518,36 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
     toast.add({ title: `已新增主题「${trimmed}」`, type: "success" });
+  },
+
+  archiveTopic: (topicId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "topic.archive",
+          spaceId: state.activeSpaceId,
+          topicId,
+        })
+        .then(() => {
+          toast.add({ title: "已归档该主题", type: "info" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `归档主题失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+    set((s) => ({
+      activeTopic: s.activeTopic === topicId ? "all" : s.activeTopic,
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        topics: sp.topics.filter((t) => t.id !== topicId),
+      })),
+    }));
+    toast.add({ title: "已归档该主题", type: "info" });
   },
 
   addBot: (tpl) => {
@@ -840,7 +1588,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     toast.add({ title: "已将该成员移出当前空间", type: "info" });
   },
 
-  createSpace: (templateName) => {
+  createSpace: (templateName, templateId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request<{ space: CoreSpace }>({
+          type: "space.create",
+          name: templateName,
+          templateId,
+        })
+        .then(async ({ space }) => {
+          set({ activeDialog: null, activeSpaceId: space.id, activeTopic: "all", view: "chat" });
+          await get().openSpaceFromCore(space.id);
+          toast.add({ title: `已创建空间「${space.name}」`, type: "success" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `创建空间失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+
     const id = `s-${Date.now()}`;
     const nextSpace: WorkspaceSpace = {
       id,
@@ -893,6 +1663,30 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   addMemory: () => {
     const state = get();
     const sp = state.spaces.find((s) => s.id === state.activeSpaceId);
+    if (state.coreStatus === "connected") {
+      const topicId =
+        state.activeTopic !== "all" ? state.activeTopic : null;
+      void coreClient
+        .request<{ memory: CoreSpaceMemory }>({
+          type: "memory.upsert",
+          spaceId: state.activeSpaceId,
+          topicId,
+          category: "rule",
+          title: "新规则条目",
+          content: "输入项目约定、联系人偏好或边界规则…",
+          pinned: true,
+        })
+        .then(({ memory }) => {
+          set({ editingMemoryId: memory.id });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `新增记忆失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     const id = `mem-${Date.now()}`;
     set((s) => ({
       editingMemoryId: id,
@@ -902,11 +1696,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           {
             id,
             topic: sp?.topics[1]?.id ?? "all",
-            catLabel: "手动规则",
+            category: "rule",
+            catLabel: "规则",
             tone: "muted",
             title: "新规则条目",
             content: "输入项目约定、联系人偏好或边界规则…",
             pinned: true,
+            updatedBy: "user",
           },
           ...space.memories,
         ],
@@ -914,25 +1710,110 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }));
   },
 
-  saveMemory: (memId, content) => {
-    const trimmed = content.trim();
+  upsertMemory: async (input) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      try {
+        await coreClient.request({
+          type: "memory.upsert",
+          spaceId: state.activeSpaceId,
+          ...input,
+        });
+        set({ editingMemoryId: null });
+        toast.add({ title: "空间记忆已保存", type: "success" });
+      } catch (err) {
+        toast.add({
+          title: `保存记忆失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      }
+      return;
+    }
+
+    const id = input.id ?? `mem-${Date.now()}`;
     set((s) => ({
       editingMemoryId: null,
-      spaces: trimmed
-        ? updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
-            ...sp,
-            memories: sp.memories.map((m) =>
-              m.id === memId ? { ...m, content: trimmed } : m,
-            ),
-          }))
-        : s.spaces,
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
+        const next: SpaceMemory = {
+          id,
+          topic: input.topicId ?? "all",
+          category: input.category,
+          catLabel: MEMORY_CATEGORY_LABELS[input.category],
+          tone: input.pinned ? "info" : "muted",
+          title: input.title,
+          content: input.content,
+          pinned: Boolean(input.pinned),
+          updatedBy: "user",
+        };
+        const exists = sp.memories.some((m) => m.id === id);
+        return {
+          ...sp,
+          memories: exists
+            ? sp.memories.map((m) => (m.id === id ? next : m))
+            : [next, ...sp.memories],
+        };
+      }),
     }));
-    if (trimmed) {
-      toast.add({ title: "空间记忆已保存", type: "success" });
-    }
+    toast.add({ title: "空间记忆已保存", type: "success" });
   },
 
-  togglePinMemory: (memId) =>
+  saveMemory: (memId, content) => {
+    const trimmed = content.trim();
+    const state = get();
+    if (!trimmed) {
+      set({ editingMemoryId: null });
+      return;
+    }
+    const space = state.spaces.find((s) => s.id === state.activeSpaceId);
+    const existing = space?.memories.find((m) => m.id === memId);
+    if (state.coreStatus === "connected" && existing) {
+      void get().upsertMemory({
+        id: memId,
+        topicId: existing.topic === "all" ? null : existing.topic,
+        category: existing.category ?? "rule",
+        title: existing.title,
+        content: trimmed,
+        pinned: existing.pinned,
+      });
+      return;
+    }
+    set((s) => ({
+      editingMemoryId: null,
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        memories: sp.memories.map((m) =>
+          m.id === memId ? { ...m, content: trimmed } : m,
+        ),
+      })),
+    }));
+    toast.add({ title: "空间记忆已保存", type: "success" });
+  },
+
+  togglePinMemory: (memId) => {
+    const state = get();
+    const space = state.spaces.find((s) => s.id === state.activeSpaceId);
+    const existing = space?.memories.find((m) => m.id === memId);
+    if (!existing) return;
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "memory.upsert",
+          spaceId: state.activeSpaceId,
+          id: existing.id,
+          topicId: existing.topic === "all" ? null : existing.topic,
+          category: existing.category ?? "rule",
+          title: existing.title,
+          content: existing.content,
+          pinned: !existing.pinned,
+        })
+        .catch((err) => {
+          toast.add({
+            title: `更新置顶失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
@@ -940,9 +1821,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           m.id === memId ? { ...m, pinned: !m.pinned } : m,
         ),
       })),
-    })),
+    }));
+  },
 
   deleteMemory: (memId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "memory.delete",
+          spaceId: state.activeSpaceId,
+          memoryId: memId,
+        })
+        .then(() => {
+          toast.add({ title: "已删除该记忆条目", type: "info" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `删除记忆失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
@@ -950,6 +1851,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
     toast.add({ title: "已删除该记忆条目", type: "info" });
+  },
+
+  searchSpaceHistory: async (query) => {
+    const trimmed = query.trim();
+    const state = get();
+    if (!trimmed) return { messages: [], memories: [] };
+    if (state.coreStatus === "connected") {
+      return coreClient.request<SpaceHistorySearchResult>({
+        type: "space.search_history",
+        spaceId: state.activeSpaceId,
+        query: trimmed,
+        limit: 12,
+      });
+    }
+    return { messages: [], memories: [] };
   },
 }));
 

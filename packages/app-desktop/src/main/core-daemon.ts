@@ -1,0 +1,125 @@
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+export interface CoreConnectionInfo {
+  wsUrl: string;
+  token: string | null;
+}
+
+const DEFAULT_CORE_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
+
+export function resolveCoreDataDir(): string {
+  return (
+    process.env.LILA_DATA_DIR ??
+    (process.platform === "darwin"
+      ? join(homedir(), "Library", "Application Support", "Lila")
+      : process.platform === "win32"
+        ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Lila")
+        : join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "lila"))
+  );
+}
+
+export function resolveTokenPath(): string {
+  return join(resolveCoreDataDir(), "core-token");
+}
+
+function readToken(): string | null {
+  const tokenPath = resolveTokenPath();
+  if (!existsSync(tokenPath)) return null;
+  const token = readFileSync(tokenPath, "utf8").trim();
+  return token.length >= 32 ? token : null;
+}
+
+function probePort(port: number, timeoutMs = 250): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    let settled = false;
+    const finish = (reachable: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      done(reachable);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
+function resolveCoreEntry(): string | null {
+  const candidates = [
+    process.env.LILA_CORE_ENTRY,
+    resolve(import.meta.dirname, "../../../core/dist/main.js"),
+    resolve(process.cwd(), "packages/core/dist/main.js"),
+    resolve(process.cwd(), "../core/dist/main.js"),
+  ].filter((item): item is string => Boolean(item));
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+let inflightEnsure: Promise<CoreConnectionInfo> | null = null;
+
+async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> {
+  const wsUrl = `ws://127.0.0.1:${port}`;
+  const alreadyListening = await probePort(port);
+
+  if (alreadyListening) {
+    const token = readToken();
+    if (token) {
+      return { wsUrl, token };
+    }
+  }
+
+  if (!alreadyListening && process.env.LILA_CORE_AUTOSTART !== "0") {
+    const coreEntry = resolveCoreEntry();
+    if (coreEntry) {
+      const child = spawn(process.execPath, [coreEntry], {
+        detached: true,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          LILA_CORE_PORT: String(port),
+        },
+      });
+      child.unref();
+    }
+  }
+
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    const reachable = await probePort(port, 250);
+    const token = readToken();
+    if (reachable && token) {
+      return { wsUrl, token };
+    }
+    await delay(150);
+  }
+
+  return {
+    wsUrl,
+    token: readToken(),
+  };
+}
+
+export function ensureCoreRunning(port = DEFAULT_CORE_PORT): Promise<CoreConnectionInfo> {
+  if (!inflightEnsure) {
+    inflightEnsure = ensureCoreRunningImpl(port).finally(() => {
+      inflightEnsure = null;
+    });
+  }
+  return inflightEnsure;
+}

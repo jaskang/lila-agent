@@ -196,6 +196,24 @@ CREATE TABLE IF NOT EXISTS artifacts (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS model_providers (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  base_url TEXT,
+  secret_ref TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_profiles (
+  profile TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL,
+  temperature REAL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   message_id UNINDEXED,
   space_id UNINDEXED,

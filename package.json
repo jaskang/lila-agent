@@ -5,8 +5,9 @@
   "scripts": {
     "build:protocol": "pnpm --filter @lila/protocol build",
     "build:plugins": "pnpm build:protocol && pnpm --filter @lila/plugins build",
-    "build": "pnpm build:plugins && pnpm --filter @lila/desktop build",
-    "dev": "pnpm build:plugins && pnpm --parallel --filter @lila/core --filter @lila/desktop dev",
+    "build:core": "pnpm build:plugins && pnpm --filter @lila/core build",
+    "build": "pnpm build:core && pnpm --filter @lila/desktop build",
+    "dev": "pnpm build:core && pnpm --parallel --filter @lila/core --filter @lila/desktop dev",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

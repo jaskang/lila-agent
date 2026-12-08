@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
+  AlertCircleIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  KeyRoundIcon,
   SparklesIcon,
   TerminalIcon,
   XIcon,
@@ -14,7 +16,9 @@ import { PromptComposer } from "@/components/chat/prompt-composer";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
 import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Message,
   MessageContent,
@@ -51,11 +55,17 @@ export function ChatView() {
   const setSheetOpen = useWorkspaceStore((s) => s.setSheetOpen);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
+  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const modelSettings = useWorkspaceStore((s) => s.modelSettings);
   const updatePendingDraft = useWorkspaceStore((s) => s.updatePendingDraft);
   const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
   const resolvePending = useWorkspaceStore((s) => s.resolvePending);
 
   const [topicOpen, setTopicOpen] = useState(false);
+
+  const hasAnyModelKey =
+    modelSettings?.providers.some((p) => p.hasSecret) ?? false;
 
   const topicObj =
     space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
@@ -164,11 +174,42 @@ export function ChatView() {
         <MessageScroller className="flex-1">
           <MessageScrollerViewport className="px-6 py-5">
             <MessageScrollerContent className="mx-auto max-w-[700px] gap-[22px]">
-              <MessageScrollerItem messageId="marker-today">
-                <Marker variant="separator" className="text-[11.5px]">
-                  <MarkerContent>今天</MarkerContent>
-                </Marker>
-              </MessageScrollerItem>
+              {visibleMessages.length === 0 ? (
+                <MessageScrollerItem messageId="empty-space">
+                  <div className="my-12 flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-8 text-center">
+                    <Avatar className="size-9">
+                      <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
+                        L
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold text-foreground">
+                        「{space.name}」永续空间已就绪
+                      </div>
+                      <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
+                        {space.description ||
+                          "直接发消息与总管 Lila 对话；关闭窗口后本地 Core 仍保持运行，重新打开秒恢复。"}
+                      </p>
+                    </div>
+                    {coreStatus === "connected" && !hasAnyModelKey && (
+                      <Button
+                        size="sm"
+                        className="mt-1 gap-1.5 rounded-lg"
+                        onClick={() => openAppSettings("models")}
+                      >
+                        <KeyRoundIcon className="size-3.5" />
+                        <span>配置 DeepSeek / 模型 API Key</span>
+                      </Button>
+                    )}
+                  </div>
+                </MessageScrollerItem>
+              ) : (
+                <MessageScrollerItem messageId="marker-today">
+                  <Marker variant="separator" className="text-[11.5px]">
+                    <MarkerContent>今天</MarkerContent>
+                  </Marker>
+                </MessageScrollerItem>
+              )}
 
               {visibleMessages.map((msg) => {
                 if (msg.kind === "digest") {
@@ -270,11 +311,50 @@ export function ChatView() {
                         </MessageHeader>
 
                         <div className="flex flex-col gap-2 pl-[30px]">
-                          <div className="flex select-text flex-col gap-1 text-sm leading-[1.75] text-foreground">
-                            {msg.paragraphs.map((line, idx) => (
-                              <p key={idx}>{line}</p>
-                            ))}
-                          </div>
+                          {msg.error ? (
+                            <div className="flex flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-sm text-destructive-foreground">
+                              <div className="flex items-start gap-2">
+                                <AlertCircleIcon className="mt-0.5 size-4 shrink-0" />
+                                <p className="select-text whitespace-pre-wrap leading-relaxed">
+                                  {msg.error}
+                                </p>
+                              </div>
+                              {msg.errorCode === "MISSING_API_KEY" && (
+                                <div>
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                                    onClick={() => openAppSettings("models")}
+                                  >
+                                    <KeyRoundIcon className="size-3.5" />
+                                    <span>前往配置模型 API Key</span>
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex select-text flex-col gap-2 text-sm leading-[1.75] text-foreground">
+                              {msg.paragraphs.length > 0 ? (
+                                msg.paragraphs.map((line, idx) => (
+                                  <p key={idx} className="whitespace-pre-wrap break-words">
+                                    {line}
+                                  </p>
+                                ))
+                              ) : msg.streaming ? (
+                                <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                                  <Spinner className="size-3.5" />
+                                  <span>正在思考…</span>
+                                </span>
+                              ) : null}
+                              {msg.streaming && msg.paragraphs.length > 0 && (
+                                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                                  <Spinner className="size-3" />
+                                  <span>输出中…</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
 
                           {(msg.trace || msg.memoryNote) && (
                             <Trace className="pt-0.5">
