@@ -1,12 +1,21 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "@lila/protocol";
 
 export interface CoreConnectionInfo {
   wsUrl: string;
   token: string | null;
+}
+
+interface CoreRuntimeInfo {
+  pid?: number;
+  port?: number;
+  protocolVersion?: number;
+  entryPath?: string;
+  entryMtimeMs?: number;
 }
 
 const DEFAULT_CORE_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
@@ -26,11 +35,25 @@ export function resolveTokenPath(): string {
   return join(resolveCoreDataDir(), "core-token");
 }
 
+function resolveRuntimeInfoPath(): string {
+  return join(resolveCoreDataDir(), "core-runtime.json");
+}
+
 function readToken(): string | null {
   const tokenPath = resolveTokenPath();
   if (!existsSync(tokenPath)) return null;
   const token = readFileSync(tokenPath, "utf8").trim();
   return token.length >= 32 ? token : null;
+}
+
+function readRuntimeInfo(): CoreRuntimeInfo | null {
+  const infoPath = resolveRuntimeInfoPath();
+  if (!existsSync(infoPath)) return null;
+  try {
+    return JSON.parse(readFileSync(infoPath, "utf8")) as CoreRuntimeInfo;
+  } catch {
+    return null;
+  }
 }
 
 function probePort(port: number, timeoutMs = 250): Promise<boolean> {
@@ -70,11 +93,62 @@ function resolveCoreEntry(): string | null {
   return null;
 }
 
+function isRunningCoreStale(
+  info: CoreRuntimeInfo | null,
+  coreEntry: string | null,
+): boolean {
+  if (!info) return false;
+  if (info.protocolVersion !== PROTOCOL_VERSION) return true;
+  if (coreEntry && existsSync(coreEntry) && info.entryMtimeMs !== undefined) {
+    try {
+      const currentMtime = statSync(coreEntry).mtimeMs;
+      if (Math.abs(currentMtime - info.entryMtimeMs) > 10) {
+        return true;
+      }
+    } catch {
+      // ignore stat errors
+    }
+  }
+  return false;
+}
+
+async function stopStaleCore(pid: number, port: number): Promise<boolean> {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    return !(await probePort(port));
+  }
+
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (!(await probePort(port, 150))) {
+      return true;
+    }
+    await delay(100);
+  }
+  return false;
+}
+
 let inflightEnsure: Promise<CoreConnectionInfo> | null = null;
 
 async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> {
   const wsUrl = `ws://127.0.0.1:${port}`;
-  const alreadyListening = await probePort(port);
+  const coreEntry = resolveCoreEntry();
+  let alreadyListening = await probePort(port);
+
+  if (alreadyListening) {
+    const runtimeInfo = readRuntimeInfo();
+    if (
+      process.env.LILA_CORE_AUTOSTART !== "0" &&
+      runtimeInfo?.pid &&
+      isRunningCoreStale(runtimeInfo, coreEntry)
+    ) {
+      const stopped = await stopStaleCore(runtimeInfo.pid, port);
+      if (stopped) {
+        alreadyListening = false;
+      }
+    }
+  }
 
   if (alreadyListening) {
     const token = readToken();
@@ -83,20 +157,17 @@ async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> 
     }
   }
 
-  if (!alreadyListening && process.env.LILA_CORE_AUTOSTART !== "0") {
-    const coreEntry = resolveCoreEntry();
-    if (coreEntry) {
-      const child = spawn(process.execPath, [coreEntry], {
-        detached: true,
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          ELECTRON_RUN_AS_NODE: "1",
-          LILA_CORE_PORT: String(port),
-        },
-      });
-      child.unref();
-    }
+  if (!alreadyListening && process.env.LILA_CORE_AUTOSTART !== "0" && coreEntry) {
+    const child = spawn(process.execPath, [coreEntry], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        LILA_CORE_PORT: String(port),
+      },
+    });
+    child.unref();
   }
 
   const deadline = Date.now() + 6000;

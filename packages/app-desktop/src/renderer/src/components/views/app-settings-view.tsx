@@ -624,7 +624,13 @@ export function AppSettingsView() {
                             </div>
                           ) : (
                             <p className="text-xs text-muted-foreground">
-                              {c.scopes}
+                              {isCoreConnected
+                                ? c.id === "local"
+                                  ? "在各空间「数据源」中直接绑定本地代码目录"
+                                  : c.id === "whatsapp"
+                                    ? "尚未扫码连接，点击右侧按钮绑定个人号"
+                                    : "尚未授权账号，点击右侧按钮连接"
+                                : c.scopes}
                             </p>
                           )}
                         </div>

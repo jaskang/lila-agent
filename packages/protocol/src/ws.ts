@@ -22,7 +22,7 @@ import type {
 } from "./domain.js";
 import type { ScopeDescriptor } from "./connector.js";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const MemoryCategorySchema = z.enum([
   "fact",

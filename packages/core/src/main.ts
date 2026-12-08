@@ -1,4 +1,7 @@
+import { rmSync, statSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createDefaultConnectorRegistry } from "@lila/plugins";
+import { PROTOCOL_VERSION } from "@lila/protocol";
 import { ModelGateway } from "./model/gateway.js";
 import { resolveCorePaths } from "./paths.js";
 import { CoreSecretStore } from "./secrets/secret-store.js";
@@ -53,9 +56,32 @@ async function bootstrap(): Promise<void> {
   });
 
   const port = await server.ready();
+  const entryPath = fileURLToPath(import.meta.url);
+  const entryMtimeMs = statSync(entryPath).mtimeMs;
+  writeFileSync(
+    paths.runtimeInfoPath,
+    `${JSON.stringify(
+      {
+        pid: process.pid,
+        port,
+        protocolVersion: PROTOCOL_VERSION,
+        entryPath,
+        entryMtimeMs,
+        startedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+    { mode: 0o600 },
+  );
   console.info(`[lila-core] listening on ws://127.0.0.1:${port} (db: ${paths.dbPath})`);
 
   const shutdown = async () => {
+    try {
+      rmSync(paths.runtimeInfoPath, { force: true });
+    } catch {
+      // ignore
+    }
     await server.close();
     db.close();
     process.exit(0);

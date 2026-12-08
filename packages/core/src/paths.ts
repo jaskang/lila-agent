@@ -6,6 +6,7 @@ export interface CorePaths {
   dataDir: string;
   dbPath: string;
   tokenPath: string;
+  runtimeInfoPath: string;
   artifactsDir: string;
 }
 
@@ -27,6 +28,7 @@ export function resolveCorePaths(overrideDataDir?: string): CorePaths {
     dataDir,
     dbPath: join(dataDir, "lila-v2.db"),
     tokenPath: join(dataDir, "core-token"),
+    runtimeInfoPath: join(dataDir, "core-runtime.json"),
     artifactsDir,
   };
 }
