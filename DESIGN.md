@@ -19,13 +19,15 @@ allowedExtendedColorTokens:
   - invert-foreground
   - surface
   - surface-foreground
+  - selection
+  - selection-foreground
 ---
 
 # Lila Desktop `DESIGN.md`
 
 > **单一事实来源 & 主题变量冻结契约**：
 > 1. 本文件与 [packages/app-desktop/src/renderer/src/index.css](packages/app-desktop/src/renderer/src/index.css) 保持 **1:1 严格一致**。
-> 2. **禁止自主新增主题变量**：所有视觉层次、状态反馈与组件样式，必须严格在 **shadcn/ui 标准主题变量 + 下方明确批准的 11 个扩展色变量** 内完成。如确需新增任何 CSS 主题变量，**必须先征得人工同意**，再同步更新本文件与 `index.css`。
+> 2. **禁止自主新增主题变量**：所有视觉层次、状态反馈与组件样式，必须严格在 **shadcn/ui 标准主题变量（含 `--font-sans` / `--font-mono`）+ 下方明确批准的 13 个扩展色变量** 内完成。如确需新增任何 CSS 主题变量，**必须先征得人工同意**，再同步更新本文件与 `index.css`。
 > 3. 调整浅色/深色观感细节时，优先通过**精调已有变量在 `:root` / `.dark` 中的色值**，以及组合 Tailwind 原生透明度（如 `bg-warning/10`、`text-muted-foreground/75`）和标准阴影/轮廓类（`ring-1 ring-border`、`shadow-xs`）实现。
 
 ---
@@ -75,9 +77,9 @@ allowedExtendedColorTokens:
 | `--sidebar-ring` | 窗壳聚焦环 | `oklch(0.708 0 0)` | `oklch(0.556 0 0)` |
 | `--chart-1` ~ `--chart-5` | 图表色阶 | shadcn 默认 | shadcn 默认 |
 
-### 2.2 Approved Extended Color Tokens（仅限以下 11 个）
+### 2.2 Approved Extended Color Tokens（仅限以下 13 个）
 
-除上述标准变量外，本项目**仅批准**以下 11 个扩展颜色变量（已在 `@theme inline` 中注册为 `--color-*`）：
+除上述标准变量外，本项目**仅批准**以下 13 个扩展颜色变量（已在 `@theme inline` 中注册为 `--color-*`）：
 
 | CSS 变量 | Tailwind Utility | 用途与搭配方式 | Light (`:root`) | Dark (`.dark`) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -92,11 +94,16 @@ allowedExtendedColorTokens:
 | `--invert-foreground` | `text-invert-foreground` | 反色容器内文字 | `var(--color-zinc-50)` | `var(--color-zinc-50)` |
 | `--surface` | `bg-surface` | 次级承载面：主面板内的无框内嵌分组槽（早报块、ActionCard 外槽、设置/记忆/动态/数据源列表卡、团队忙碌项、TraceLine、Sheet 底部栏） | `oklch(0.98 0 0)` | `oklch(0.2 0 0)` |
 | `--surface-foreground` | `text-surface-foreground` | 次级承载面上的默认主文 | `var(--foreground)` | `var(--foreground)` |
+| `--selection` | `bg-selection` | 全局 `::selection` 文本划选底色 | `oklch(0.145 0 0)` | `oklch(0.922 0 0)` |
+| `--selection-foreground` | `text-selection-foreground` | 全局 `::selection` 文本划选文字色 | `oklch(1 0 0)` | `oklch(0.205 0 0)` |
 
 ---
 
 ## 3. Radius, Typography & Elevation（基于现有变量）
 
+- **字体栈（已注册于 `@theme inline`）**：
+  - `--font-sans`：`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`
+  - `--font-mono`：`"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace`
 - **圆角阶梯**：直接沿用 `index.css` 基于 `--radius: 0.625rem` 派生的标准 Tailwind 阶梯（`rounded-sm` / `rounded-md` / `rounded-lg` / `rounded-xl` / `rounded-2xl` / `rounded-full`）。
 - **字号与数字**：正文 `14px`、导航/列表 `13px`、辅助信息 `11.5px–12px`、弱时间戳 `11px`（`text-muted-foreground/75`）；计数、Diff、时间统一使用 `tabular-nums`。
 - **轮廓与层次（零自定义阴影变量）**：
