@@ -1,16 +1,21 @@
 import { z } from "zod";
 import type {
+  Bot,
   BotStatus,
+  CodingExecutorStatus,
   MessageSummary,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
   PendingItem,
   Space,
+  SpaceArtifact,
   SpaceMemory,
   SpaceMessage,
+  SpaceScope,
   SpaceSnapshot,
   SpaceTopic,
   Task,
+  TaskStep,
 } from "./domain.js";
 
 export const PROTOCOL_VERSION = 1;
@@ -37,6 +42,24 @@ export const ModelProfileKeySchema = z.enum([
   "worker_coding",
   "utility",
 ]);
+
+export const BotExecutorKindSchema = z.enum([
+  "builtin",
+  "pi_coding",
+  "agy_acp",
+  "codex_app_server",
+]);
+
+export const BotExecutorConfigSchema = z
+  .object({
+    binaryPath: z.string().optional(),
+    model: z.string().optional(),
+    reasoningEffort: z.string().optional(),
+    sandboxMode: z.enum(["read-only", "workspace-write"]).optional(),
+    extraArgs: z.array(z.string()).optional(),
+  })
+  .nullable()
+  .optional();
 
 export const ClientCommandSchema = z.discriminatedUnion("type", [
   z.object({
@@ -118,6 +141,70 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     pendingId: z.string().min(1),
     decision: z.enum(["approved", "edited_approved", "rejected", "answered"]),
     response: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("bot.upsert"),
+    spaceId: z.string().min(1),
+    id: z.string().min(1).optional(),
+    roleKey: z.string().min(1).max(40),
+    name: z.string().min(1).max(60),
+    systemPrompt: z.string().max(4000).optional(),
+    modelProfile: ModelProfileKeySchema.optional(),
+    executorKind: BotExecutorKindSchema.optional(),
+    executorConfig: BotExecutorConfigSchema,
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("bot.delete"),
+    spaceId: z.string().min(1),
+    botId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("executor.status"),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("workspace.scope.bind"),
+    spaceId: z.string().min(1),
+    directoryPath: z.string().min(1),
+    name: z.string().max(120).optional(),
+    topicId: z.string().nullable().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("workspace.scope.toggle"),
+    spaceId: z.string().min(1),
+    scopeId: z.string().min(1),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("workspace.scope.remove"),
+    spaceId: z.string().min(1),
+    scopeId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("task.inspect"),
+    taskId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("task.steer"),
+    taskId: z.string().min(1),
+    instruction: z.string().min(1).max(4000),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("task.cancel"),
+    taskId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("task.resume"),
+    taskId: z.string().min(1),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -226,9 +313,46 @@ export type ServerEvent =
     }
   | {
       kind: "event";
+      type: "bot.updated";
+      spaceId: string;
+      bot: Bot;
+    }
+  | {
+      kind: "event";
+      type: "bot.deleted";
+      spaceId: string;
+      botId: string;
+    }
+  | {
+      kind: "event";
+      type: "scope.updated";
+      spaceId: string;
+      scope: SpaceScope;
+    }
+  | {
+      kind: "event";
+      type: "scope.removed";
+      spaceId: string;
+      scopeId: string;
+    }
+  | {
+      kind: "event";
       type: "task.updated";
       spaceId: string;
       task: Task;
+    }
+  | {
+      kind: "event";
+      type: "task.step_appended";
+      spaceId: string;
+      taskId: string;
+      step: TaskStep;
+    }
+  | {
+      kind: "event";
+      type: "artifact.created";
+      spaceId: string;
+      artifact: SpaceArtifact;
     }
   | {
       kind: "event";
@@ -303,4 +427,15 @@ export type ModelProviderTestCommandResult = ModelProviderTestResult;
 export interface SpaceHistorySearchResult {
   messages: SpaceMessage[];
   memories: SpaceMemory[];
+}
+
+export interface TaskInspectResult {
+  task: Task;
+  steps: TaskStep[];
+  artifacts: SpaceArtifact[];
+  pendingItems: PendingItem[];
+}
+
+export interface ExecutorStatusResult {
+  executors: CodingExecutorStatus[];
 }

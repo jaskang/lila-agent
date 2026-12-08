@@ -4,6 +4,7 @@ import type {
   ServerEvent,
   SpaceMemory,
   SpaceMessage,
+  Task,
 } from "@lila/protocol";
 import {
   stepCountIs,
@@ -19,6 +20,7 @@ import {
   MissingModelSecretError,
   type ModelGateway,
 } from "../model/gateway.js";
+import type { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
 export interface LeadStreamParams {
@@ -54,6 +56,7 @@ export interface LeadChatServiceOptions {
   spaces: SpaceRepository;
   gateway: ModelGateway;
   contextEngine: ContextEngine;
+  orchestrator?: SpaceOrchestrator;
   emitEvent: (event: ServerEvent) => void;
   streamRunner?: LeadStreamRunner;
 }
@@ -62,6 +65,7 @@ export class LeadChatService {
   private readonly spaces: SpaceRepository;
   private readonly gateway: ModelGateway;
   private readonly contextEngine: ContextEngine;
+  private readonly orchestrator?: SpaceOrchestrator;
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly streamRunner: LeadStreamRunner;
   private readonly spaceQueues = new Map<string, Promise<void>>();
@@ -70,6 +74,7 @@ export class LeadChatService {
     this.spaces = options.spaces;
     this.gateway = options.gateway;
     this.contextEngine = options.contextEngine;
+    this.orchestrator = options.orchestrator;
     this.emitEvent = options.emitEvent;
     this.streamRunner = options.streamRunner ?? defaultStreamRunner;
   }
@@ -160,12 +165,13 @@ export class LeadChatService {
     spaceId: string;
     userMessageId: string;
     onMemorySaved: (memory: SpaceMemory) => void;
+    onTaskDispatched: (task: Task, botName: string) => void;
   }): ToolSet {
     const topicNameById = new Map(
       this.spaces.listTopics(params.spaceId).map((t) => [t.id, t.name]),
     );
 
-    return {
+    const tools: ToolSet = {
       search_space_history: tool({
         description:
           "在当前空间的所有历史对话（包括已被滚动压缩归档的早期原话）中按关键词做全文检索，精准召回历史细节。",
@@ -228,6 +234,114 @@ export class LeadChatService {
         },
       }),
     };
+
+    if (this.orchestrator) {
+      const orchestrator = this.orchestrator;
+      tools.dispatch_task = tool({
+        description:
+          "向空间内的专业 Bot（如工程师、事务专员）异步派发后台任务，主对话流立即释放不阻塞。仅在需要耗时排查、改代码、跑测试或深度梳理时使用。",
+        inputSchema: z.object({
+          targetBot: z
+            .string()
+            .min(1)
+            .describe("目标专业 Bot 的 id、roleKey（如 engineer）或名称（如 工程师）"),
+          title: z.string().min(1).max(120).describe("简短任务标题"),
+          objective: z.string().min(1).max(2000).describe("清晰的任务目标与验收要求"),
+          contextSummary: z.string().max(2000).optional().describe("相关空间上下文摘要"),
+          topicId: z.string().nullable().optional(),
+          workspaceDir: z.string().optional().describe("可选，指定绑定的本地工作区路径"),
+        }),
+        execute: async ({
+          targetBot,
+          title,
+          objective,
+          contextSummary,
+          topicId,
+          workspaceDir,
+        }) => {
+          const workers = this.spaces
+            .listBots(params.spaceId)
+            .filter((b) => !b.isLead);
+          const needle = targetBot.trim().toLowerCase();
+          const matched = workers.find(
+            (b) =>
+              b.id === targetBot ||
+              b.roleKey.toLowerCase() === needle ||
+              b.name.toLowerCase() === needle ||
+              b.name.toLowerCase().includes(needle),
+          );
+          if (!matched) {
+            return {
+              ok: false,
+              error: `未找到名为「${targetBot}」的专业成员。当前可用成员：${workers.map((w) => `${w.name}(${w.roleKey})`).join("、") || "无（请先在空间设置中添加专业成员）"}`,
+            };
+          }
+          try {
+            const task = orchestrator.dispatchTask({
+              spaceId: params.spaceId,
+              topicId: topicId ?? null,
+              botId: matched.id,
+              title,
+              objective,
+              contextSummary,
+              workspaceDir,
+            });
+            params.onTaskDispatched(task, matched.name);
+            return {
+              ok: true,
+              taskId: task.id,
+              botName: matched.name,
+              executorKind: matched.executorKind,
+              status: task.status,
+            };
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+      });
+
+      tools.steer_task = tool({
+        description: "向正在后台执行的异步任务补充要求或调整方向。",
+        inputSchema: z.object({
+          taskId: z.string().min(1),
+          instruction: z.string().min(1).max(1000),
+        }),
+        execute: async ({ taskId, instruction }) => {
+          try {
+            await orchestrator.steerTask(taskId, instruction);
+            return { ok: true, taskId };
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+      });
+
+      tools.cancel_task = tool({
+        description: "取消正在运行或等待中的异步后台任务。",
+        inputSchema: z.object({
+          taskId: z.string().min(1),
+        }),
+        execute: async ({ taskId }) => {
+          try {
+            const task = orchestrator.cancelTask(taskId);
+            return { ok: true, taskId: task.id, status: task.status };
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+      });
+    }
+
+    return tools;
   }
 
   private async runLeadTurn(params: {
@@ -252,6 +366,7 @@ export class LeadChatService {
       provider: ModelProviderConfig;
     } | null = null;
     const savedMemories: SpaceMemory[] = [];
+    const dispatchedTasks: Array<{ task: Task; botName: string }> = [];
 
     try {
       const resolved = await this.gateway.resolveModel(params.modelProfile);
@@ -270,6 +385,9 @@ export class LeadChatService {
         userMessageId: params.userMessageId,
         onMemorySaved: (mem) => {
           savedMemories.push(mem);
+        },
+        onTaskDispatched: (task, botName) => {
+          dispatchedTasks.push({ task, botName });
         },
       });
 
@@ -293,6 +411,7 @@ export class LeadChatService {
       const finalText =
         accumulated.trim().length > 0 ? accumulated : "（模型返回了空内容）";
       const savedMemory = savedMemories.at(-1) ?? null;
+      const dispatched = dispatchedTasks.at(-1) ?? null;
       const completed = this.spaces.updateMessageContent(
         params.assistantMessageId,
         finalText,
@@ -306,6 +425,17 @@ export class LeadChatService {
                 memoryNote: {
                   memoryId: savedMemory.id,
                   text: `已沉淀空间记忆：${savedMemory.title}`,
+                },
+              }
+            : {}),
+          ...(dispatched
+            ? {
+                trace: {
+                  taskId: dispatched.task.id,
+                  bot: dispatched.botName,
+                  title: dispatched.task.title,
+                  desc: "已在后台隔离上下文启动执行，点击查看轨迹",
+                  tone: "info",
                 },
               }
             : {}),

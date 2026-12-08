@@ -10,7 +10,7 @@ import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 export function RightPane() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
-  const setSheetOpen = useWorkspaceStore((s) => s.setSheetOpen);
+  const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
 
@@ -64,7 +64,7 @@ export function RightPane() {
                   key={bot.id}
                   type="button"
                   onClick={() =>
-                    hasTask ? setSheetOpen(true) : mentionMember(bot.name)
+                    hasTask ? openTaskSheet(bot.taskId) : mentionMember(bot.name)
                   }
                   title={
                     hasTask
@@ -198,7 +198,7 @@ export function RightPane() {
                   type="button"
                   onClick={() => {
                     if (art.action === "sheet") {
-                      setSheetOpen(true);
+                      openTaskSheet(art.taskId);
                     } else if (art.action.startsWith("jump:")) {
                       jumpToElement(art.action.slice(5));
                     }

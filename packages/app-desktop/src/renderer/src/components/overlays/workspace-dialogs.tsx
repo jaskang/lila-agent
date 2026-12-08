@@ -33,22 +33,31 @@ import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 const BOT_PRESETS = [
   {
+    name: "工程师",
+    avatar: "工",
+    roleKey: "engineer",
+    executorKind: "pi_coding" as const,
+    modelProfile: "worker_coding" as const,
+    role: "pi-coding-agent · 沙箱（可切换 agy / codex）",
+    desc: "绑定本地代码目录，异步排查、修改、跑测与提交审批",
+  },
+  {
     name: "调研专员",
     avatar: "研",
+    roleKey: "researcher",
+    executorKind: "builtin" as const,
+    modelProfile: "worker_reasoning" as const,
     role: "DeepSeek-R1 · 资料与竞品调研",
     desc: "适合跨文档归纳、行业检索与长文结构化总结",
   },
   {
     name: "运营助理",
     avatar: "运",
+    roleKey: "ops",
+    executorKind: "builtin" as const,
+    modelProfile: "worker_reasoning" as const,
     role: "DeepSeek-V3 · 内容与客户跟进",
     desc: "起草对外通知、整理客户反馈与活动复盘",
-  },
-  {
-    name: "工程师",
-    avatar: "工",
-    role: "pi-coding-agent · 沙箱",
-    desc: "绑定本地代码目录，异步排查、修改与跑测",
   },
 ];
 

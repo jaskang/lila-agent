@@ -52,7 +52,7 @@ export function ChatView() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
-  const setSheetOpen = useWorkspaceStore((s) => s.setSheetOpen);
+  const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
@@ -361,7 +361,7 @@ export function ChatView() {
                               {msg.trace && (
                                 <button
                                   type="button"
-                                  onClick={() => setSheetOpen(true)}
+                                  onClick={() => openTaskSheet(msg.trace?.taskId)}
                                   className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-surface px-3 py-2 text-left transition-colors hover:bg-accent"
                                 >
                                   <TraceLine className="w-full justify-between text-[13px]">
@@ -425,7 +425,7 @@ export function ChatView() {
                           onPrTitleChange={(val) =>
                             updatePendingPrTitle(pendingItem.id, val)
                           }
-                          onOpenDiff={() => setSheetOpen(true)}
+                          onOpenDiff={() => openTaskSheet(pendingItem.taskId)}
                           onResolve={(decision) =>
                             resolvePending(pendingItem.id, decision)
                           }

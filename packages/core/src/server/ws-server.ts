@@ -1,11 +1,14 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ConnectorRegistry } from "@lila/plugins";
 import {
   ClientCommandSchema,
   PROTOCOL_VERSION,
   type ClientCommand,
+  type CodingExecutorKind,
   type ModelProviderTestResult,
   type ServerEvent,
   type ServerResponse,
@@ -13,6 +16,8 @@ import {
 import { generateText } from "ai";
 import { WebSocket, WebSocketServer } from "ws";
 import { LeadChatService, type LeadStreamRunner } from "../chat/lead-chat.js";
+import type { CodingExecutor } from "../coding/executor.js";
+import { CodingExecutorRegistry } from "../coding/registry.js";
 import {
   ContextEngine,
   type CompactionTextRunner,
@@ -23,9 +28,11 @@ import {
   defaultModelIdForKind,
   type ModelGateway,
 } from "../model/gateway.js";
+import { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 import type { ModelSettingsRepository } from "../storage/model-settings.js";
 import type { SpaceRepository } from "../storage/spaces.js";
+import type { TaskRepository } from "../storage/tasks.js";
 
 const SUBPROTOCOL_PREFIX = "lila.";
 
@@ -120,14 +127,17 @@ export interface CoreServerOptions {
   port: number;
   token: string;
   spaces: SpaceRepository;
+  tasks?: TaskRepository;
   connectors: ConnectorRegistry;
   modelSettings: ModelSettingsRepository;
   gateway: ModelGateway;
   secrets: SecretStore;
+  artifactsDir?: string;
   streamRunner?: LeadStreamRunner;
   providerTester?: ProviderTester;
   contextConfig?: Partial<ContextEngineConfig>;
   compactionTextRunner?: CompactionTextRunner;
+  executorOverrides?: Partial<Record<CodingExecutorKind, CodingExecutor>>;
 }
 
 export class CoreWsServer {
@@ -139,6 +149,8 @@ export class CoreWsServer {
   private readonly modelSettings: ModelSettingsRepository;
   private readonly gateway: ModelGateway;
   private readonly secrets: SecretStore;
+  private readonly executors: CodingExecutorRegistry;
+  private readonly orchestrator?: SpaceOrchestrator;
   private readonly contextEngine: ContextEngine;
   private readonly leadChat: LeadChatService;
   private readonly providerTester: ProviderTester;
@@ -150,6 +162,21 @@ export class CoreWsServer {
     this.gateway = options.gateway;
     this.secrets = options.secrets;
     this.providerTester = options.providerTester ?? defaultProviderTester;
+    this.executors = new CodingExecutorRegistry(
+      options.gateway,
+      options.executorOverrides,
+    );
+    if (options.tasks) {
+      this.orchestrator = new SpaceOrchestrator({
+        spaces: options.spaces,
+        tasks: options.tasks,
+        gateway: options.gateway,
+        executors: this.executors,
+        artifactsDir: options.artifactsDir ?? join(tmpdir(), "lila-artifacts"),
+        emitEvent: (event) => this.broadcast(event),
+      });
+      this.orchestrator.recoverInterruptedOnBoot();
+    }
     this.contextEngine = new ContextEngine({
       spaces: options.spaces,
       gateway: options.gateway,
@@ -161,6 +188,7 @@ export class CoreWsServer {
       spaces: options.spaces,
       gateway: options.gateway,
       contextEngine: this.contextEngine,
+      orchestrator: this.orchestrator,
       emitEvent: (event) => this.broadcast(event),
       streamRunner: options.streamRunner,
     });
@@ -223,10 +251,15 @@ export class CoreWsServer {
 
   async waitForIdle(): Promise<void> {
     await this.leadChat.waitForIdle();
+    await this.orchestrator?.waitForAllTasks();
   }
 
   getContextEngine(): ContextEngine {
     return this.contextEngine;
+  }
+
+  getOrchestrator(): SpaceOrchestrator | undefined {
+    return this.orchestrator;
   }
 
   async close(): Promise<void> {
@@ -707,17 +740,271 @@ export class CoreWsServer {
         return;
       }
 
-      case "pending.resolve":
+      case "bot.upsert": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const bot = this.spaces.upsertBot({
+          spaceId: cmd.spaceId,
+          id: cmd.id,
+          roleKey: cmd.roleKey,
+          name: cmd.name,
+          systemPrompt: cmd.systemPrompt,
+          modelProfile: cmd.modelProfile,
+          executorKind: cmd.executorKind,
+          executorConfig: cmd.executorConfig,
+        });
         this.send(ws, {
           kind: "response",
           reqId: cmd.reqId,
-          ok: false,
-          error: {
-            code: "NOT_IMPLEMENTED",
-            message: `Command "${cmd.type}" will be implemented in M2`,
-          },
+          ok: true,
+          data: { bot },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "bot.updated",
+          spaceId: cmd.spaceId,
+          bot,
         });
         return;
+      }
+
+      case "bot.delete": {
+        const deleted = this.spaces.deleteBot(cmd.spaceId, cmd.botId);
+        if (!deleted) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Bot not found: ${cmd.botId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { botId: cmd.botId },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "bot.deleted",
+          spaceId: cmd.spaceId,
+          botId: cmd.botId,
+        });
+        return;
+      }
+
+      case "executor.status": {
+        const executors = await this.executors.checkAllAvailability();
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { executors },
+        });
+        return;
+      }
+
+      case "workspace.scope.bind": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const scope = this.spaces.bindLocalWorkspaceScope({
+          spaceId: cmd.spaceId,
+          directoryPath: cmd.directoryPath,
+          name: cmd.name,
+          topicId: cmd.topicId,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scope },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "scope.updated",
+          spaceId: cmd.spaceId,
+          scope,
+        });
+        return;
+      }
+
+      case "workspace.scope.toggle": {
+        const scope = this.spaces.toggleScope(
+          cmd.spaceId,
+          cmd.scopeId,
+          cmd.enabled,
+        );
+        if (!scope) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Scope not found: ${cmd.scopeId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scope },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "scope.updated",
+          spaceId: cmd.spaceId,
+          scope,
+        });
+        return;
+      }
+
+      case "workspace.scope.remove": {
+        const removed = this.spaces.removeScope(cmd.spaceId, cmd.scopeId);
+        if (!removed) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Scope not found: ${cmd.scopeId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scopeId: cmd.scopeId },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "scope.removed",
+          spaceId: cmd.spaceId,
+          scopeId: cmd.scopeId,
+        });
+        return;
+      }
+
+      case "task.inspect": {
+        const detail = this.orchestrator?.inspectTask(cmd.taskId);
+        if (!detail) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Task not found: ${cmd.taskId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: detail,
+        });
+        return;
+      }
+
+      case "task.steer": {
+        if (!this.orchestrator) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "Orchestrator not initialized" },
+          });
+          return;
+        }
+        const step = await this.orchestrator.steerTask(
+          cmd.taskId,
+          cmd.instruction,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { step },
+        });
+        return;
+      }
+
+      case "task.cancel": {
+        if (!this.orchestrator) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "Orchestrator not initialized" },
+          });
+          return;
+        }
+        const task = this.orchestrator.cancelTask(cmd.taskId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { task },
+        });
+        return;
+      }
+
+      case "task.resume": {
+        if (!this.orchestrator) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "Orchestrator not initialized" },
+          });
+          return;
+        }
+        const task = this.orchestrator.resumeTask(cmd.taskId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { task },
+        });
+        return;
+      }
+
+      case "pending.resolve": {
+        if (!this.orchestrator) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "Orchestrator not initialized" },
+          });
+          return;
+        }
+        const item = this.orchestrator.resolvePending(
+          cmd.pendingId,
+          cmd.decision,
+          cmd.response,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { item },
+        });
+        return;
+      }
     }
   }
 

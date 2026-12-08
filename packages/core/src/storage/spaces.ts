@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { basename, resolve as resolvePath } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   Bot,
@@ -14,8 +16,10 @@ import type {
   PendingKind,
   PendingStatus,
   Space,
+  SpaceArtifact,
   SpaceMemory,
   SpaceMessage,
+  SpaceScope,
   SpaceSnapshot,
   SpaceTopic,
   Task,
@@ -117,6 +121,30 @@ interface MemoryRow {
   source_message_id: string | null;
   updated_by: "ai" | "user";
   updated_at: string;
+}
+
+interface ScopeRow {
+  id: string;
+  space_id: string;
+  account_id: string;
+  connector_id: string;
+  topic_id: string | null;
+  scope_external_id: string;
+  scope_name: string;
+  scope_type: string;
+  permissions_json: string;
+}
+
+interface ArtifactRow {
+  id: string;
+  space_id: string;
+  topic_id: string | null;
+  task_id: string | null;
+  kind: "markdown" | "git_diff" | "file";
+  title: string;
+  file_path: string;
+  meta_json: string;
+  created_at: string;
 }
 
 const DEFAULT_LEAD_SYSTEM_PROMPT = [
@@ -326,6 +354,35 @@ function mapMemoryRow(row: MemoryRow): SpaceMemory {
     sourceMessageId: row.source_message_id,
     updatedBy: row.updated_by,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapScopeRow(row: ScopeRow): SpaceScope {
+  const perms = safeParseJson<{ enabled?: boolean }>(row.permissions_json, {});
+  return {
+    id: row.id,
+    spaceId: row.space_id,
+    accountId: row.account_id,
+    connectorId: row.connector_id,
+    topicId: row.topic_id,
+    scopeExternalId: row.scope_external_id,
+    scopeName: row.scope_name,
+    scopeType: row.scope_type,
+    enabled: perms.enabled !== false,
+  };
+}
+
+function mapArtifactRow(row: ArtifactRow): SpaceArtifact {
+  return {
+    id: row.id,
+    spaceId: row.space_id,
+    topicId: row.topic_id,
+    taskId: row.task_id,
+    kind: row.kind,
+    title: row.title,
+    filePath: row.file_path,
+    meta: safeParseJson<Record<string, unknown>>(row.meta_json, {}),
+    createdAt: row.created_at,
   };
 }
 
@@ -585,6 +642,297 @@ export class SpaceRepository {
 
   setBotStatus(botId: string, status: BotStatus): void {
     this.db.prepare("UPDATE bots SET status = ? WHERE id = ?").run(status, botId);
+  }
+
+  getBot(botId: string): Bot | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, space_id, role_key, name, is_lead, system_prompt, model_profile, executor_kind, executor_config_json, status
+         FROM bots
+         WHERE id = ?`,
+      )
+      .get(botId) as unknown as BotRow | undefined;
+    return row ? mapBotRow(row) : null;
+  }
+
+  upsertBot(input: {
+    spaceId: string;
+    id?: string;
+    roleKey: string;
+    name: string;
+    systemPrompt?: string;
+    modelProfile?: ModelProfileKey;
+    executorKind?: BotExecutorKind;
+    executorConfig?: BotExecutorConfig | null;
+  }): Bot {
+    const name = input.name.trim();
+    const roleKey = input.roleKey.trim();
+    if (!name || !roleKey) {
+      throw new Error("成员名称与角色标识不能为空");
+    }
+
+    if (input.id) {
+      const existing = this.getBot(input.id);
+      if (existing && existing.spaceId === input.spaceId) {
+        const nextExecutorKind: BotExecutorKind = existing.isLead
+          ? "builtin"
+          : (input.executorKind ?? existing.executorKind);
+        const nextModelProfile = input.modelProfile ?? existing.modelProfile;
+        const nextPrompt =
+          input.systemPrompt !== undefined
+            ? input.systemPrompt
+            : existing.systemPrompt;
+        const nextConfig =
+          input.executorConfig !== undefined
+            ? input.executorConfig
+            : existing.executorConfig;
+
+        this.db
+          .prepare(
+            `UPDATE bots
+             SET role_key = ?, name = ?, system_prompt = ?, model_profile = ?, executor_kind = ?, executor_config_json = ?
+             WHERE id = ?`,
+          )
+          .run(
+            existing.isLead ? "lead" : roleKey,
+            name,
+            nextPrompt,
+            nextModelProfile,
+            nextExecutorKind,
+            JSON.stringify(nextConfig ?? {}),
+            existing.id,
+          );
+        return this.getBot(existing.id)!;
+      }
+    }
+
+    const id = input.id ?? randomUUID();
+    const executorKind: BotExecutorKind =
+      input.executorKind ?? (roleKey === "engineer" ? "pi_coding" : "builtin");
+    const modelProfile: ModelProfileKey =
+      input.modelProfile ??
+      (roleKey === "engineer" ? "worker_coding" : "worker_reasoning");
+    const systemPrompt =
+      input.systemPrompt?.trim() ||
+      (roleKey === "engineer"
+        ? "你是空间内的工程师 Bot，负责在绑定的本地代码目录中排查问题、修改代码并验证测试。"
+        : `你是空间内的${name}，负责在隔离任务上下文中高效完成总管派发的异步任务。`);
+
+    this.db
+      .prepare(
+        `INSERT INTO bots (id, space_id, role_key, name, is_lead, system_prompt, model_profile, executor_kind, executor_config_json, allowed_tools_json, status)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '[]', 'idle')`,
+      )
+      .run(
+        id,
+        input.spaceId,
+        roleKey,
+        name,
+        systemPrompt,
+        modelProfile,
+        executorKind,
+        JSON.stringify(input.executorConfig ?? {}),
+      );
+
+    return this.getBot(id)!;
+  }
+
+  deleteBot(spaceId: string, botId: string): boolean {
+    const bot = this.getBot(botId);
+    if (!bot || bot.spaceId !== spaceId) return false;
+    if (bot.isLead) {
+      throw new Error("不能移出空间默认总管 Bot");
+    }
+    const res = this.db
+      .prepare("DELETE FROM bots WHERE id = ? AND space_id = ? AND is_lead = 0")
+      .run(botId, spaceId);
+    return Number(res.changes) > 0;
+  }
+
+  private ensureLocalWorkspaceAccount(): string {
+    const accountId = "local-workspace-default";
+    const existing = this.db
+      .prepare("SELECT id FROM connector_accounts WHERE id = ?")
+      .get(accountId) as unknown as { id: string } | undefined;
+    if (!existing) {
+      this.db
+        .prepare(
+          `INSERT INTO connector_accounts (id, connector_id, display_name, auth_state, secret_ref, meta_json, updated_at)
+           VALUES (?, 'local-workspace', '本机文件系统', 'connected', 'none', '{}', ?)`,
+        )
+        .run(accountId, new Date().toISOString());
+    }
+    return accountId;
+  }
+
+  listScopes(spaceId: string): SpaceScope[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.id, s.space_id, s.account_id, a.connector_id, s.topic_id, s.scope_external_id, s.scope_name, s.scope_type, s.permissions_json
+         FROM space_scopes s
+         JOIN connector_accounts a ON a.id = s.account_id
+         WHERE s.space_id = ?
+         ORDER BY s.rowid ASC`,
+      )
+      .all(spaceId) as unknown as ScopeRow[];
+    return rows.map(mapScopeRow);
+  }
+
+  listEnabledWorkspaceDirs(spaceId: string, topicId?: string | null): string[] {
+    const scopes = this.listScopes(spaceId).filter(
+      (s) => s.connectorId === "local-workspace" && s.enabled,
+    );
+    if (topicId) {
+      const topicMatched = scopes.filter((s) => s.topicId === topicId);
+      if (topicMatched.length > 0) {
+        return topicMatched.map((s) => s.scopeExternalId);
+      }
+    }
+    return scopes.map((s) => s.scopeExternalId);
+  }
+
+  bindLocalWorkspaceScope(input: {
+    spaceId: string;
+    directoryPath: string;
+    name?: string;
+    topicId?: string | null;
+  }): SpaceScope {
+    const absPath = resolvePath(input.directoryPath.trim());
+    if (!existsSync(absPath) || !statSync(absPath).isDirectory()) {
+      throw new Error(`本地目录不存在或不可访问：${absPath}`);
+    }
+    const accountId = this.ensureLocalWorkspaceAccount();
+    const existing = this.db
+      .prepare(
+        `SELECT id FROM space_scopes
+         WHERE space_id = ? AND account_id = ? AND scope_external_id = ?`,
+      )
+      .get(input.spaceId, accountId, absPath) as unknown as { id: string } | undefined;
+
+    const scopeName = input.name?.trim() || basename(absPath) || absPath;
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE space_scopes
+           SET scope_name = ?, topic_id = ?, permissions_json = ?
+           WHERE id = ?`,
+        )
+        .run(
+          scopeName,
+          input.topicId ?? null,
+          JSON.stringify({ enabled: true, mode: "workspace-write" }),
+          existing.id,
+        );
+      return this.listScopes(input.spaceId).find((s) => s.id === existing.id)!;
+    }
+
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO space_scopes (id, space_id, account_id, topic_id, scope_external_id, scope_name, scope_type, permissions_json, urgent_rules_json)
+         VALUES (?, ?, ?, ?, ?, ?, 'directory', ?, '{}')`,
+      )
+      .run(
+        id,
+        input.spaceId,
+        accountId,
+        input.topicId ?? null,
+        absPath,
+        scopeName,
+        JSON.stringify({ enabled: true, mode: "workspace-write" }),
+      );
+
+    return this.listScopes(input.spaceId).find((s) => s.id === id)!;
+  }
+
+  toggleScope(spaceId: string, scopeId: string, enabled: boolean): SpaceScope | null {
+    const existing = this.db
+      .prepare(
+        "SELECT permissions_json FROM space_scopes WHERE id = ? AND space_id = ?",
+      )
+      .get(scopeId, spaceId) as unknown as { permissions_json: string } | undefined;
+    if (!existing) return null;
+
+    const perms = safeParseJson<Record<string, unknown>>(existing.permissions_json, {});
+    perms.enabled = enabled;
+    this.db
+      .prepare("UPDATE space_scopes SET permissions_json = ? WHERE id = ?")
+      .run(JSON.stringify(perms), scopeId);
+
+    return this.listScopes(spaceId).find((s) => s.id === scopeId) ?? null;
+  }
+
+  removeScope(spaceId: string, scopeId: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM space_scopes WHERE id = ? AND space_id = ?")
+      .run(scopeId, spaceId);
+    return Number(res.changes) > 0;
+  }
+
+  createArtifact(input: {
+    spaceId: string;
+    topicId?: string | null;
+    taskId?: string | null;
+    kind: "markdown" | "git_diff" | "file";
+    title: string;
+    filePath: string;
+    meta?: Record<string, unknown>;
+  }): SpaceArtifact {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO artifacts (id, space_id, topic_id, task_id, kind, title, file_path, meta_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.spaceId,
+        input.topicId ?? null,
+        input.taskId ?? null,
+        input.kind,
+        input.title,
+        input.filePath,
+        JSON.stringify(input.meta ?? {}),
+        now,
+      );
+
+    return {
+      id,
+      spaceId: input.spaceId,
+      topicId: input.topicId ?? null,
+      taskId: input.taskId ?? null,
+      kind: input.kind,
+      title: input.title,
+      filePath: input.filePath,
+      meta: input.meta ?? {},
+      createdAt: now,
+    };
+  }
+
+  listArtifacts(spaceId: string, limit = 30): SpaceArtifact[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, space_id, topic_id, task_id, kind, title, file_path, meta_json, created_at
+         FROM artifacts
+         WHERE space_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(spaceId, limit) as unknown as ArtifactRow[];
+    return rows.map(mapArtifactRow);
+  }
+
+  listArtifactsByTask(taskId: string): SpaceArtifact[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, space_id, topic_id, task_id, kind, title, file_path, meta_json, created_at
+         FROM artifacts
+         WHERE task_id = ?
+         ORDER BY created_at DESC`,
+      )
+      .all(taskId) as unknown as ArtifactRow[];
+    return rows.map(mapArtifactRow);
   }
 
   listMemories(spaceId: string): SpaceMemory[] {
@@ -1004,8 +1352,10 @@ export class SpaceRepository {
 
     const topics = this.listTopics(spaceId);
     const bots = this.listBots(spaceId);
+    const scopes = this.listScopes(spaceId);
     const messages = this.listRecentMessages(spaceId, 200);
     const summaries = this.listSummaries(spaceId, 30);
+    const artifacts = this.listArtifacts(spaceId, 30);
 
     const tasks = (
       this.db
@@ -1037,11 +1387,13 @@ export class SpaceRepository {
       space,
       topics,
       bots,
+      scopes,
       messages,
       summaries,
       tasks,
       pendingItems,
       memories,
+      artifacts,
     };
   }
 }

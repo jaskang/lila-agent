@@ -9,6 +9,7 @@ declare global {
   interface Window {
     lila?: {
       getCoreConnectionInfo: () => Promise<CoreConnectionInfo>;
+      pickDirectory?: () => Promise<string | null>;
       setThemeSource?: (theme: "light" | "dark") => void;
     };
   }

@@ -1,17 +1,25 @@
 import type {
   Bot as CoreBot,
+  BotExecutorKind,
+  CodingExecutorStatus,
+  ExecutorStatusResult,
   MemoryCategory,
   ModelProfileKey,
   ModelProviderKind,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
+  PendingItem as CorePendingItem,
   ServerEvent,
   Space as CoreSpace,
+  SpaceArtifact as CoreSpaceArtifact,
   SpaceHistorySearchResult,
   SpaceMemory as CoreSpaceMemory,
   SpaceMessage as CoreSpaceMessage,
+  SpaceScope as CoreSpaceScope,
   SpaceSnapshot,
   SpaceTopic as CoreSpaceTopic,
+  Task as CoreTask,
+  TaskInspectResult,
 } from "@lila/protocol";
 import { create } from "zustand";
 import { toast } from "@/components/ui/toast";
@@ -70,11 +78,14 @@ export interface SpaceBot {
   id: string;
   name: string;
   role: string;
+  roleKey?: string;
+  executorKind?: BotExecutorKind;
   status: string;
   tone: Tone;
   busy: boolean;
   isLead?: boolean;
   avatar: string;
+  taskId?: string;
   taskTitle?: string;
   taskDesc?: string;
   progress: number | null;
@@ -83,10 +94,12 @@ export interface SpaceBot {
 export interface SpaceArtifact {
   id: string;
   topic: string;
+  taskId?: string | null;
   title: string;
   meta?: string;
   diffAdd?: number;
   diffDel?: number;
+  diffText?: string;
   action: "sheet" | `jump:${string}`;
 }
 
@@ -144,6 +157,7 @@ export type ThreadMessage =
       errorCode?: string;
       modelLabel?: string;
       trace?: {
+        taskId?: string;
         bot: string;
         title: string;
         desc: string;
@@ -164,7 +178,8 @@ export type ThreadMessage =
 export interface PendingItem {
   id: string;
   topic: string;
-  kind: "message" | "pr";
+  taskId?: string | null;
+  kind: "message" | "pr" | "command";
   icon: ChannelIcon;
   channel: string;
   title: string;
@@ -174,6 +189,7 @@ export interface PendingItem {
   branch?: string;
   baseBranch?: string;
   prTitle?: string;
+  command?: string;
   draft: string;
   diffFile?: string;
   diffAdd?: number;
@@ -540,12 +556,115 @@ function mapCoreTopicToSpaceTopic(t: CoreSpaceTopic): SpaceTopic {
   };
 }
 
+const EXECUTOR_LABELS: Record<BotExecutorKind, string> = {
+  builtin: "内置推理",
+  pi_coding: "pi-coding-agent · 沙箱",
+  agy_acp: "agy acp · 沙箱",
+  codex_app_server: "codex app-server · 沙箱",
+};
+
+function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
+  const icon: ChannelIcon =
+    sc.connectorId === "local-workspace"
+      ? "folder"
+      : sc.connectorId === "github"
+        ? "github"
+        : sc.connectorId === "whatsapp"
+          ? "whatsapp"
+          : sc.connectorId === "asana"
+            ? "asana"
+            : sc.connectorId === "email"
+              ? "mail"
+              : "plug";
+  return {
+    id: sc.id,
+    icon,
+    name:
+      sc.connectorId === "local-workspace"
+        ? `本地工作区 · ${sc.scopeName}`
+        : sc.scopeName,
+    detail: sc.scopeExternalId,
+    dot: sc.enabled ? "success" : "muted",
+    enabled: sc.enabled,
+  };
+}
+
+function mapCoreArtifactToSpaceArtifact(art: CoreSpaceArtifact): SpaceArtifact {
+  const diffAdd =
+    typeof art.meta.diffAdd === "number" ? art.meta.diffAdd : undefined;
+  const diffDel =
+    typeof art.meta.diffDel === "number" ? art.meta.diffDel : undefined;
+  const diffText =
+    typeof art.meta.diffText === "string" ? art.meta.diffText : undefined;
+  return {
+    id: art.id,
+    topic: art.topicId ?? "all",
+    taskId: art.taskId,
+    title: art.title,
+    meta: formatClockTime(art.createdAt),
+    diffAdd,
+    diffDel,
+    diffText,
+    action: "sheet",
+  };
+}
+
+function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
+  const preview = item.preview ?? {};
+  const summary =
+    typeof preview.summary === "string" ? preview.summary : item.title;
+  const command =
+    typeof preview.command === "string" ? preview.command : undefined;
+  const warning =
+    typeof preview.warning === "string"
+      ? preview.warning
+      : "请确认是否允许执行该操作。";
+  const botName =
+    typeof preview.botName === "string" ? preview.botName : "工程师";
+  const workspaceDir =
+    typeof preview.workspaceDir === "string" ? preview.workspaceDir : "";
+
+  const mappedStatus: "pending" | "approved" | "rejected" =
+    item.status === "pending"
+      ? "pending"
+      : item.status === "rejected" || item.status === "expired"
+        ? "rejected"
+        : "approved";
+
+  return {
+    id: item.id,
+    topic: item.topicId ?? "all",
+    taskId: item.taskId,
+    kind: "command",
+    icon: "folder",
+    channel: `${botName} · 审批`,
+    title: item.title,
+    shortTitle: item.title,
+    shortMeta: command ?? summary.slice(0, 60),
+    target: workspaceDir || botName,
+    command,
+    draft: command ? `${summary}\n\n$ ${command}` : summary,
+    warning,
+    status: mappedStatus,
+  };
+}
+
 function mapCoreMessageToThread(
   msg: CoreSpaceMessage,
   bots: CoreBot[],
 ): ThreadMessage {
   const topic = msg.topicId ?? "all";
   const time = formatClockTime(msg.createdAt);
+  const meta = msg.meta ?? {};
+
+  if (msg.kind === "pending_notice" && typeof meta.pendingId === "string") {
+    return {
+      id: msg.id,
+      topic,
+      kind: "approval",
+      pendingId: meta.pendingId,
+    };
+  }
 
   if (msg.senderType === "user") {
     return {
@@ -558,7 +677,6 @@ function mapCoreMessageToThread(
   }
 
   const bot = bots.find((b) => b.id === msg.senderBotId);
-  const meta = msg.meta ?? {};
   const isStreaming = meta.streaming === true;
   const errorText = typeof meta.error === "string" ? meta.error : undefined;
   const errorCode =
@@ -581,6 +699,37 @@ function mapCoreMessageToThread(
       ? { memoryId: rawMemoryNote.memoryId, text: rawMemoryNote.text }
       : undefined;
 
+  const rawTrace = meta.trace;
+  const trace =
+    rawTrace &&
+    typeof rawTrace === "object" &&
+    "bot" in rawTrace &&
+    "title" in rawTrace &&
+    typeof rawTrace.bot === "string" &&
+    typeof rawTrace.title === "string"
+      ? {
+          taskId:
+            "taskId" in rawTrace && typeof rawTrace.taskId === "string"
+              ? rawTrace.taskId
+              : undefined,
+          bot: rawTrace.bot,
+          title: rawTrace.title,
+          desc:
+            "desc" in rawTrace && typeof rawTrace.desc === "string"
+              ? rawTrace.desc
+              : "点击查看后台执行轨迹",
+          tone: "info" as Tone,
+        }
+      : msg.kind === "task_report" && typeof meta.taskId === "string"
+        ? {
+            taskId: meta.taskId,
+            bot: typeof meta.botName === "string" ? meta.botName : "成员",
+            title: "查看任务轨迹与代码变更",
+            desc: meta.failed ? "任务执行失败" : "任务已完成",
+            tone: (meta.failed ? "destructive" : "success") as Tone,
+          }
+        : undefined;
+
   return {
     id: msg.id,
     topic,
@@ -588,15 +737,18 @@ function mapCoreMessageToThread(
     author: bot?.name ?? "Lila",
     tag: errorText
       ? "调用失败"
-      : isStreaming
-        ? "生成中"
-        : modelLabel ?? "回复",
+      : msg.kind === "task_report"
+        ? "任务汇报"
+        : isStreaming
+          ? "生成中"
+          : modelLabel ?? "回复",
     time,
     paragraphs: splitParagraphs(msg.content),
     streaming: isStreaming,
     error: errorText,
     errorCode,
     modelLabel,
+    trace,
     memoryNote,
   };
 }
@@ -604,6 +756,7 @@ function mapCoreMessageToThread(
 function mapCoreBotToSpaceBot(
   bot: CoreBot,
   modelSettings: ModelSettingsSnapshot | null,
+  tasks: CoreTask[] = [],
 ): SpaceBot {
   const binding = modelSettings?.profiles.find(
     (p) => p.profile === bot.modelProfile,
@@ -615,17 +768,63 @@ function mapCoreBotToSpaceBot(
     ? `${provider?.name ?? binding.providerId} · ${binding.modelId}`
     : bot.modelProfile;
 
-  const isBusy = bot.status === "busy";
+  const latestTask = tasks.find((t) => t.botId === bot.id);
+  const activeTask =
+    tasks.find(
+      (t) =>
+        t.botId === bot.id &&
+        (t.status === "running" ||
+          t.status === "queued" ||
+          t.status === "waiting_user" ||
+          t.status === "interrupted"),
+    ) ?? latestTask;
+
+  const isBusy =
+    bot.status === "busy" ||
+    activeTask?.status === "running" ||
+    activeTask?.status === "queued";
+
+  const statusText =
+    activeTask?.status === "waiting_user"
+      ? "待拍板"
+      : activeTask?.status === "interrupted"
+        ? "已中断"
+        : isBusy
+          ? "执行中"
+          : activeTask?.status === "completed"
+            ? "已完成"
+            : bot.isLead
+              ? "在线"
+              : "空闲";
+
+  const tone: Tone =
+    activeTask?.status === "waiting_user" || activeTask?.status === "interrupted"
+      ? "warning"
+      : isBusy
+        ? "info"
+        : activeTask?.status === "completed" || bot.isLead
+          ? "success"
+          : "muted";
+
   return {
     id: bot.id,
     name: bot.name,
-    role: bot.isLead ? `主助手 · ${modelHint}` : `${bot.roleKey} · ${modelHint}`,
-    status: isBusy ? "思考中" : bot.isLead ? "在线" : "空闲",
-    tone: isBusy ? "info" : bot.isLead ? "success" : "muted",
+    role: bot.isLead
+      ? `主助手 · ${modelHint}`
+      : bot.executorKind !== "builtin"
+        ? EXECUTOR_LABELS[bot.executorKind]
+        : `${bot.roleKey} · ${modelHint}`,
+    roleKey: bot.roleKey,
+    executorKind: bot.executorKind,
+    status: statusText,
+    tone,
     busy: isBusy,
     isLead: bot.isLead,
     avatar: bot.name.slice(0, 1).toUpperCase() || "L",
-    progress: null,
+    taskId: activeTask?.id,
+    taskTitle: activeTask?.title,
+    taskDesc: activeTask?.progressText ?? undefined,
+    progress: isBusy ? 55 : activeTask?.status === "completed" ? 100 : null,
   };
 }
 
@@ -670,7 +869,19 @@ function mapSnapshotToWorkspaceSpace(
   ];
 
   const bots: SpaceBot[] = snapshot.bots.map((b) =>
-    mapCoreBotToSpaceBot(b, modelSettings),
+    mapCoreBotToSpaceBot(b, modelSettings, snapshot.tasks),
+  );
+
+  const scopes: SpaceScope[] = (snapshot.scopes ?? []).map(
+    mapCoreScopeToSpaceScope,
+  );
+
+  const artifacts: SpaceArtifact[] = (snapshot.artifacts ?? []).map(
+    mapCoreArtifactToSpaceArtifact,
+  );
+
+  const pendingItems: PendingItem[] = snapshot.pendingItems.map(
+    mapCorePendingToUiPending,
   );
 
   const messages: ThreadMessage[] = snapshot.messages.map((m) =>
@@ -688,7 +899,7 @@ function mapSnapshotToWorkspaceSpace(
     description: snapshot.space.description ?? "",
     summaryCount: snapshot.summaries?.length ?? 0,
     topics,
-    scopes: [],
+    scopes,
     events: [],
     schedules: [],
     bots:
@@ -707,9 +918,9 @@ function mapSnapshotToWorkspaceSpace(
               progress: null,
             },
           ],
-    artifacts: [],
+    artifacts,
     messages,
-    pendingItems: [],
+    pendingItems,
     memories,
   };
 }
@@ -749,6 +960,9 @@ export interface WorkspaceStore {
   connectors: GlobalConnector[];
   modelProfiles: ModelProfile[];
   modelSettings: ModelSettingsSnapshot | null;
+  executorStatuses: CodingExecutorStatus[];
+  activeTaskId: string | null;
+  activeTaskDetail: TaskInspectResult | null;
 
   setDark: (dark?: boolean) => void;
   setView: (view: ViewMode) => void;
@@ -759,6 +973,13 @@ export interface WorkspaceStore {
   setActiveTopic: (topicId: string) => void;
   toggleLeft: () => void;
   setSheetOpen: (open: boolean) => void;
+  openTaskSheet: (taskId?: string | null) => void;
+  cancelActiveTask: () => void;
+  resumeActiveTask: () => void;
+  refreshExecutorStatuses: () => Promise<void>;
+  bindLocalWorkspace: (directoryPath: string, topicId?: string | null) => Promise<void>;
+  removeScope: (scopeId: string) => void;
+  updateBotExecutor: (botId: string, executorKind: BotExecutorKind) => void;
   setActiveDialog: (dialog: ActiveDialog) => void;
   setComposerText: (text: string) => void;
   fillComposer: (text: string) => void;
@@ -805,7 +1026,14 @@ export interface WorkspaceStore {
   updateSpaceName: (name: string) => void;
   addTopic: (name: string) => void;
   archiveTopic: (topicId: string) => void;
-  addBot: (tpl: { name: string; avatar: string; role: string }) => void;
+  addBot: (tpl: {
+    name: string;
+    avatar: string;
+    role: string;
+    roleKey?: string;
+    executorKind?: BotExecutorKind;
+    modelProfile?: ModelProfileKey;
+  }) => void;
   removeBot: (botId: string) => void;
   createSpace: (templateName: string, templateId?: string) => void;
   addMemory: () => void;
@@ -854,6 +1082,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   connectors: INITIAL_CONNECTORS,
   modelProfiles: MODEL_PROFILES,
   modelSettings: null,
+  executorStatuses: [],
+  activeTaskId: null,
+  activeTaskDetail: null,
 
   setDark: (forceDark) =>
     set((state) => {
@@ -875,7 +1106,182 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
   setActiveTopic: (activeTopic) => set({ activeTopic }),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
-  setSheetOpen: (sheetOpen) => set({ sheetOpen }),
+  setSheetOpen: (sheetOpen) =>
+    set(() => ({
+      sheetOpen,
+      ...(sheetOpen ? {} : { activeTaskId: null, activeTaskDetail: null }),
+    })),
+
+  openTaskSheet: (taskId) => {
+    set({ sheetOpen: true, activeTaskId: taskId ?? null });
+    if (get().coreStatus === "connected" && taskId) {
+      void coreClient
+        .request<TaskInspectResult>({ type: "task.inspect", taskId })
+        .then((detail) => {
+          if (get().activeTaskId === taskId) {
+            set({ activeTaskDetail: detail });
+          }
+        })
+        .catch(() => {
+          // keep drawer open
+        });
+    }
+  },
+
+  cancelActiveTask: () => {
+    const taskId = get().activeTaskId;
+    if (!taskId || get().coreStatus !== "connected") return;
+    void coreClient
+      .request({ type: "task.cancel", taskId })
+      .then(() => {
+        toast.add({ title: "已取消该后台任务", type: "info" });
+        get().openTaskSheet(taskId);
+      })
+      .catch((err) => {
+        toast.add({
+          title: `取消失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      });
+  },
+
+  resumeActiveTask: () => {
+    const taskId = get().activeTaskId;
+    if (!taskId || get().coreStatus !== "connected") return;
+    void coreClient
+      .request({ type: "task.resume", taskId })
+      .then(() => {
+        toast.add({ title: "已恢复后台任务继续执行", type: "success" });
+        get().openTaskSheet(taskId);
+      })
+      .catch((err) => {
+        toast.add({
+          title: `恢复失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      });
+  },
+
+  refreshExecutorStatuses: async () => {
+    if (get().coreStatus !== "connected") return;
+    try {
+      const res = await coreClient.request<ExecutorStatusResult>({
+        type: "executor.status",
+      });
+      set({ executorStatuses: res.executors });
+    } catch {
+      // ignore probe errors
+    }
+  },
+
+  bindLocalWorkspace: async (directoryPath, topicId = null) => {
+    const state = get();
+    const trimmed = directoryPath.trim();
+    if (!trimmed) return;
+    if (state.coreStatus === "connected") {
+      try {
+        await coreClient.request({
+          type: "workspace.scope.bind",
+          spaceId: state.activeSpaceId,
+          directoryPath: trimmed,
+          topicId,
+        });
+        toast.add({ title: `已绑定本地工作区：${trimmed}`, type: "success" });
+      } catch (err) {
+        toast.add({
+          title: `绑定失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      }
+      return;
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        scopes: [
+          ...sp.scopes,
+          {
+            id: `sc-${Date.now()}`,
+            icon: "folder",
+            name: `本地工作区 · ${trimmed.split("/").pop() || trimmed}`,
+            detail: trimmed,
+            dot: "success",
+            enabled: true,
+          },
+        ],
+      })),
+    }));
+    toast.add({ title: `已绑定本地工作区：${trimmed}`, type: "success" });
+  },
+
+  removeScope: (scopeId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "workspace.scope.remove",
+          spaceId: state.activeSpaceId,
+          scopeId,
+        })
+        .then(() => {
+          toast.add({ title: "已解绑该数据源", type: "info" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `解绑失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        scopes: sp.scopes.filter((sc) => sc.id !== scopeId),
+      })),
+    }));
+  },
+
+  updateBotExecutor: (botId, executorKind) => {
+    const state = get();
+    const space = state.spaces.find((s) => s.id === state.activeSpaceId);
+    const bot = space?.bots.find((b) => b.id === botId);
+    if (!bot) return;
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "bot.upsert",
+          spaceId: state.activeSpaceId,
+          id: bot.id,
+          roleKey: bot.roleKey ?? "engineer",
+          name: bot.name,
+          executorKind,
+        })
+        .then(() => {
+          toast.add({
+            title: `已切换「${bot.name}」执行引擎为 ${EXECUTOR_LABELS[executorKind]}`,
+            type: "success",
+          });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `切换引擎失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        bots: sp.bots.map((b) =>
+          b.id === botId
+            ? { ...b, executorKind, role: EXECUTOR_LABELS[executorKind] }
+            : b,
+        ),
+      })),
+    }));
+  },
   setActiveDialog: (activeDialog) => set({ activeDialog }),
   setComposerText: (composerText) => set({ composerText }),
   fillComposer: (text) =>
@@ -903,9 +1309,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   bootstrapFromCore: async () => {
     try {
-      const [spaceListRes, modelSettings] = await Promise.all([
+      const [spaceListRes, modelSettings, execStatusRes] = await Promise.all([
         coreClient.request<{ spaces: CoreSpace[] }>({ type: "space.list" }),
         coreClient.request<ModelSettingsSnapshot>({ type: "model.settings.get" }),
+        coreClient
+          .request<ExecutorStatusResult>({ type: "executor.status" })
+          .catch(() => ({ executors: [] })),
       ]);
 
       const coreSpaces = spaceListRes.spaces;
@@ -930,6 +1339,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         coreSynced: true,
         modelSettings,
         modelProfiles: deriveModelProfiles(modelSettings),
+        executorStatuses: execStatusRes.executors,
         spaces: mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES,
         activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
       });
@@ -1138,6 +1548,178 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           })),
         }));
         return;
+
+      case "bot.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const mapped = mapCoreBotToSpaceBot(event.bot, s.modelSettings);
+            const exists = sp.bots.some((b) => b.id === mapped.id);
+            return {
+              ...sp,
+              bots: exists
+                ? sp.bots.map((b) =>
+                    b.id === mapped.id
+                      ? {
+                          ...mapped,
+                          taskId: b.taskId,
+                          taskTitle: b.taskTitle,
+                          taskDesc: b.taskDesc,
+                        }
+                      : b,
+                  )
+                : [...sp.bots, mapped],
+            };
+          }),
+        }));
+        return;
+
+      case "bot.deleted":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            bots: sp.bots.filter((b) => b.id !== event.botId),
+          })),
+        }));
+        return;
+
+      case "scope.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const mapped = mapCoreScopeToSpaceScope(event.scope);
+            const exists = sp.scopes.some((sc) => sc.id === mapped.id);
+            return {
+              ...sp,
+              scopes: exists
+                ? sp.scopes.map((sc) => (sc.id === mapped.id ? mapped : sc))
+                : [...sp.scopes, mapped],
+            };
+          }),
+        }));
+        return;
+
+      case "scope.removed":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+            ...sp,
+            scopes: sp.scopes.filter((sc) => sc.id !== event.scopeId),
+          })),
+        }));
+        return;
+
+      case "task.updated":
+        set((s) => {
+          const isActive = s.activeTaskId === event.task.id;
+          const nextDetail =
+            isActive && s.activeTaskDetail
+              ? { ...s.activeTaskDetail, task: event.task }
+              : s.activeTaskDetail;
+          const isRunning =
+            event.task.status === "running" || event.task.status === "queued";
+          const nextTone: Tone =
+            event.task.status === "waiting_user" ||
+            event.task.status === "interrupted"
+              ? "warning"
+              : isRunning
+                ? "info"
+                : event.task.status === "completed"
+                  ? "success"
+                  : event.task.status === "failed"
+                    ? "destructive"
+                    : "muted";
+          const nextStatus =
+            event.task.status === "waiting_user"
+              ? "待拍板"
+              : event.task.status === "interrupted"
+                ? "已中断"
+                : isRunning
+                  ? "执行中"
+                  : event.task.status === "completed"
+                    ? "已完成"
+                    : event.task.status === "failed"
+                      ? "失败"
+                      : "已取消";
+          return {
+            activeTaskDetail: nextDetail,
+            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+              ...sp,
+              bots: sp.bots.map((b) =>
+                b.id === event.task.botId
+                  ? {
+                      ...b,
+                      busy: isRunning,
+                      status: nextStatus,
+                      tone: nextTone,
+                      taskId: event.task.id,
+                      taskTitle: event.task.title,
+                      taskDesc: event.task.progressText ?? undefined,
+                      progress: isRunning
+                        ? 55
+                        : event.task.status === "completed"
+                          ? 100
+                          : null,
+                    }
+                  : b,
+              ),
+            })),
+          };
+        });
+        return;
+
+      case "task.step_appended":
+        set((s) => {
+          if (s.activeTaskId !== event.taskId || !s.activeTaskDetail) {
+            return {};
+          }
+          if (s.activeTaskDetail.steps.some((st) => st.id === event.step.id)) {
+            return {};
+          }
+          return {
+            activeTaskDetail: {
+              ...s.activeTaskDetail,
+              steps: [...s.activeTaskDetail.steps, event.step],
+            },
+          };
+        });
+        return;
+
+      case "pending.updated":
+        set((s) => {
+          const mapped = mapCorePendingToUiPending(event.item);
+          return {
+            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+              const exists = sp.pendingItems.some((p) => p.id === mapped.id);
+              return {
+                ...sp,
+                pendingItems: exists
+                  ? sp.pendingItems.map((p) =>
+                      p.id === mapped.id ? mapped : p,
+                    )
+                  : [mapped, ...sp.pendingItems],
+              };
+            }),
+          };
+        });
+        return;
+
+      case "artifact.created":
+        set((s) => {
+          const mapped = mapCoreArtifactToSpaceArtifact(event.artifact);
+          const nextDetail =
+            s.activeTaskId === event.artifact.taskId && s.activeTaskDetail
+              ? {
+                  ...s.activeTaskDetail,
+                  artifacts: [event.artifact, ...s.activeTaskDetail.artifacts],
+                }
+              : s.activeTaskDetail;
+          return {
+            activeTaskDetail: nextDetail,
+            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
+              ...sp,
+              artifacts: [mapped, ...sp.artifacts],
+            })),
+          };
+        });
+        return;
     }
   },
 
@@ -1333,6 +1915,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const pending = space?.pendingItems.find((p) => p.id === pid);
     if (!pending) return;
 
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "pending.resolve",
+          pendingId: pid,
+          decision,
+          response: { draft: pending.draft },
+        })
+        .then(() => {
+          toast.add({
+            title:
+              decision === "approved"
+                ? `已批准执行：${pending.title}`
+                : "已驳回该动作，未产生外部写入",
+            type: decision === "approved" ? "success" : "info",
+          });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `处理待拍板项失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+
     set((s) => {
       const nextDrawerSteps =
         pid === "p-gh-1" && decision === "approved"
@@ -1414,6 +2022,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   addSteerStep: (text) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const state = get();
+    if (state.coreStatus === "connected" && state.activeTaskId) {
+      void coreClient
+        .request({
+          type: "task.steer",
+          taskId: state.activeTaskId,
+          instruction: trimmed,
+        })
+        .then(() => {
+          toast.add({ title: "已向后台任务注入补充要求", type: "info" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `补充要求失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       drawerSteps: [...s.drawerSteps, { done: false, text: `补充要求：${trimmed}` }],
     }));
@@ -1425,6 +2052,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const target = space?.scopes.find((sc) => sc.id === scopeId);
     if (!target) return;
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "workspace.scope.toggle",
+          spaceId: state.activeSpaceId,
+          scopeId,
+          enabled: !target.enabled,
+        })
+        .then(() => {
+          toast.add({
+            title: `${target.name} 已${!target.enabled ? "启用" : "暂停"}`,
+            type: "info",
+          });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `切换失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
@@ -1553,6 +2202,45 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   addBot: (tpl) => {
     const state = get();
     const sp = state.spaces.find((s) => s.id === state.activeSpaceId);
+    if (state.coreStatus === "connected") {
+      const roleKey =
+        tpl.roleKey ??
+        (tpl.name.includes("工程")
+          ? "engineer"
+          : tpl.name.includes("调研")
+            ? "researcher"
+            : "ops");
+      const executorKind: BotExecutorKind =
+        tpl.executorKind ?? (roleKey === "engineer" ? "pi_coding" : "builtin");
+      const modelProfile: ModelProfileKey =
+        tpl.modelProfile ??
+        (roleKey === "engineer" ? "worker_coding" : "worker_reasoning");
+
+      set({ activeDialog: null });
+      void coreClient
+        .request({
+          type: "bot.upsert",
+          spaceId: state.activeSpaceId,
+          roleKey,
+          name: tpl.name,
+          executorKind,
+          modelProfile,
+        })
+        .then(() => {
+          toast.add({
+            title: `已将「${tpl.name}」加入「${sp?.name ?? ""}」空间`,
+            type: "success",
+          });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `添加成员失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+
     set((s) => ({
       activeDialog: null,
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (space) => ({
@@ -1563,6 +2251,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             id: `bot-${Date.now()}`,
             name: tpl.name,
             role: tpl.role,
+            roleKey: tpl.roleKey,
+            executorKind: tpl.executorKind,
             status: "空闲",
             tone: "muted",
             busy: false,
@@ -1579,6 +2269,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   removeBot: (botId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "bot.delete",
+          spaceId: state.activeSpaceId,
+          botId,
+        })
+        .then(() => {
+          toast.add({ title: "已将该成员移出当前空间", type: "info" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `移出成员失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,

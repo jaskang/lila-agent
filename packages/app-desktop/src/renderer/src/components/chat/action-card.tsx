@@ -21,6 +21,7 @@ export function ActionCard({
 }: ActionCardProps) {
   const resolved = item.status !== "pending";
   const isPr = item.kind === "pr";
+  const isCommand = item.kind === "command";
   const dotTone: Tone =
     item.status === "approved"
       ? "success"
@@ -31,7 +32,9 @@ export function ActionCard({
     item.status === "approved"
       ? isPr
         ? "已创建 PR"
-        : "已发送"
+        : isCommand
+          ? "已批准执行"
+          : "已发送"
       : item.status === "rejected"
         ? "已驳回"
         : "待确认";
@@ -160,7 +163,7 @@ export function ActionCard({
               className="h-[26px] rounded-lg px-2.5 text-xs font-medium"
               onClick={() => onResolve("approved")}
             >
-              {isPr ? "推送并创建 PR" : "确认发送"}
+              {isPr ? "推送并创建 PR" : isCommand ? "确认执行" : "确认发送"}
             </Button>
           </div>
         </div>

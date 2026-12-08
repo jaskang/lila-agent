@@ -6,6 +6,7 @@ import { CoreWsServer, loadOrCreateCoreToken } from "./server/ws-server.js";
 import { openCoreDatabase } from "./storage/db.js";
 import { ModelSettingsRepository } from "./storage/model-settings.js";
 import { SpaceRepository } from "./storage/spaces.js";
+import { TaskRepository } from "./storage/tasks.js";
 
 const DEFAULT_PORT = Number(process.env.LILA_CORE_PORT ?? 47890);
 
@@ -14,6 +15,7 @@ async function bootstrap(): Promise<void> {
   const token = loadOrCreateCoreToken(paths.tokenPath);
   const db = openCoreDatabase(paths.dbPath);
   const spaces = new SpaceRepository(db);
+  const tasks = new TaskRepository(db);
   const modelSettings = new ModelSettingsRepository(db);
   const secrets = new CoreSecretStore({ dataDir: paths.dataDir });
   const gateway = new ModelGateway(secrets);
@@ -38,10 +40,12 @@ async function bootstrap(): Promise<void> {
     port: DEFAULT_PORT,
     token,
     spaces,
+    tasks,
     connectors,
     modelSettings,
     gateway,
     secrets,
+    artifactsDir: paths.artifactsDir,
   });
 
   const port = await server.ready();

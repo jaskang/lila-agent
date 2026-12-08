@@ -171,13 +171,64 @@ export interface MessageSummary {
   createdAt: string;
 }
 
+export type TaskStepType =
+  | "thought"
+  | "tool_call"
+  | "tool_result"
+  | "steer"
+  | "artifact";
+
+export interface TaskStep {
+  id: string;
+  taskId: string;
+  seq: number;
+  stepType: TaskStepType;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SpaceScope {
+  id: string;
+  spaceId: string;
+  accountId: string;
+  connectorId: string;
+  topicId: string | null;
+  scopeExternalId: string;
+  scopeName: string;
+  scopeType: string;
+  enabled: boolean;
+}
+
+export interface SpaceArtifact {
+  id: string;
+  spaceId: string;
+  topicId: string | null;
+  taskId: string | null;
+  kind: "markdown" | "git_diff" | "file";
+  title: string;
+  filePath: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface CodingExecutorStatus {
+  kind: CodingExecutorKind;
+  available: boolean;
+  version?: string;
+  binaryPath?: string;
+  reason?: string;
+  ghCliAvailable?: boolean;
+}
+
 export interface SpaceSnapshot {
   space: Space;
   topics: SpaceTopic[];
   bots: Bot[];
+  scopes: SpaceScope[];
   messages: SpaceMessage[];
   summaries: MessageSummary[];
   tasks: Task[];
   pendingItems: PendingItem[];
   memories: SpaceMemory[];
+  artifacts: SpaceArtifact[];
 }

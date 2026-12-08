@@ -1,3 +1,4 @@
+import type { BotExecutorKind } from "@lila/protocol";
 import { useEffect, useState } from "react";
 import { ClockIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon, XIcon } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
@@ -5,6 +6,10 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
@@ -20,6 +25,8 @@ export function SpaceSettingsView() {
   const setView = useWorkspaceStore((s) => s.setView);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const removeBot = useWorkspaceStore((s) => s.removeBot);
+  const updateBotExecutor = useWorkspaceStore((s) => s.updateBotExecutor);
+  const executorStatuses = useWorkspaceStore((s) => s.executorStatuses);
   const toggleSchedule = useWorkspaceStore((s) => s.toggleSchedule);
   const updateSpaceName = useWorkspaceStore((s) => s.updateSpaceName);
   const addTopic = useWorkspaceStore((s) => s.addTopic);
@@ -169,6 +176,33 @@ export function SpaceSettingsView() {
                         </div>
 
                         <div className="flex items-center gap-2.5">
+                          {!isLead && (
+                            <NativeSelect
+                              size="sm"
+                              value={b.executorKind ?? "builtin"}
+                              onChange={(e) =>
+                                updateBotExecutor(
+                                  b.id,
+                                  e.target.value as BotExecutorKind,
+                                )
+                              }
+                              aria-label={`选择 ${b.name} 执行引擎`}
+                              className="w-[164px] bg-background text-xs"
+                            >
+                              <NativeSelectOption value="builtin">
+                                内置通用推理
+                              </NativeSelectOption>
+                              <NativeSelectOption value="pi_coding">
+                                pi-coding-agent (默认)
+                              </NativeSelectOption>
+                              <NativeSelectOption value="agy_acp">
+                                agy acp (Antigravity)
+                              </NativeSelectOption>
+                              <NativeSelectOption value="codex_app_server">
+                                codex app-server
+                              </NativeSelectOption>
+                            </NativeSelect>
+                          )}
                           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                             <StatusDot tone={b.tone} />
                             {b.status}
@@ -188,6 +222,36 @@ export function SpaceSettingsView() {
                     );
                   })}
                 </div>
+
+                {executorStatuses.length > 0 && (
+                  <div className="flex flex-col gap-2 rounded-xl bg-surface p-4">
+                    <div className="text-xs font-semibold text-foreground">
+                      本机代码执行引擎就绪状态
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {executorStatuses.map((st) => (
+                        <div
+                          key={st.kind}
+                          className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-medium text-foreground">
+                              {st.kind}
+                            </span>
+                            <StatusDot
+                              tone={st.available ? "success" : "muted"}
+                            />
+                          </div>
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            {st.available
+                              ? st.version || "已就绪"
+                              : st.reason || "未检测到本机 CLI"}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

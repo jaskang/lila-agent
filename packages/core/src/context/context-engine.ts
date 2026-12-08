@@ -182,6 +182,7 @@ export class ContextEngine {
     const leadBot = this.spaces.ensureLeadBot(params.spaceId);
     const topics = this.spaces.listTopics(params.spaceId);
     const bots = this.spaces.listBots(params.spaceId);
+    const workspaceDirs = this.spaces.listEnabledWorkspaceDirs(params.spaceId);
     const memories = this.spaces.listMemories(params.spaceId);
     const summaries = this.spaces.listSummaries(params.spaceId, 20);
     const activeTasks = this.spaces.listActiveAndRecentTasks(params.spaceId);
@@ -201,8 +202,11 @@ export class ContextEngine {
         ? `- 空间内主题（Topics）：${topics.map((t) => `${t.name} (id:${t.id})`).join("、")}`
         : "- 空间内主题：暂无自定义主题",
       bots.length > 1
-        ? `- 空间团队成员：${bots.map((b) => `${b.name}(${b.roleKey}, ${b.status})`).join("、")}`
+        ? `- 空间团队成员：${bots.map((b) => `${b.name}(id:${b.id}, role:${b.roleKey}, engine:${b.executorKind}, ${b.status})`).join("、")}`
         : "- 空间团队成员：仅总管 Lila",
+      workspaceDirs.length > 0
+        ? `- 已绑定本地工作区目录：${workspaceDirs.join("、")}`
+        : "- 已绑定本地工作区目录：暂无",
     ].filter(Boolean);
 
     // L3: Long-term structured memories (always injected first within budget)

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from "electron";
 import { ensureCoreRunning } from "./core-daemon";
 
 let mainWindow: BrowserWindow | null = null;
@@ -62,6 +62,22 @@ if (!gotSingleInstanceLock) {
     void ensureCoreRunning();
 
     ipcMain.handle("core:get-connection-info", () => ensureCoreRunning());
+    ipcMain.handle("dialog:pick-directory", async () => {
+      const targetWindow = BrowserWindow.getFocusedWindow() ?? mainWindow;
+      const result = targetWindow
+        ? await dialog.showOpenDialog(targetWindow, {
+            title: "选择要绑定到当前空间的本地工作区目录",
+            properties: ["openDirectory", "createDirectory"],
+          })
+        : await dialog.showOpenDialog({
+            title: "选择要绑定到当前空间的本地工作区目录",
+            properties: ["openDirectory", "createDirectory"],
+          });
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0] ?? null;
+    });
     ipcMain.on("theme:set-source", (_event, theme: unknown) => {
       if (theme === "light" || theme === "dark") {
         nativeTheme.themeSource = theme;
