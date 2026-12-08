@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ClockIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,7 +92,7 @@ export function SpaceSettingsView() {
                   "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors",
                   active
                     ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -136,16 +137,18 @@ export function SpaceSettingsView() {
                         className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className={cn(
-                              "inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-xs font-semibold",
-                              isLead
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-background text-foreground ring-1 ring-border",
-                            )}
-                          >
-                            {b.avatar}
-                          </span>
+                          <Avatar className="size-[30px]">
+                            <AvatarFallback
+                              className={cn(
+                                "text-xs font-semibold",
+                                isLead
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-background text-foreground",
+                              )}
+                            >
+                              {b.avatar}
+                            </AvatarFallback>
+                          </Avatar>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-[13.5px] font-semibold text-foreground">

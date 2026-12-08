@@ -73,7 +73,7 @@ export function PromptComposer() {
                     type="button"
                     variant="ghost"
                     size="xs"
-                    className="h-[26px] gap-1.5 rounded-[7px] px-2 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="h-[26px] gap-1.5 rounded-[7px] px-2 text-xs font-normal text-muted-foreground hover:bg-muted/55 hover:text-foreground"
                     onClick={() => fillComposer(item.fill)}
                   >
                     <Icon className="size-3.5" />

@@ -78,7 +78,7 @@ export function AppSettingsView() {
                   "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors",
                   active
                     ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -271,7 +271,7 @@ export function AppSettingsView() {
                       本地常驻 Core 进程
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
-                      ws://127.0.0.1:47890 · 关闭桌面窗口后继续保活 WhatsApp 与定时汇报
+                      <span className="select-text font-mono">ws://127.0.0.1:47890</span> · 关闭桌面窗口后继续保活 WhatsApp 与定时汇报
                     </div>
                   </div>
                   <Badge

@@ -175,7 +175,15 @@
     overflow: hidden;
   }
   body {
-    @apply bg-sidebar font-sans text-foreground antialiased;
+    @apply bg-sidebar font-sans text-foreground antialiased select-none;
+  }
+  input,
+  textarea,
+  [contenteditable="true"],
+  pre,
+  code {
+    user-select: text;
+    -webkit-user-select: text;
   }
 }
 
@@ -305,4 +313,31 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
+}
+
+/* Subtle slow ripple for attention status dots (composite-only) */
+@keyframes lila-dot-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  60% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+}
+
+.lila-dot-ripple {
+  animation: lila-dot-ripple 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lila-dot-ripple {
+    animation: none;
+    opacity: 0;
+  }
 }

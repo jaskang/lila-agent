@@ -11,6 +11,7 @@ import { StatusDot } from "@/components/icons/brand-icons";
 import { ActionCard } from "@/components/chat/action-card";
 import { DigestSection } from "@/components/chat/digest-section";
 import { PromptComposer } from "@/components/chat/prompt-composer";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Marker, MarkerContent } from "@/components/ui/marker";
@@ -83,7 +84,7 @@ export function ChatView() {
                   "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
                   isFiltered
                     ? "bg-info/10 text-info-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
                 )}
               />
             }
@@ -143,7 +144,7 @@ export function ChatView() {
                     "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-[7px] text-left text-[13px] transition-colors",
                     selected
                       ? "bg-accent font-medium text-accent-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -182,9 +183,11 @@ export function ChatView() {
                       <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
                         <MessageHeader className="justify-between gap-2 px-0">
                           <span className="flex items-center gap-2">
-                            <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-primary text-[11px] font-semibold text-primary-foreground">
-                              L
-                            </span>
+                            <Avatar size="sm" className="size-[22px]">
+                              <AvatarFallback className="bg-primary text-[11px] font-semibold text-primary-foreground">
+                                L
+                              </AvatarFallback>
+                            </Avatar>
                             <span className="text-[13px] font-semibold text-foreground">
                               {msg.author}
                             </span>
@@ -227,7 +230,7 @@ export function ChatView() {
                             align="end"
                             className="max-w-[72%]"
                           >
-                            <BubbleContent className="rounded-[14px_14px_4px_14px] px-3.5 py-2.5 text-sm leading-[1.65]">
+                            <BubbleContent className="select-text rounded-[14px_14px_4px_14px] px-3.5 py-2.5 text-sm leading-[1.65]">
                               {msg.content}
                             </BubbleContent>
                           </Bubble>
@@ -246,9 +249,11 @@ export function ChatView() {
                       <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
                         <MessageHeader className="justify-between gap-2 px-0">
                           <span className="flex items-center gap-2">
-                            <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-primary text-[11px] font-semibold text-primary-foreground">
-                              L
-                            </span>
+                            <Avatar size="sm" className="size-[22px]">
+                              <AvatarFallback className="bg-primary text-[11px] font-semibold text-primary-foreground">
+                                L
+                              </AvatarFallback>
+                            </Avatar>
                             <span className="text-[13px] font-semibold text-foreground">
                               {msg.author}
                             </span>
@@ -265,7 +270,7 @@ export function ChatView() {
                         </MessageHeader>
 
                         <div className="flex flex-col gap-2 pl-[30px]">
-                          <div className="flex flex-col gap-1 text-sm leading-[1.75] text-foreground">
+                          <div className="flex select-text flex-col gap-1 text-sm leading-[1.75] text-foreground">
                             {msg.paragraphs.map((line, idx) => (
                               <p key={idx}>{line}</p>
                             ))}

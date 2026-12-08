@@ -80,9 +80,11 @@ export function ChannelGlyph({
 
 export function StatusDot({
   tone,
+  pulse = false,
   className,
 }: {
   tone: Tone;
+  pulse?: boolean;
   className?: string;
 }) {
   const toneClass =
@@ -95,6 +97,24 @@ export function StatusDot({
           : tone === "destructive"
             ? "bg-destructive"
             : "bg-muted-foreground/40";
+
+  if (pulse) {
+    return (
+      <span
+        aria-hidden="true"
+        className={cn("relative inline-flex size-1.5 shrink-0", className)}
+      >
+        <span
+          className={cn(
+            "lila-dot-ripple absolute inset-0 rounded-full",
+            toneClass,
+          )}
+        />
+        <span className={cn("relative inline-flex size-full rounded-full", toneClass)} />
+      </span>
+    );
+  }
+
   return (
     <span
       aria-hidden="true"

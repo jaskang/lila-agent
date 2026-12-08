@@ -6,6 +6,7 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -159,9 +160,11 @@ export function WorkspaceDialogs() {
                 className="flex flex-col gap-1 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
               >
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex size-[22px] items-center justify-center rounded-md bg-background text-[11px] font-semibold text-foreground ring-1 ring-border">
-                    {tpl.avatar}
-                  </span>
+                  <Avatar size="sm" className="size-[22px]">
+                    <AvatarFallback className="bg-background text-[11px] font-semibold text-foreground">
+                      {tpl.avatar}
+                    </AvatarFallback>
+                  </Avatar>
                   <span className="text-[13px] font-semibold text-foreground">
                     {tpl.name}
                   </span>

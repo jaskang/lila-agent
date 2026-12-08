@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   CodeBlock,
@@ -68,14 +69,16 @@ export function TaskTraceSheet() {
       >
         <SheetHeader className="gap-1 px-5 py-4 shadow-[inset_0_-1px_0_var(--border)]">
           <div className="flex items-center gap-2 pr-8">
-            <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-semibold text-foreground">
-              工
-            </span>
+            <Avatar size="sm" className="size-[22px]">
+              <AvatarFallback className="bg-muted text-[11px] font-semibold text-foreground">
+                工
+              </AvatarFallback>
+            </Avatar>
             <SheetTitle className="text-sm font-semibold">
               修复商城登录态刷新超时 Bug
             </SheetTitle>
           </div>
-          <SheetDescription className="text-xs text-muted-foreground">
+          <SheetDescription className="select-text text-xs text-muted-foreground">
             工程师 · ~/code/commerce-app
           </SheetDescription>
         </SheetHeader>
@@ -98,6 +101,7 @@ export function TaskTraceSheet() {
                   />
                   <span
                     className={cn(
+                      "select-text",
                       step.done
                         ? "font-normal text-muted-foreground"
                         : "font-medium text-foreground",

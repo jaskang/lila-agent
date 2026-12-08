@@ -53,7 +53,7 @@ export function FeedView() {
                       "h-[26px] rounded-md px-2.5 text-xs font-medium transition-colors",
                       active
                         ? "bg-info/10 text-info-foreground"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
                     )}
                   >
                     {src === "all" ? `全部来源 (${space.events.length})` : src}
@@ -112,7 +112,7 @@ export function FeedView() {
                     </span>
                   </div>
 
-                  <p className="pl-8 text-[12.5px] leading-relaxed text-muted-foreground">
+                  <p className="select-text pl-8 text-[12.5px] leading-relaxed text-muted-foreground">
                     <strong className="font-medium text-foreground">
                       {ev.author}
                     </strong>

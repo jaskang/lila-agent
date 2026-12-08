@@ -122,13 +122,13 @@ allowedExtendedColorTokens:
 | 区域 / 组件 | 表面与轮廓配方 |
 | :--- | :--- |
 | **顶部栏 `TopTitlebar`** | 融于 `bg-sidebar`；激活空间 Tab 用 `bg-card text-card-foreground ring-1 ring-border shadow-2xs`；未激活 Tab 与工具按钮用 `text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground`；左侧栏开关保持中性态（不套用彩色高亮）。 |
-| **左侧导航 `LeftNav`** | 位于 `.lila-pane` 内；激活项 `bg-accent text-accent-foreground font-medium`，普通项 `text-muted-foreground hover:bg-muted hover:text-foreground`，计数 `text-muted-foreground/75 tabular-nums`。 |
+| **左侧导航 `LeftNav`** | 位于 `.lila-pane` 内；激活项 `bg-accent text-accent-foreground font-medium`，普通项 `text-muted-foreground hover:bg-muted/55 hover:text-foreground`，计数 `text-muted-foreground/75 tabular-nums`。 |
 | **用户气泡 `Bubble[tinted]`** | 直接使用官方 `components/ui/bubble.tsx` 的 `variant="tinted"`（由 `--primary` 相对色自动派生，无需额外变量）。 |
 | **早报块 `DigestSection`** | 主题分组槽用 `bg-surface rounded-xl`；来源胶囊用 `bg-muted text-muted-foreground`；行内代码用 `bg-background text-foreground ring-1 ring-border`；紧急图标用 `text-warning-foreground`；归档计数用 `text-muted-foreground/75`。 |
 | **活动轨迹 `TraceLine` / 记忆条** | 无框 `bg-surface hover:bg-accent rounded-lg`；链接文字用 `text-info-foreground`。 |
 | **签字确认卡 `ActionCard`** | 外槽 `bg-surface rounded-2xl p-1.5`；渠道图标用 `bg-success/10 text-success-foreground`（WhatsApp）或 `bg-background text-foreground ring-1 ring-border`（GitHub）；内嵌草稿卡用 `bg-background rounded-lg ring-1 ring-border shadow-2xs focus-within:ring-2 focus-within:ring-ring/50`；Diff 跳转栏用 `bg-surface hover:bg-muted border-t border-border`。 |
-| **底部输入框 `PromptComposer`** | `bg-card rounded-2xl lila-composer-ring`；占位符 `placeholder:text-muted-foreground/75`；快捷按钮 `hover:bg-muted hover:text-foreground`；发送按钮标准 `Button default`。 |
-| **右侧栏 `RightPane`** | 团队忙碌项 `bg-surface hover:bg-accent`（阻塞项 `bg-warning/10 hover:bg-warning/15`）；槽内头像底用 `bg-background text-foreground ring-1 ring-border`；待我拍板卡 `bg-warning/10 hover:bg-warning/15`，计数徽标与渠道图标用 `bg-warning/15 text-warning-foreground`。 |
+| **底部输入框 `PromptComposer`** | `bg-card rounded-2xl lila-composer-ring`；占位符 `placeholder:text-muted-foreground/75`；快捷按钮 `hover:bg-muted/55 hover:text-foreground`；发送按钮标准 `Button default`。 |
+| **右侧栏 `RightPane`** | 空间团队、待我拍板、最近产出三段统一采用无框透明列表行（仅悬停 `hover:bg-muted/55`），成员头像统一 `bg-muted text-foreground`；待拍板与阻塞项仅靠标题旁 `bg-warning/12 text-warning-foreground` 计数徽标与带慢速波纹动效的 `warning` 小圆点轻柔提示。 |
 | **二级视图（设置 / 数据源 / 动态 / 记忆）** | 列表分组卡 `bg-surface rounded-xl`；槽内图标框/小徽标 `bg-background ring-1 ring-border`；槽内输入框 `bg-background`；状态徽标统一用 `bg-{tone}/10 text-{tone}-foreground`。 |
 | **浮层与抽屉（`Dialog` / `Popover` / `Sheet` / `CodeBlock`）** | 保持 `components/ui/` 原生 shadcn 样式；`TaskTraceSheet` 采用 `bg-popover`，内部 `CodeBlock` 与底部输入栏分别用 `bg-background` 与 `bg-surface`。 |
 
@@ -137,6 +137,7 @@ allowedExtendedColorTokens:
 ## 5. Do's & Don'ts
 
 ### Do
+- **原生桌面文本可选边界**：全局 `body` 默认 `select-none`（标题栏、侧边栏、卡片标题、按钮、徽章等 UI 壳一律不可拖选）；仅 `input`/`textarea`/`[contenteditable]`/`pre`/`code` 及显式白名单内容区（对话气泡与回复正文、早报事件正文、动态消息正文、任务轨迹步骤/路径、可复制端点地址）启用 `select-text`。
 - 严格在 `index.css` 既有变量内完成所有配色，浅底状态统一用 `bg-{status}/10` + `text-{status}-foreground`，弱文字统一用 `text-muted-foreground/75`。
 - 优先使用 `components/ui/` 已导入的官方 shadcn 组件与原生 `variant`。
 - 调整浅色/深色观感细节时，集中打磨 `:root` 和 `.dark` 中**已有变量的值**（如拉开 `--sidebar` / `--background` / `--card` / `--muted` / `--accent` 的明度差、优化深色 `--*-foreground` 对比度），并保持本文件与 `index.css` 同步。

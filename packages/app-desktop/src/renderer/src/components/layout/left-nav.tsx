@@ -56,7 +56,7 @@ export function LeftNav() {
                 "lila-nav-btn relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors active:scale-[0.98]",
                 active
                   ? "bg-accent font-medium text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
               )}
             />
           }

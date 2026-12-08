@@ -73,7 +73,7 @@ export function DigestSection({
                   >
                     <ChannelGlyph icon={item.icon} />
                   </span>
-                  <span className="min-w-0">
+                  <span className="min-w-0 select-text">
                     {item.lead && (
                       <strong className="font-medium text-foreground">
                         {item.lead}：

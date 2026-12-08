@@ -1,5 +1,6 @@
 import { ChevronRightIcon, FileDiffIcon, PlusIcon } from "lucide-react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -42,7 +43,7 @@ export function RightPane() {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    className="size-[22px] rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="size-[22px] rounded-md text-muted-foreground hover:bg-muted/55 hover:text-foreground"
                     onClick={() => setActiveDialog("add-bot")}
                     aria-label="添加团队成员"
                   />
@@ -57,7 +58,6 @@ export function RightPane() {
           <div className="flex flex-col gap-1">
             {space.bots.map((bot) => {
               const hasTask = Boolean(bot.taskTitle);
-              const isWarning = hasTask && bot.tone === "warning";
               const isLead = bot.id.startsWith("lead");
               return (
                 <button
@@ -74,34 +74,32 @@ export function RightPane() {
                         : `点击 @${bot.name}`
                   }
                   className={cn(
-                    "group flex w-full flex-col gap-1.5 rounded-lg text-left transition-colors active:scale-[0.99]",
-                    hasTask
-                      ? isWarning
-                        ? "bg-warning/10 px-2.5 py-2 hover:bg-warning/15"
-                        : "bg-surface px-2.5 py-2 hover:bg-accent"
-                      : "px-2 py-[7px] hover:bg-muted",
+                    "group flex w-full flex-col gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-muted/55 active:scale-[0.99]",
+                    hasTask ? "py-2" : "py-[7px]",
                   )}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={cn(
-                          "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md text-[11px] font-semibold",
-                          isLead
-                            ? "bg-primary text-primary-foreground"
-                            : hasTask
-                              ? "bg-background text-foreground ring-1 ring-border"
+                      <Avatar size="sm" className="size-[22px]">
+                        <AvatarFallback
+                          className={cn(
+                            "text-[11px] font-semibold",
+                            isLead
+                              ? "bg-primary text-primary-foreground"
                               : "bg-muted text-foreground",
-                        )}
-                      >
-                        {bot.avatar}
-                      </span>
+                          )}
+                        >
+                          {bot.avatar}
+                        </AvatarFallback>
+                      </Avatar>
                       <span className="truncate text-[12.5px] font-medium text-foreground">
                         {bot.name}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                      {bot.tone !== "muted" && <StatusDot tone={bot.tone} />}
+                      {bot.tone !== "muted" && (
+                        <StatusDot tone={bot.tone} pulse={bot.tone === "warning"} />
+                      )}
                       <span>{bot.status}</span>
                     </span>
                   </div>
@@ -130,7 +128,7 @@ export function RightPane() {
           </div>
         </section>
 
-        {/* Pending Approvals (borderless subtle warm surface + brand icon) */}
+        {/* Pending Approvals (borderless transparent row + slow ripple warning dot) */}
         <section className="flex flex-col gap-1">
           <div className="flex items-center justify-between px-1.5 pb-1 text-[11.5px] font-semibold text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
@@ -138,7 +136,7 @@ export function RightPane() {
               {pending.length > 0 && (
                 <Badge
                   variant="secondary"
-                  className="h-5 rounded-md bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground tabular-nums"
+                  className="h-5 rounded-md bg-warning/12 px-1.5 text-[11px] font-medium text-warning-foreground tabular-nums"
                 >
                   {pending.length}
                 </Badge>
@@ -151,24 +149,27 @@ export function RightPane() {
               暂无待拍板事项
             </div>
           ) : (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-0.5">
               {pending.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => jumpToElement(`card-${item.id}`)}
-                  className="flex w-full flex-col gap-0.5 rounded-[9px] bg-warning/10 px-2.5 py-[9px] text-left transition-colors hover:bg-warning/15 active:scale-[0.99]"
+                  className="group flex w-full flex-col gap-0.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55 active:scale-[0.99]"
                 >
-                  <div className="flex items-start gap-1.5">
-                    <span
-                      title={item.channel}
-                      className="mt-px inline-flex size-[18px] shrink-0 items-center justify-center text-warning-foreground"
-                    >
-                      <ChannelGlyph icon={item.icon} />
-                    </span>
-                    <span className="text-[12.5px] leading-[1.45] font-medium text-foreground">
-                      {item.shortTitle}
-                    </span>
+                  <div className="flex w-full items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-1.5">
+                      <span
+                        title={item.channel}
+                        className="mt-px inline-flex size-[18px] shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover:text-foreground"
+                      >
+                        <ChannelGlyph icon={item.icon} />
+                      </span>
+                      <span className="text-[12.5px] leading-[1.45] font-medium text-foreground">
+                        {item.shortTitle}
+                      </span>
+                    </div>
+                    <StatusDot tone="warning" pulse className="mt-1.5 shrink-0" />
                   </div>
                   <span className="pl-[24px] text-[11.5px] text-muted-foreground">
                     {item.shortMeta}
@@ -202,7 +203,7 @@ export function RightPane() {
                       jumpToElement(art.action.slice(5));
                     }
                   }}
-                  className="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:scale-[0.99]"
+                  className="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground active:scale-[0.99]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <FileDiffIcon className="size-3.5 shrink-0" />
