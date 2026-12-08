@@ -396,7 +396,7 @@ export class LeadChatService {
       const pluginHost = this.pluginHost;
       tools.read_plugin_detail = tool({
         description:
-          "调用已绑定外部插件的只读动作获取实时详情（如 github:get_pr_diff / github:list_issues / asana:get_task / email:search_emails）。",
+          "调用已绑定外部插件的只读动作获取实时详情（如 github:get_pr_diff / github:list_issues / asana:get_task / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),
@@ -423,7 +423,7 @@ export class LeadChatService {
 
       tools.propose_action = tool({
         description:
-          "提议一个外部写操作（如 whatsapp:send_message / github:create_issue / github:comment_issue / asana:create_task / asana:update_task / email:send_email）。Core 会强制拦截并生成待拍板预览卡片等待用户确认，绝不会静默外发。",
+          "提议一个外部写操作（如 whatsapp:send_message / github:create_issue / github:comment_issue / asana:create_task / asana:update_task / email:send_email / mcp-bridge:call_tool）。Core 会强制拦截并生成待拍板预览卡片等待用户确认，绝不会静默外发。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),

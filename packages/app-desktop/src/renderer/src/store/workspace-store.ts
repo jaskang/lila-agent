@@ -473,7 +473,7 @@ const INITIAL_CONNECTORS: GlobalConnector[] = [
   { id: "asana", name: "Asana", icon: "asana", tone: "info", statusLabel: "每 10 分钟同步", mode: "增量轮询 · modified_since", scopes: "已授权给：工作空间（Q4 产品研发总看板）" },
   { id: "email", name: "Email 邮箱", icon: "mail", tone: "success", statusLabel: "IMAP 已连接", mode: "imapflow + nodemailer", scopes: "已授权给：工作空间、个人空间" },
   { id: "local", name: "本地工作区", icon: "folder", tone: "muted", statusLabel: "OS 沙箱保护", mode: "macOS Seatbelt 目录限制", scopes: "已授权给：工作空间（~/code/commerce-app）" },
-  { id: "mcp", name: "MCP 桥接", icon: "plug", tone: "muted", statusLabel: "未配置", mode: "标准 stdio / HTTP MCP Server", scopes: "可按需挂载企业内部或社区 MCP 工具" },
+  { id: "mcp-bridge", name: "MCP 桥接", icon: "plug", tone: "muted", statusLabel: "未配置", mode: "标准 stdio / HTTP MCP Server", scopes: "可按需挂载企业内部或社区 MCP 工具" },
 ];
 
 const MODEL_PROFILES: ModelProfile[] = [

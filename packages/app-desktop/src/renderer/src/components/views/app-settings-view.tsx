@@ -230,7 +230,7 @@ export function AppSettingsView() {
   );
 
   const [authDialogConnector, setAuthDialogConnector] = useState<
-    null | "github" | "asana" | "email"
+    null | "github" | "asana" | "email" | "mcp-bridge"
   >(null);
   const [authToken, setAuthToken] = useState("");
   const [authBaseUrl, setAuthBaseUrl] = useState("");
@@ -239,6 +239,12 @@ export function AppSettingsView() {
   const [emailPass, setEmailPass] = useState("");
   const [emailImapHost, setEmailImapHost] = useState("");
   const [emailSmtpHost, setEmailSmtpHost] = useState("");
+  const [mcpTransport, setMcpTransport] = useState<"stdio" | "http">("stdio");
+  const [mcpName, setMcpName] = useState("");
+  const [mcpCommand, setMcpCommand] = useState("");
+  const [mcpArgs, setMcpArgs] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpReadOnlyTools, setMcpReadOnlyTools] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
@@ -271,7 +277,9 @@ export function AppSettingsView() {
       )
     : undefined;
 
-  const openConnectorAuth = (connectorId: "github" | "asana" | "email") => {
+  const openConnectorAuth = (
+    connectorId: "github" | "asana" | "email" | "mcp-bridge",
+  ) => {
     setAuthToken("");
     setAuthBaseUrl("");
     setEmailPreset("gmail");
@@ -279,6 +287,12 @@ export function AppSettingsView() {
     setEmailPass("");
     setEmailImapHost("");
     setEmailSmtpHost("");
+    setMcpTransport("stdio");
+    setMcpName("");
+    setMcpCommand("");
+    setMcpArgs("");
+    setMcpUrl("");
+    setMcpReadOnlyTools("");
     setAuthDialogConnector(connectorId);
   };
 
@@ -308,6 +322,19 @@ export function AppSettingsView() {
           pass: emailPass.trim(),
           ...(emailImapHost.trim() ? { imapHost: emailImapHost.trim() } : {}),
           ...(emailSmtpHost.trim() ? { smtpHost: emailSmtpHost.trim() } : {}),
+        },
+      });
+    } else if (authDialogConnector === "mcp-bridge") {
+      ok = await startConnectorAuth({
+        connectorId: "mcp-bridge",
+        displayName: mcpName.trim() ? `MCP · ${mcpName.trim()}` : undefined,
+        params: {
+          transport: mcpTransport,
+          name: mcpName.trim(),
+          command: mcpCommand.trim(),
+          args: mcpArgs.trim(),
+          url: mcpUrl.trim(),
+          readOnlyTools: mcpReadOnlyTools.trim(),
         },
       });
     }
@@ -501,7 +528,10 @@ export function AppSettingsView() {
                       ? connectorAccounts.filter((a) => a.connectorId === c.id)
                       : [];
                     const isPollSupported =
-                      c.id === "github" || c.id === "asana" || c.id === "email";
+                      c.id === "github" ||
+                      c.id === "asana" ||
+                      c.id === "email" ||
+                      c.id === "mcp-bridge";
                     const isWhatsApp = c.id === "whatsapp";
                     const waAccount = isWhatsApp ? liveAccounts[0] : undefined;
                     const liveConnected = isWhatsApp
@@ -629,7 +659,11 @@ export function AppSettingsView() {
                                 className="h-[26px] rounded-lg px-2.5 text-xs"
                                 onClick={() =>
                                   openConnectorAuth(
-                                    c.id as "github" | "asana" | "email",
+                                    c.id as
+                                      | "github"
+                                      | "asana"
+                                      | "email"
+                                      | "mcp-bridge",
                                   )
                                 }
                               >
@@ -952,7 +986,9 @@ export function AppSettingsView() {
                 ? "GitHub"
                 : authDialogConnector === "asana"
                   ? "Asana"
-                  : "Email 邮箱"}
+                  : authDialogConnector === "mcp-bridge"
+                    ? "MCP Server"
+                    : "Email 邮箱"}
             </DialogTitle>
             <DialogDescription>
               凭据仅加密存放在本机系统钥匙串中，不会以明文写入数据库。
@@ -1004,6 +1040,95 @@ export function AppSettingsView() {
                   className="font-mono text-xs"
                 />
               </div>
+            )}
+
+            {authDialogConnector === "mcp-bridge" && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="mcp-name" className="text-xs">
+                    服务名称
+                  </Label>
+                  <Input
+                    id="mcp-name"
+                    value={mcpName}
+                    onChange={(e) => setMcpName(e.target.value)}
+                    placeholder="例如：公司工单 MCP / Linear"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="mcp-transport" className="text-xs">
+                    传输协议
+                  </Label>
+                  <NativeSelect
+                    id="mcp-transport"
+                    value={mcpTransport}
+                    onChange={(e) =>
+                      setMcpTransport(e.target.value as "stdio" | "http")
+                    }
+                    className="w-full"
+                  >
+                    <NativeSelectOption value="stdio">
+                      标准本地进程（stdio）
+                    </NativeSelectOption>
+                    <NativeSelectOption value="http">
+                      远程 Streamable HTTP
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </div>
+                {mcpTransport === "stdio" ? (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mcp-cmd" className="text-xs">
+                        启动命令（command）
+                      </Label>
+                      <Input
+                        id="mcp-cmd"
+                        value={mcpCommand}
+                        onChange={(e) => setMcpCommand(e.target.value)}
+                        placeholder="npx 或 node"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mcp-args" className="text-xs">
+                        启动参数（空格分隔或 JSON 数组）
+                      </Label>
+                      <Input
+                        id="mcp-args"
+                        value={mcpArgs}
+                        onChange={(e) => setMcpArgs(e.target.value)}
+                        placeholder="-y @modelcontextprotocol/server-filesystem /tmp"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mcp-url" className="text-xs">
+                      MCP Server URL
+                    </Label>
+                    <Input
+                      id="mcp-url"
+                      value={mcpUrl}
+                      onChange={(e) => setMcpUrl(e.target.value)}
+                      placeholder="https://mcp.example.com/mcp"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="mcp-ro" className="text-xs">
+                    只读工具白名单（可选，逗号分隔；其余一律走待拍板确认卡片）
+                  </Label>
+                  <Input
+                    id="mcp-ro"
+                    value={mcpReadOnlyTools}
+                    onChange={(e) => setMcpReadOnlyTools(e.target.value)}
+                    placeholder="get_status, list_projects"
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </>
             )}
 
             {authDialogConnector === "email" && (

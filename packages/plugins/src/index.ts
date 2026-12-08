@@ -2,6 +2,7 @@ export { builtinConnectors } from "./builtins.js";
 export { asanaConnector } from "./connectors/asana.js";
 export { EMAIL_PROVIDER_PRESETS, emailConnector } from "./connectors/email.js";
 export { githubConnector } from "./connectors/github.js";
+export { mcpBridgeConnector } from "./connectors/mcp-bridge.js";
 export {
   getWhatsAppWorkerEntryPath,
   registerWhatsAppRuntimeBridge,

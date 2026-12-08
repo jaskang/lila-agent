@@ -2,6 +2,7 @@ import type { AuthMode, ConnectorDefinition, IngestMode } from "@lila/protocol";
 import { asanaConnector } from "./connectors/asana.js";
 import { emailConnector } from "./connectors/email.js";
 import { githubConnector } from "./connectors/github.js";
+import { mcpBridgeConnector } from "./connectors/mcp-bridge.js";
 import { whatsappConnector } from "./connectors/whatsapp.js";
 
 function createPlannedConnector(spec: {
@@ -41,11 +42,5 @@ export const builtinConnectors: ConnectorDefinition[] = [
   asanaConnector,
   emailConnector,
   whatsappConnector,
-  createPlannedConnector({
-    id: "mcp-bridge",
-    displayName: "MCP 桥接",
-    description: "接入社区或企业内部标准 MCP Server，复用同一套 Scope 与写操作确认网关。",
-    authMode: "credentials",
-    ingestMode: "none",
-  }),
+  mcpBridgeConnector,
 ];
