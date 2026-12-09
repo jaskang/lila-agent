@@ -2,13 +2,15 @@ import type { ConnectorAccountView } from "@lila/protocol";
 import {
   AlertCircleIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CopyIcon,
   ExternalLinkIcon,
   GlobeIcon,
   KeyRoundIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PasswordInput } from "@/components/overlays/password-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,19 @@ import { useWorkspaceStore } from "@/store/workspace-store";
 
 export type AuthDialogConnectorId = "github" | "asana" | "email" | "mcp-bridge";
 
+export function getConnectorAuthTitle(connectorId: AuthDialogConnectorId): string {
+  switch (connectorId) {
+    case "github":
+      return "授权连接 GitHub";
+    case "asana":
+      return "授权连接 Asana";
+    case "mcp-bridge":
+      return "授权连接 MCP Server";
+    case "email":
+      return "授权连接 Email 邮箱";
+  }
+}
+
 const MCP_QUICK_PRESETS = [
   {
     id: "asana-mcp",
@@ -53,13 +68,15 @@ const MCP_QUICK_PRESETS = [
 
 const DEFAULT_ASANA_CALLBACK = "http://localhost:3334/oauth/callback";
 
-export function ConnectorAuthDialog({
+export function ConnectorAuthForm({
   connectorId,
-  onClose,
+  layout = "dialog",
+  onCancel,
   onConnected,
 }: {
-  connectorId: AuthDialogConnectorId | null;
-  onClose: () => void;
+  connectorId: AuthDialogConnectorId;
+  layout?: "dialog" | "page";
+  onCancel: () => void;
   onConnected?: (account: ConnectorAccountView) => void;
 }) {
   const startConnectorAuth = useWorkspaceStore((s) => s.startConnectorAuth);
@@ -100,10 +117,15 @@ export function ConnectorAuthDialog({
   const [mcpReadOnlyTools, setMcpReadOnlyTools] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
-    if (!connectorId) return;
+    submittingRef.current = submitting;
+  }, [submitting]);
+
+  useEffect(() => {
     setGithubMode("gh_cli");
     setAsanaMode("oauth_pkce");
     setMcpMode("oauth");
@@ -125,8 +147,17 @@ export function ConnectorAuthDialog({
     setMcpArgs("");
     setMcpReadOnlyTools("");
     setSubmitting(false);
+    setShowAdvanced(false);
     clearConnectorAuthProgress();
-  }, [connectorId, clearConnectorAuthProgress]);
+
+    return () => {
+      if (submittingRef.current) {
+        void cancelConnectorAuth(connectorId);
+      } else {
+        clearConnectorAuthProgress();
+      }
+    };
+  }, [connectorId, cancelConnectorAuth, clearConnectorAuthProgress]);
 
   const supportsEmailOAuth =
     emailPreset === "outlook" || emailPreset === "gmail";
@@ -305,84 +336,33 @@ export function ConnectorAuthDialog({
     setSubmitting(false);
     if (account) {
       onConnected?.(account);
-      onClose();
+      onCancel();
     }
   };
 
   const handleCancelAndClose = () => {
-    if (submitting && connectorId) {
+    if (submitting) {
       void cancelConnectorAuth(connectorId);
       setSubmitting(false);
     } else {
       clearConnectorAuthProgress();
     }
-    onClose();
+    onCancel();
   };
 
-  return (
-    <Dialog
-      open={connectorId !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          handleCancelAndClose();
-        }
-      }}
-    >
-      <DialogContent className="sm:max-w-[480px]">
-        <DialogHeader>
-          <DialogTitle>
-            授权连接{" "}
-            {connectorId === "github"
-              ? "GitHub"
-              : connectorId === "asana"
-                ? "Asana"
-                : connectorId === "mcp-bridge"
-                  ? "MCP Server"
-                  : "Email 邮箱"}
-          </DialogTitle>
-          <DialogDescription>
-            支持浏览器 OAuth 一键授权或本机登录态导入，凭据仅加密保存在系统钥匙串中。
-          </DialogDescription>
-        </DialogHeader>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSubmit();
-          }}
-          className="flex flex-col gap-3.5 py-1"
-        >
+  const fields = (
+    <>
           {connectorId === "github" && (
             <>
-              <Tabs
-                value={githubMode}
-                onValueChange={(v) =>
-                  setGithubMode(v as "gh_cli" | "device_flow" | "pat")
-                }
-              >
-                <TabsList className="w-full">
-                  <TabsTrigger value="gh_cli" className="text-xs">
-                    本机 gh 秒连
-                  </TabsTrigger>
-                  <TabsTrigger value="device_flow" className="text-xs">
-                    浏览器授权
-                  </TabsTrigger>
-                  <TabsTrigger value="pat" className="text-xs">
-                    手动 Token
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-
               {githubMode === "gh_cli" && (
                 <div className="flex items-start gap-2.5 rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
                   <TerminalIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
                   <div className="flex flex-col gap-1">
-                    <span className="font-medium text-foreground">
-                      免配置直接复用本机 GitHub CLI 登录态
+                    <span className="text-sm font-medium text-foreground">
+                      推荐：直接复用本机已登录的 GitHub 账号
                     </span>
                     <span>
-                      点击下方按钮会自动通过 <code className="font-mono">gh auth token</code>{" "}
-                      导入当前已登录的 GitHub 账号并加密写入钥匙串，无需手动创建 PAT。
+                      点击下方按钮自动导入当前本机已登录的 GitHub 凭证并加密写入钥匙串，无需手动创建密钥。
                     </span>
                   </div>
                 </div>
@@ -390,21 +370,21 @@ export function ConnectorAuthDialog({
 
               {githubMode === "device_flow" && (
                 <div className="flex flex-col gap-2.5">
+                  <p className="rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
+                    点击下方按钮会自动打开 GitHub 官方授权页，输入弹窗中显示的 8 位授权码并点击同意即可完成连接。
+                  </p>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="gh-client-id" className="text-xs">
-                      GitHub OAuth App Client ID（无需 Client Secret）
+                      自定义 OAuth App Client ID（可选）
                     </Label>
                     <Input
                       id="gh-client-id"
                       value={oauthClientId}
                       onChange={(e) => setOauthClientId(e.target.value)}
-                      placeholder="Ov23li...（已配环境变量 LILA_GITHUB_CLIENT_ID 可留空）"
+                      placeholder="留空则使用默认配置"
                       className="font-mono text-xs"
                     />
                   </div>
-                  <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                    点击下方按钮会自动打开 GitHub 官方授权页，输入弹窗中显示的 8 位授权码并点击同意即可完成连接。
-                  </p>
                 </div>
               )}
 
@@ -424,7 +404,7 @@ export function ConnectorAuthDialog({
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="gh-base" className="text-xs">
-                      API Base URL（可选，默认官方 GitHub）
+                      API 地址（可选，默认官方 GitHub）
                     </Label>
                     <Input
                       id="gh-base"
@@ -436,98 +416,163 @@ export function ConnectorAuthDialog({
                   </div>
                 </div>
               )}
+
+              <div className="flex flex-col gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showAdvanced ? (
+                    <ChevronDownIcon className="size-3.5" />
+                  ) : (
+                    <ChevronRightIcon className="size-3.5" />
+                  )}
+                  <span>其他连接方式 / 高级设置</span>
+                </button>
+                {showAdvanced && (
+                  <Tabs
+                    value={githubMode}
+                    onValueChange={(v) =>
+                      setGithubMode(v as "gh_cli" | "device_flow" | "pat")
+                    }
+                  >
+                    <TabsList className="w-full">
+                      <TabsTrigger value="gh_cli" className="text-xs">
+                        本机导入（推荐）
+                      </TabsTrigger>
+                      <TabsTrigger value="device_flow" className="text-xs">
+                        浏览器授权
+                      </TabsTrigger>
+                      <TabsTrigger value="pat" className="text-xs">
+                        手动 Token
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                )}
+              </div>
             </>
           )}
 
           {connectorId === "asana" && (
             <>
-              <Tabs
-                value={asanaMode}
-                onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
-              >
-                <TabsList className="w-full">
-                  <TabsTrigger value="oauth_pkce" className="text-xs">
-                    浏览器一键授权（OAuth）
-                  </TabsTrigger>
-                  <TabsTrigger value="pat" className="text-xs">
-                    Personal Access Token
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-
               {asanaMode === "oauth_pkce" ? (
                 <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="asana-client-id" className="text-xs">
-                      Asana OAuth Client ID
-                    </Label>
-                    <Input
-                      id="asana-client-id"
-                      value={oauthClientId}
-                      onChange={(e) => setOauthClientId(e.target.value)}
-                      placeholder="1220007148592362（已配环境变量 LILA_ASANA_CLIENT_ID 可留空）"
-                      className="font-mono text-xs"
-                    />
+                  <div className="rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
+                    点击下方按钮将在系统浏览器中打开 Asana 官方授权页，登录并同意后即可自动完成连接。
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="asana-client-secret" className="text-xs">
-                      Client Secret（原生应用勾选 PKCE 时可留空）
-                    </Label>
-                    <PasswordInput
-                      id="asana-client-secret"
-                      value={oauthClientSecret}
-                      onChange={(e) => setOauthClientSecret(e.target.value)}
-                      placeholder="在 Asana 控制台勾选「原生或命令行应用程序」即可留空"
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label htmlFor="asana-callback" className="text-xs">
-                        本地回调 URL（需添加到 Asana 重定向 URL）
-                      </Label>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="h-6 gap-1 px-1.5 text-[11px]"
-                        onClick={() =>
-                          copyValue("asana-cb", asanaRedirectUri, "回调 URL")
-                        }
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showAdvanced ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span>其他方式 / 自定义 OAuth 参数</span>
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="flex flex-col gap-3 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
+                      <Tabs
+                        value={asanaMode}
+                        onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
                       >
-                        {copiedKey === "asana-cb" ? (
-                          <CheckIcon className="size-3" />
-                        ) : (
-                          <CopyIcon className="size-3" />
-                        )}
-                        <span>复制</span>
-                      </Button>
+                        <TabsList className="w-full">
+                          <TabsTrigger value="oauth_pkce" className="text-xs">
+                            浏览器授权（推荐）
+                          </TabsTrigger>
+                          <TabsTrigger value="pat" className="text-xs">
+                            手动 Token
+                          </TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="asana-client-id" className="text-xs">
+                          自定义 OAuth Client ID（可选）
+                        </Label>
+                        <Input
+                          id="asana-client-id"
+                          value={oauthClientId}
+                          onChange={(e) => setOauthClientId(e.target.value)}
+                          placeholder="留空则使用默认配置"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="asana-client-secret" className="text-xs">
+                          Client Secret（可选）
+                        </Label>
+                        <PasswordInput
+                          id="asana-client-secret"
+                          value={oauthClientSecret}
+                          onChange={(e) => setOauthClientSecret(e.target.value)}
+                          placeholder="原生应用可留空"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor="asana-callback" className="text-xs">
+                            本地回调地址
+                          </Label>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2 text-xs"
+                            onClick={() =>
+                              copyValue("asana-cb", asanaRedirectUri, "回调地址")
+                            }
+                          >
+                            {copiedKey === "asana-cb" ? (
+                              <CheckIcon className="size-3.5" />
+                            ) : (
+                              <CopyIcon className="size-3.5" />
+                            )}
+                            <span>复制</span>
+                          </Button>
+                        </div>
+                        <Input
+                          id="asana-callback"
+                          value={asanaRedirectUri}
+                          onChange={(e) => setAsanaRedirectUri(e.target.value)}
+                          className="font-mono text-xs"
+                        />
+                      </div>
                     </div>
-                    <Input
-                      id="asana-callback"
-                      value={asanaRedirectUri}
-                      onChange={(e) => setAsanaRedirectUri(e.target.value)}
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                    提示：如果不想配置 OAuth App，也可以直接到「MCP 桥接」选择
-                    <strong className="font-medium text-foreground"> Asana 官方 MCP</strong>
-                    ，免 Client ID 直接浏览器一键授权。
-                  </p>
+                  )}
                 </div>
               ) : (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="asana-pat" className="text-xs">
-                    Asana Personal Access Token
-                  </Label>
-                  <PasswordInput
-                    id="asana-pat"
-                    value={authToken}
-                    onChange={(e) => setAuthToken(e.target.value)}
-                    placeholder="2/1234567890..."
-                    className="font-mono text-xs"
-                  />
+                <div className="flex flex-col gap-3">
+                  <Tabs
+                    value={asanaMode}
+                    onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
+                  >
+                    <TabsList className="w-full">
+                      <TabsTrigger value="oauth_pkce" className="text-xs">
+                        浏览器授权（推荐）
+                      </TabsTrigger>
+                      <TabsTrigger value="pat" className="text-xs">
+                        手动 Token
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="asana-pat" className="text-xs">
+                      Asana Personal Access Token
+                    </Label>
+                    <PasswordInput
+                      id="asana-pat"
+                      value={authToken}
+                      onChange={(e) => setAuthToken(e.target.value)}
+                      placeholder="2/1234567890..."
+                      className="font-mono text-xs"
+                    />
+                  </div>
                 </div>
               )}
             </>
@@ -535,29 +580,10 @@ export function ConnectorAuthDialog({
 
           {connectorId === "mcp-bridge" && (
             <>
-              <Tabs
-                value={mcpMode}
-                onValueChange={(v) =>
-                  setMcpMode(v as "oauth" | "http" | "stdio")
-                }
-              >
-                <TabsList className="w-full">
-                  <TabsTrigger value="oauth" className="text-xs">
-                    远程 OAuth 2.1
-                  </TabsTrigger>
-                  <TabsTrigger value="http" className="text-xs">
-                    远程 HTTP
-                  </TabsTrigger>
-                  <TabsTrigger value="stdio" className="text-xs">
-                    本地进程 (stdio)
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-
               {mcpMode === "oauth" && (
                 <div className="flex flex-col gap-2">
-                  <div className="text-[11.5px] font-medium text-muted-foreground">
-                    快捷选择官方远程 MCP（零配置，浏览器点同意即连）
+                  <div className="text-xs font-medium text-muted-foreground">
+                    一键连接常用官方工具（浏览器点同意即连）
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {MCP_QUICK_PRESETS.map((preset) => {
@@ -566,15 +592,15 @@ export function ConnectorAuthDialog({
                         <Button
                           key={preset.id}
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant={active ? "default" : "outline"}
-                          className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                          className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
                           onClick={() => {
                             setMcpName(preset.name);
                             setMcpUrl(preset.url);
                           }}
                         >
-                          <GlobeIcon className="size-3" />
+                          <GlobeIcon className="size-3.5" />
                           <span>{preset.name}</span>
                         </Button>
                       );
@@ -585,13 +611,13 @@ export function ConnectorAuthDialog({
 
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="mcp-name" className="text-xs">
-                  服务名称
+                  工具名称
                 </Label>
                 <Input
                   id="mcp-name"
                   value={mcpName}
                   onChange={(e) => setMcpName(e.target.value)}
-                  placeholder="例如：Asana 官方 MCP / Linear / 公司工单"
+                  placeholder="例如：Asana / Linear / Notion"
                 />
               </div>
 
@@ -599,7 +625,7 @@ export function ConnectorAuthDialog({
                 <>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="mcp-cmd" className="text-xs">
-                      启动命令（command）
+                      启动命令
                     </Label>
                     <Input
                       id="mcp-cmd"
@@ -611,7 +637,7 @@ export function ConnectorAuthDialog({
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="mcp-args" className="text-xs">
-                      启动参数（空格分隔或 JSON 数组）
+                      启动参数
                     </Label>
                     <Input
                       id="mcp-args"
@@ -626,7 +652,7 @@ export function ConnectorAuthDialog({
                 <>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="mcp-url" className="text-xs">
-                      MCP Server URL
+                      服务地址（URL）
                     </Label>
                     <Input
                       id="mcp-url"
@@ -639,13 +665,13 @@ export function ConnectorAuthDialog({
                   {mcpMode === "http" && (
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="mcp-token" className="text-xs">
-                        Bearer Token（可选，无鉴权可留空）
+                        访问令牌（Bearer Token，可选）
                       </Label>
                       <PasswordInput
                         id="mcp-token"
                         value={mcpBearerToken}
                         onChange={(e) => setMcpBearerToken(e.target.value)}
-                        placeholder="自动作为 Authorization: Bearer ... 发送"
+                        placeholder="无鉴权可留空"
                         className="font-mono text-xs"
                       />
                     </div>
@@ -653,17 +679,55 @@ export function ConnectorAuthDialog({
                 </>
               )}
 
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="mcp-ro" className="text-xs">
-                  只读工具白名单（可选，逗号分隔；其余一律走待拍板确认卡片）
-                </Label>
-                <Input
-                  id="mcp-ro"
-                  value={mcpReadOnlyTools}
-                  onChange={(e) => setMcpReadOnlyTools(e.target.value)}
-                  placeholder="get_status, list_projects"
-                  className="font-mono text-xs"
-                />
+              <div className="flex flex-col gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showAdvanced ? (
+                    <ChevronDownIcon className="size-3.5" />
+                  ) : (
+                    <ChevronRightIcon className="size-3.5" />
+                  )}
+                  <span>其他连接方式 / 高级设置</span>
+                </button>
+
+                {showAdvanced && (
+                  <div className="flex flex-col gap-3 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
+                    <Tabs
+                      value={mcpMode}
+                      onValueChange={(v) =>
+                        setMcpMode(v as "oauth" | "http" | "stdio")
+                      }
+                    >
+                      <TabsList className="w-full">
+                        <TabsTrigger value="oauth" className="text-xs">
+                          浏览器授权（推荐）
+                        </TabsTrigger>
+                        <TabsTrigger value="http" className="text-xs">
+                          自定义 HTTP
+                        </TabsTrigger>
+                        <TabsTrigger value="stdio" className="text-xs">
+                          本机命令服务
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mcp-ro" className="text-xs">
+                        免确认只读工具白名单（可选，逗号分隔）
+                      </Label>
+                      <Input
+                        id="mcp-ro"
+                        value={mcpReadOnlyTools}
+                        onChange={(e) => setMcpReadOnlyTools(e.target.value)}
+                        placeholder="get_status, list_projects"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -672,7 +736,7 @@ export function ConnectorAuthDialog({
             <>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="email-preset" className="text-xs">
-                  邮箱服务商预设
+                  选择你的邮箱服务商
                 </Label>
                 <NativeSelect
                   id="email-preset"
@@ -681,67 +745,31 @@ export function ConnectorAuthDialog({
                   className="w-full"
                 >
                   <NativeSelectOption value="outlook">
-                    Outlook / Office 365（支持浏览器 OAuth）
+                    Outlook / Office 365（推荐浏览器授权）
                   </NativeSelectOption>
                   <NativeSelectOption value="gmail">
-                    Gmail（支持浏览器 OAuth）
+                    Gmail（推荐浏览器授权）
                   </NativeSelectOption>
                   <NativeSelectOption value="qq_exmail">
-                    腾讯企业邮 (imap.exmail.qq.com)
+                    腾讯企业邮
                   </NativeSelectOption>
                   <NativeSelectOption value="aliyun">
-                    阿里企业邮 (imap.qiye.aliyun.com)
+                    阿里企业邮
                   </NativeSelectOption>
                   <NativeSelectOption value="netease">
-                    网易邮箱 (imap.163.com)
+                    网易邮箱 (163 / 126)
                   </NativeSelectOption>
                   <NativeSelectOption value="custom">
-                    自定义 IMAP / SMTP
+                    其他邮箱（自定义服务器）
                   </NativeSelectOption>
                 </NativeSelect>
               </div>
 
-              {supportsEmailOAuth && (
-                <Tabs
-                  value={effectiveEmailMode}
-                  onValueChange={(v) =>
-                    setEmailMode(v as "oauth_pkce" | "password")
-                  }
-                >
-                  <TabsList className="w-full">
-                    <TabsTrigger value="oauth_pkce" className="text-xs">
-                      浏览器 OAuth 登录
-                    </TabsTrigger>
-                    <TabsTrigger value="password" className="text-xs">
-                      应用专用密码
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              )}
-
               {effectiveEmailMode === "oauth_pkce" ? (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="email-client-id" className="text-xs">
-                      {emailPreset === "gmail"
-                        ? "Google OAuth Desktop Client ID"
-                        : "Microsoft Entra OAuth Client ID"}
-                    </Label>
-                    <Input
-                      id="email-client-id"
-                      value={oauthClientId}
-                      onChange={(e) => setOauthClientId(e.target.value)}
-                      placeholder={
-                        emailPreset === "gmail"
-                          ? "已配环境变量 LILA_GOOGLE_CLIENT_ID 可留空"
-                          : "已配环境变量 LILA_MICROSOFT_CLIENT_ID 可留空"
-                      }
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
                     <Label htmlFor="email-oauth-user" className="text-xs">
-                      邮箱账号（可选，授权后自动识别）
+                      邮箱地址（可选，授权后自动识别）
                     </Label>
                     <Input
                       id="email-oauth-user"
@@ -750,9 +778,73 @@ export function ConnectorAuthDialog({
                       placeholder="you@company.com"
                     />
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showAdvanced ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span>其他登录方式 / 高级参数</span>
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="flex flex-col gap-3 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
+                      {supportsEmailOAuth && (
+                        <Tabs
+                          value={effectiveEmailMode}
+                          onValueChange={(v) =>
+                            setEmailMode(v as "oauth_pkce" | "password")
+                          }
+                        >
+                          <TabsList className="w-full">
+                            <TabsTrigger value="oauth_pkce" className="text-xs">
+                              浏览器授权（推荐）
+                            </TabsTrigger>
+                            <TabsTrigger value="password" className="text-xs">
+                              应用专用密码
+                            </TabsTrigger>
+                          </TabsList>
+                        </Tabs>
+                      )}
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="email-client-id" className="text-xs">
+                          自定义 OAuth Client ID（可选）
+                        </Label>
+                        <Input
+                          id="email-client-id"
+                          value={oauthClientId}
+                          onChange={(e) => setOauthClientId(e.target.value)}
+                          placeholder="留空则使用默认配置"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
+                  {supportsEmailOAuth && (
+                    <Tabs
+                      value={effectiveEmailMode}
+                      onValueChange={(v) =>
+                        setEmailMode(v as "oauth_pkce" | "password")
+                      }
+                    >
+                      <TabsList className="w-full">
+                        <TabsTrigger value="oauth_pkce" className="text-xs">
+                          浏览器授权（推荐）
+                        </TabsTrigger>
+                        <TabsTrigger value="password" className="text-xs">
+                          应用专用密码
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+                  )}
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="email-user" className="text-xs">
                       邮箱账号
@@ -780,7 +872,7 @@ export function ConnectorAuthDialog({
                     <div className="grid grid-cols-2 gap-2">
                       <div className="flex flex-col gap-1.5">
                         <Label htmlFor="email-imap" className="text-xs">
-                          IMAP 主机
+                          收件服务器（IMAP）
                         </Label>
                         <Input
                           id="email-imap"
@@ -792,7 +884,7 @@ export function ConnectorAuthDialog({
                       </div>
                       <div className="flex flex-col gap-1.5">
                         <Label htmlFor="email-smtp" className="text-xs">
-                          SMTP 主机
+                          发件服务器（SMTP）
                         </Label>
                         <Input
                           id="email-smtp"
@@ -860,7 +952,7 @@ export function ConnectorAuthDialog({
                   <div className="flex items-center justify-between gap-2">
                     <Badge
                       variant="secondary"
-                      className="h-5 rounded-md bg-background px-2 text-[11px] font-normal text-muted-foreground"
+                      className="h-5 rounded-md bg-background px-2 text-xs font-normal text-muted-foreground"
                     >
                       已自动唤起系统浏览器
                     </Badge>
@@ -878,31 +970,110 @@ export function ConnectorAuthDialog({
                 )}
               </div>
             ))}
-        <DialogFooter className="pt-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleCancelAndClose}
-          >
-            {submitting ? "取消授权" : "取消"}
-          </Button>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={submitting || !canSubmit}
-          >
-            {submitting ? (
-              <>
-                <Spinner className="mr-1.5 size-3.5" />
-                <span>等待授权完成…</span>
-              </>
-            ) : (
-              getPrimaryLabel()
-            )}
-          </Button>
-        </DialogFooter>
-        </form>
+    </>
+  );
+
+  const actionButtons = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={handleCancelAndClose}
+      >
+        {submitting ? "取消授权" : "取消"}
+      </Button>
+      <Button
+        type="submit"
+        size="sm"
+        disabled={submitting || !canSubmit}
+      >
+        {submitting ? (
+          <>
+            <Spinner className="mr-1.5 size-3.5" />
+            <span>等待授权完成…</span>
+          </>
+        ) : (
+          getPrimaryLabel()
+        )}
+      </Button>
+    </>
+  );
+
+  if (layout === "page") {
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSubmit();
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex max-w-[520px] flex-col gap-3.5">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              支持浏览器 OAuth 一键授权或本机登录态导入，凭据仅加密保存在系统钥匙串中。
+            </p>
+            {fields}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface/60 px-6 py-3">
+          {actionButtons}
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void handleSubmit();
+      }}
+      className="flex flex-col gap-3.5 py-1"
+    >
+      {fields}
+      <DialogFooter className="pt-1">{actionButtons}</DialogFooter>
+    </form>
+  );
+}
+
+export function ConnectorAuthDialog({
+  connectorId,
+  onClose,
+  onConnected,
+}: {
+  connectorId: AuthDialogConnectorId | null;
+  onClose: () => void;
+  onConnected?: (account: ConnectorAccountView) => void;
+}) {
+  return (
+    <Dialog
+      open={connectorId !== null}
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle>
+            {connectorId ? getConnectorAuthTitle(connectorId) : "授权连接"}
+          </DialogTitle>
+          <DialogDescription>
+            支持浏览器 OAuth 一键授权或本机登录态导入，凭据仅加密保存在系统钥匙串中。
+          </DialogDescription>
+        </DialogHeader>
+
+        {connectorId && (
+          <ConnectorAuthForm
+            connectorId={connectorId}
+            layout="dialog"
+            onCancel={onClose}
+            onConnected={onConnected}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

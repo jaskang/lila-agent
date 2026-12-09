@@ -1,7 +1,9 @@
+import { ExternalLinkIcon, ImageIcon } from "lucide-react";
 import {
   Children,
   isValidElement,
   memo,
+  useState,
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
@@ -57,6 +59,101 @@ function isSafeHref(href: string | undefined): href is string {
   }
 }
 
+function openExternalLink(url: string) {
+  if (window.lila?.openExternal) {
+    void window.lila.openExternal(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+/**
+ * Safely converts standalone HTML `<img ... src="https://..." />` tags (commonly produced by GitHub
+ * drag-and-drop uploads) into standard Markdown image syntax while skipping fenced/inline code.
+ */
+function preprocessMarkdownHtmlImages(raw: string): string {
+  if (!raw.includes("<img")) return raw;
+  const segments = raw.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      return seg.replace(/<img\b([^>]*?)\/?>/gi, (full, attrs: string) => {
+        const srcMatch =
+          /\bsrc\s*=\s*"([^"]+)"/i.exec(attrs) ??
+          /\bsrc\s*=\s*'([^']+)'/i.exec(attrs);
+        const src = srcMatch?.[1]?.trim();
+        if (!src || !isSafeHref(src)) return full;
+        const altMatch =
+          /\balt\s*=\s*"([^"]*)"/i.exec(attrs) ??
+          /\balt\s*=\s*'([^']*)'/i.exec(attrs);
+        const alt = (altMatch?.[1] ?? "image").replace(/[[\]]/g, "").trim() || "image";
+        return `\n\n![${alt}](${src})\n\n`;
+      });
+    })
+    .join("");
+}
+
+function MarkdownImage({
+  src,
+  alt,
+}: {
+  src?: string;
+  alt?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (!isSafeHref(src)) {
+    return null;
+  }
+
+  if (failed) {
+    return (
+      <button
+        type="button"
+        onClick={() => openExternalLink(src)}
+        className="my-1.5 flex w-fit max-w-full items-center gap-2.5 rounded-xl bg-surface px-3.5 py-2.5 text-left text-xs text-muted-foreground ring-1 ring-border transition-colors hover:bg-muted/70 hover:text-foreground"
+      >
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
+          <ImageIcon className="size-4" />
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate font-medium text-foreground">
+            {alt && alt !== "image" ? alt : "附件图片（需在浏览器中查看）"}
+          </span>
+          <span className="inline-flex items-center gap-1 text-info-foreground">
+            <span>点击在浏览器打开原图</span>
+            <ExternalLinkIcon className="size-3" />
+          </span>
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => {
+        if (window.lila?.openExternal) {
+          e.preventDefault();
+          void window.lila.openExternal(src);
+        }
+      }}
+      title="点击在浏览器查看原图"
+      className="my-1.5 inline-block max-w-full overflow-hidden rounded-xl border border-border bg-surface transition-opacity hover:opacity-95"
+    >
+      <img
+        src={src}
+        alt={alt || "image"}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="block max-h-[380px] max-w-full object-contain"
+      />
+    </a>
+  );
+}
+
 function MarkdownCodeBlock({
   code,
   language,
@@ -71,7 +168,7 @@ function MarkdownCodeBlock({
     <CodeBlock size="sm" className="my-1 bg-background">
       {language ? (
         <CodeBlockHeader className="bg-surface px-3 py-1.5">
-          <CodeBlockTitle className="font-mono text-[11.5px] font-normal text-muted-foreground">
+          <CodeBlockTitle className="font-mono text-xs font-normal text-muted-foreground">
             {language}
           </CodeBlockTitle>
           <CodeBlockActions className="static m-0 opacity-100">
@@ -99,7 +196,7 @@ const MARKDOWN_COMPONENTS: Components = {
     </h1>
   ),
   h2: ({ children }) => (
-    <h2 className="mt-2 text-[15px] font-semibold tracking-tight text-foreground first:mt-0">
+    <h2 className="mt-2 text-base font-semibold tracking-tight text-foreground first:mt-0">
       {children}
     </h2>
   ),
@@ -137,7 +234,7 @@ const MARKDOWN_COMPONENTS: Components = {
     </li>
   ),
   blockquote: ({ children }) => (
-    <blockquote className="rounded-r-md border-l-2 border-border bg-surface/70 py-1.5 pr-3 pl-3 text-[13.5px] text-muted-foreground [&>p]:m-0">
+    <blockquote className="rounded-r-md border-l-2 border-border bg-surface/70 py-1.5 pr-3 pl-3 text-sm text-muted-foreground [&>p]:m-0">
       {children}
     </blockquote>
   ),
@@ -151,12 +248,19 @@ const MARKDOWN_COMPONENTS: Components = {
         href={href}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={(e) => {
+          if (window.lila?.openExternal) {
+            e.preventDefault();
+            void window.lila.openExternal(href);
+          }
+        }}
         className="font-medium text-info-foreground underline decoration-info-foreground/35 underline-offset-3 transition-colors hover:decoration-info-foreground"
       >
         {children}
       </a>
     );
   },
+  img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
   code: ({ className, children, ...props }) => (
     <code
       className={cn(
@@ -187,7 +291,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
   table: ({ children }) => (
     <div className="my-1 overflow-hidden rounded-lg border border-border bg-background">
-      <Table className="text-[13px]">{children}</Table>
+      <Table className="text-sm">{children}</Table>
     </div>
   ),
   thead: ({ children }) => (
@@ -235,6 +339,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   content: string;
   className?: string;
 }) {
+  const normalized = preprocessMarkdownHtmlImages(content);
   return (
     <div
       className={cn(
@@ -246,7 +351,7 @@ export const MarkdownContent = memo(function MarkdownContent({
         remarkPlugins={REMARK_PLUGINS}
         components={MARKDOWN_COMPONENTS}
       >
-        {content}
+        {normalized}
       </ReactMarkdown>
     </div>
   );

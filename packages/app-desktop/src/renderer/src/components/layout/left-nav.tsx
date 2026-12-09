@@ -44,7 +44,7 @@ export function LeftNav() {
     },
     {
       id: "feed",
-      label: "动态与简报",
+      label: "外部动态",
       icon: RssIcon,
       count: unreadEventsCount > 0 ? unreadEventsCount : undefined,
       badgeTone: "muted",
@@ -52,14 +52,14 @@ export function LeftNav() {
     },
     {
       id: "memories",
-      label: "空间记忆",
+      label: "记忆",
       icon: BookOpenIcon,
       count: space.memories.length > 0 ? space.memories.length : undefined,
       badgeTone: "muted",
     },
     {
       id: "scopes",
-      label: "数据源",
+      label: "连接",
       icon: PlugIcon,
       count: enabledScopesCount > 0 ? enabledScopesCount : undefined,
       badgeTone: "muted",
@@ -79,7 +79,7 @@ export function LeftNav() {
               title={item.label}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "lila-nav-btn relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors active:scale-[0.98]",
+                "lila-nav-btn relative flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors active:scale-[0.98]",
                 active
                   ? "bg-accent font-medium text-accent-foreground"
                   : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
@@ -88,16 +88,16 @@ export function LeftNav() {
           }
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Icon className="size-3.5 shrink-0" />
+            <Icon className="size-4 shrink-0" />
             <span className="lila-nav-hide-rail truncate">{item.label}</span>
           </span>
           {item.count !== undefined &&
             (item.badgeTone === "warning" ? (
-              <span className="lila-nav-hide-rail inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-md bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground tabular-nums">
+              <span className="lila-nav-hide-rail inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums">
                 {item.count}
               </span>
             ) : (
-              <span className="lila-nav-hide-rail shrink-0 text-[11.5px] text-muted-foreground/75 tabular-nums">
+              <span className="lila-nav-hide-rail shrink-0 text-xs text-muted-foreground/75 tabular-nums">
                 {item.count}
               </span>
             ))}
@@ -126,7 +126,7 @@ export function LeftNav() {
       className="lila-pane lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150"
     >
       <div className="lila-nav-section flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2.5">
-        <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground">
+        <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
           {space.name}空间
         </div>
         {primaryItems.map(renderNavBtn)}
@@ -146,8 +146,8 @@ export function LeftNav() {
                 <button
                   type="button"
                   onClick={() => openAppSettings("appearance")}
-                  className="lila-nav-btn flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
-                  aria-label="查看本地服务状态"
+                  className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                  aria-label="查看后台服务状态"
                 />
               }
             >
@@ -160,10 +160,10 @@ export function LeftNav() {
               />
               <span className="lila-nav-hide-rail truncate">
                 {coreStatus === "reconnecting"
-                  ? "服务重连中"
+                  ? "后台服务重连中"
                   : coreStatus === "connecting"
-                    ? "服务连接中"
-                    : "预览模式"}
+                    ? "正在连接后台服务"
+                    : "本地预览模式"}
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" className="hidden max-[1120px]:block">

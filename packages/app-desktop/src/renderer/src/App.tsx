@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { ChevronRightIcon } from "lucide-react";
 import { ChatView } from "@/components/chat/chat-view";
+import { StatusDot } from "@/components/icons/brand-icons";
 import { LeftNav } from "@/components/layout/left-nav";
 import { RightPane } from "@/components/layout/right-pane";
 import { TopTitlebar } from "@/components/layout/top-titlebar";
@@ -14,17 +16,17 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
-import { AppSettingsView } from "@/components/views/app-settings-view";
 import { FeedView } from "@/components/views/feed-view";
 import { MemoriesView } from "@/components/views/memories-view";
 import { ScopesView } from "@/components/views/scopes-view";
 import { SpaceSettingsView } from "@/components/views/space-settings-view";
 import { coreClient } from "@/lib/core-client";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/store/workspace-store";
+import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function App() {
   const view = useWorkspaceStore((s) => s.view);
+  const activeSpace = useActiveSpace();
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const rightClosed = useWorkspaceStore((s) => s.rightClosed);
   const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
@@ -39,6 +41,7 @@ export function App() {
   const syncSystemTheme = useWorkspaceStore((s) => s.syncSystemTheme);
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const setAppSettingsOpen = useWorkspaceStore((s) => s.setAppSettingsOpen);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
   const setView = useWorkspaceStore((s) => s.setView);
   const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
@@ -150,7 +153,12 @@ export function App() {
       }
       if (mod && e.key === ",") {
         e.preventDefault();
-        openAppSettings();
+        const state = useWorkspaceStore.getState();
+        if (state.appSettingsOpen) {
+          setAppSettingsOpen(false);
+        } else {
+          openAppSettings();
+        }
         return;
       }
       if (mod && e.key.toLowerCase() === "b") {
@@ -169,7 +177,7 @@ export function App() {
       }
       if (e.key === "Escape") {
         const state = useWorkspaceStore.getState();
-        if (state.activeDialog || state.sheetOpen) return;
+        if (state.activeDialog || state.sheetOpen || state.appSettingsOpen) return;
         const activeSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
         const isStreaming = activeSpace?.messages.some(
           (m) => m.kind === "lead" && m.streaming,
@@ -182,9 +190,20 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortStreaming, openAppSettings, setActiveDialog, setActiveSpace, toggleLeft, workspaceReady]);
+  }, [
+    abortStreaming,
+    openAppSettings,
+    setActiveDialog,
+    setActiveSpace,
+    setAppSettingsOpen,
+    toggleLeft,
+    workspaceReady,
+  ]);
 
   const isSubview = view !== "chat";
+  const pendingInSpace = activeSpace.pendingItems.filter(
+    (p) => p.status === "pending",
+  );
 
   if (!workspaceReady) {
     const unavailable = syncFailed || coreStatus === "standalone";
@@ -253,12 +272,36 @@ export function App() {
         <LeftNav />
 
         <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
+          {isSubview && pendingInSpace.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                jumpToElement(`card-${pendingInSpace[0]!.id}`, {
+                  clearTopic: true,
+                })
+              }
+              className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <StatusDot tone="warning" pulse />
+                <span className="shrink-0 font-medium">
+                  有 {pendingInSpace.length} 项待你拍板
+                </span>
+                <span className="truncate opacity-85">
+                  {pendingInSpace[0]!.shortTitle}
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
+                <span>前往处理</span>
+                <ChevronRightIcon className="size-3.5" />
+              </span>
+            </button>
+          )}
           {view === "chat" && <ChatView />}
           {view === "feed" && <FeedView />}
           {view === "memories" && <MemoriesView />}
           {view === "scopes" && <ScopesView />}
           {view === "space-settings" && <SpaceSettingsView />}
-          {view === "app-settings" && <AppSettingsView />}
         </main>
 
         <RightPane onResizingChange={setResizingRight} />

@@ -23,6 +23,7 @@ export interface DigestItemMeta {
   urgent?: boolean;
   lead?: string;
   text: string;
+  rawUrl?: string;
 }
 
 export interface DigestSectionMeta {
@@ -171,6 +172,7 @@ export class ScheduleService {
         text: ev.title
           ? `${ev.title}：${ev.body.slice(0, 140)}`
           : ev.body.slice(0, 160),
+        rawUrl: ev.rawUrl ?? undefined,
       });
       sectionMap.set(topicKey, section);
     }

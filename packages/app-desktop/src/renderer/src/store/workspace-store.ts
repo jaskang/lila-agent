@@ -11,6 +11,7 @@ import type {
   MessageSummary as CoreMessageSummary,
   ModelProfileKey,
   ModelProviderKind,
+  ModelProviderModelsResult,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
   PendingItem as CorePendingItem,
@@ -38,8 +39,7 @@ export type ViewMode =
   | "feed"
   | "memories"
   | "scopes"
-  | "space-settings"
-  | "app-settings";
+  | "space-settings";
 
 export type SpaceSettingsTab = "team" | "schedules" | "general";
 export type AppSettingsTab = "accounts" | "models" | "appearance";
@@ -70,6 +70,11 @@ export interface SpaceScope {
 
 export interface SpaceEvent {
   id: string;
+  externalId?: string;
+  connectorId?: string;
+  scopeId?: string;
+  eventType?: string;
+  occurredAt?: string;
   source: string;
   icon: ChannelIcon;
   time: string;
@@ -110,6 +115,11 @@ export interface SpaceBot {
   progress: number | null;
 }
 
+export interface ComposerQuote {
+  label: string;
+  snippet: string;
+}
+
 export interface SpaceArtifact {
   id: string;
   topic: string;
@@ -136,6 +146,7 @@ export interface DigestItem {
   code?: string;
   text: string;
   afterCode?: string;
+  rawUrl?: string;
 }
 
 export interface DigestSection {
@@ -223,6 +234,11 @@ export interface PendingItem {
   warning: string;
   status: "pending" | "approved" | "rejected";
   hasDiff?: boolean;
+  connectorId?: string;
+  accountId?: string;
+  accountDisplayName?: string;
+  workspaceDir?: string;
+  createdAt?: string;
 }
 
 export interface SpaceMemory {
@@ -234,7 +250,9 @@ export interface SpaceMemory {
   title: string;
   content: string;
   pinned: boolean;
+  sourceMessageId?: string | null;
   updatedBy?: "ai" | "user";
+  updatedAt?: string;
 }
 
 export interface WorkspaceSpace {
@@ -566,7 +584,9 @@ function mapCoreMemoryToSpaceMemory(m: CoreSpaceMemory): SpaceMemory {
     title: m.title,
     content: m.content,
     pinned: m.pinned,
+    sourceMessageId: m.sourceMessageId,
     updatedBy: m.updatedBy,
+    updatedAt: m.updatedAt,
   };
 }
 
@@ -667,6 +687,11 @@ function mapCoreEventToSpaceEvent(
 ): SpaceEvent {
   return {
     id: ev.id,
+    externalId: ev.externalId,
+    connectorId: ev.connectorId,
+    scopeId: ev.scopeId,
+    eventType: ev.eventType,
+    occurredAt: ev.occurredAt,
     source: connectorIdToLabel(ev.connectorId),
     icon: connectorIdToIcon(ev.connectorId),
     time: formatClockTime(ev.occurredAt),
@@ -712,6 +737,14 @@ function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
     typeof preview.connectorName === "string" ? preview.connectorName : undefined;
   const previewDraft =
     typeof preview.draft === "string" ? preview.draft : undefined;
+  const accountId =
+    typeof preview.accountId === "string" ? preview.accountId : undefined;
+  const accountDisplayName =
+    typeof preview.accountDisplayName === "string"
+      ? preview.accountDisplayName
+      : typeof preview.senderAccount === "string"
+        ? preview.senderAccount
+        : undefined;
 
   const mappedStatus: "pending" | "approved" | "rejected" =
     item.status === "pending"
@@ -744,9 +777,14 @@ function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
     options,
     draft: previewDraft ?? (command ? summary : summary),
     warning: isQuestion
-      ? "回答后任务将自动继续执行"
+      ? "回答后任务将继续；暂不回答将结束等待"
       : warning,
     status: mappedStatus,
+    connectorId,
+    accountId,
+    accountDisplayName,
+    workspaceDir: workspaceDir || undefined,
+    createdAt: item.createdAt,
   };
 }
 
@@ -1160,6 +1198,7 @@ export interface WorkspaceStore {
   dark: boolean;
   view: ViewMode;
   spaceSettingsTab: SpaceSettingsTab;
+  appSettingsOpen: boolean;
   appSettingsTab: AppSettingsTab;
   feedFilter: string;
   activeSpaceId: string;
@@ -1172,9 +1211,11 @@ export interface WorkspaceStore {
   highlightedElementId: string | null;
   sheetOpen: boolean;
   loadingTaskDetail: boolean;
+  taskDetailError: string | null;
   activeDialog: ActiveDialog;
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
+  quoteBySpace: Partial<Record<string, ComposerQuote | null>>;
   queuedMessageBySpace: Partial<Record<string, string>>;
   sendingBySpace: Partial<Record<string, boolean>>;
   resolvingPendingIds: Partial<Record<string, boolean>>;
@@ -1222,6 +1263,7 @@ export interface WorkspaceStore {
   syncSystemTheme: (prefersDark: boolean) => void;
   setView: (view: ViewMode) => void;
   setSpaceSettingsTab: (tab: SpaceSettingsTab) => void;
+  setAppSettingsOpen: (open: boolean) => void;
   setAppSettingsTab: (tab: AppSettingsTab) => void;
   setFeedFilter: (src: string) => void;
   setActiveSpace: (id: string) => void;
@@ -1260,6 +1302,7 @@ export interface WorkspaceStore {
   connectWhatsApp: (resetAuth?: boolean) => Promise<void>;
   disconnectWhatsApp: (accountId: string, logout?: boolean) => Promise<void>;
   deleteConnectorAccount: (accountId: string) => Promise<void>;
+  setWhatsAppContactAlias: (contactId: string, displayName: string) => Promise<boolean>;
   listConnectorAccountScopes: (accountId: string) => Promise<ScopeDescriptor[]>;
   bindExternalScope: (input: {
     accountId: string;
@@ -1283,7 +1326,9 @@ export interface WorkspaceStore {
   updateBotExecutor: (botId: string, executorKind: BotExecutorKind) => void;
   setActiveDialog: (dialog: ActiveDialog) => void;
   setComposerText: (text: string) => void;
-  fillComposer: (text: string) => void;
+  setComposerQuote: (quote: ComposerQuote | null) => void;
+  clearComposerQuote: () => void;
+  fillComposer: (text: string, options?: { mode?: "append" | "replace" }) => void;
   mentionMember: (name: string) => void;
   setEditingMemoryId: (id: string | null) => void;
   setMemorySearch: (q: string) => void;
@@ -1308,6 +1353,12 @@ export interface WorkspaceStore {
     apiKey?: string;
     modelId?: string;
   }) => Promise<ModelProviderTestResult>;
+  listModelProviderModels: (input: {
+    providerId?: string;
+    kind?: ModelProviderKind;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => Promise<ModelProviderModelsResult>;
   updateModelProfile: (input: {
     profile: ModelProfileKey;
     providerId: string;
@@ -1379,6 +1430,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   dark: INITIAL_DARK,
   view: "chat",
   spaceSettingsTab: "team",
+  appSettingsOpen: false,
   appSettingsTab: "accounts",
   feedFilter: "all",
   activeSpaceId: "work",
@@ -1391,9 +1443,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   highlightedElementId: null,
   sheetOpen: false,
   loadingTaskDetail: false,
+  taskDetailError: null,
   activeDialog: null,
   searchTrigger: null,
   draftsBySpace: {},
+  quoteBySpace: {},
   queuedMessageBySpace: {},
   sendingBySpace: {},
   resolvingPendingIds: {},
@@ -1447,11 +1501,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setView: (view) =>
     set((s) => ({
       view,
-      ...(view !== "app-settings"
-        ? { lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view } }
-        : {}),
+      lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view },
     })),
   setSpaceSettingsTab: (spaceSettingsTab) => set({ spaceSettingsTab }),
+  setAppSettingsOpen: (appSettingsOpen) => set({ appSettingsOpen }),
   setAppSettingsTab: (appSettingsTab) => set({ appSettingsTab }),
   setFeedFilter: (feedFilter) => set({ feedFilter }),
   setActiveSpace: (activeSpaceId) => {
@@ -1524,14 +1577,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   queueMessage: (text) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const quote = get().quoteBySpace[get().activeSpaceId];
+    const combined = quote
+      ? `> 引用（${quote.label}）：${quote.snippet}\n\n${trimmed}`
+      : trimmed;
     set((s) => ({
       queuedMessageBySpace: {
         ...s.queuedMessageBySpace,
-        [s.activeSpaceId]: trimmed,
+        [s.activeSpaceId]: combined,
       },
       draftsBySpace: {
         ...s.draftsBySpace,
         [s.activeSpaceId]: "",
+      },
+      quoteBySpace: {
+        ...s.quoteBySpace,
+        [s.activeSpaceId]: null,
       },
     }));
   },
@@ -1558,29 +1619,45 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       sheetOpen,
       ...(sheetOpen
         ? {}
-        : { activeTaskId: null, activeTaskDetail: null, loadingTaskDetail: false }),
+        : {
+            activeTaskId: null,
+            activeTaskDetail: null,
+            loadingTaskDetail: false,
+            taskDetailError: null,
+          }),
     })),
 
   openTaskSheet: (taskId) => {
     const prevTaskId = get().activeTaskId;
     const isConnected = get().coreStatus === "connected";
-    const switching = Boolean(isConnected && taskId && taskId !== prevTaskId);
+    const switching = Boolean(taskId && (taskId !== prevTaskId || !get().activeTaskDetail));
     set({
       sheetOpen: true,
       activeTaskId: taskId ?? null,
-      ...(switching ? { activeTaskDetail: null, loadingTaskDetail: true } : {}),
+      taskDetailError: null,
+      ...(switching
+        ? { activeTaskDetail: null, loadingTaskDetail: isConnected }
+        : {}),
     });
     if (isConnected && taskId) {
       void coreClient
         .request<TaskInspectResult>({ type: "task.inspect", taskId })
         .then((detail) => {
           if (get().activeTaskId === taskId) {
-            set({ activeTaskDetail: detail, loadingTaskDetail: false });
+            set({
+              activeTaskDetail: detail,
+              loadingTaskDetail: false,
+              taskDetailError: null,
+            });
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (get().activeTaskId === taskId) {
-            set({ loadingTaskDetail: false });
+            set({
+              loadingTaskDetail: false,
+              taskDetailError:
+                err instanceof Error ? err.message : "加载任务详情失败，请重试",
+            });
           }
         });
     }
@@ -1908,6 +1985,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  setWhatsAppContactAlias: async (contactId, displayName) => {
+    const cleanName = displayName.trim();
+    const cleanId = contactId.replace(/^\+/, "").trim();
+    if (!cleanName || !cleanId || get().coreStatus !== "connected") return false;
+    try {
+      const res = await coreClient.request<{ accounts: ConnectorAccountView[] }>({
+        type: "connector.contact.alias",
+        contactId: cleanId,
+        displayName: cleanName,
+      });
+      set({ connectorAccounts: res.accounts });
+      await get().openSpaceFromCore(get().activeSpaceId);
+      toast.add({ title: `已备注为「${cleanName}」`, type: "success" });
+      return true;
+    } catch (err) {
+      toast.add({
+        title: `备注失败：${err instanceof Error ? err.message : String(err)}`,
+        type: "error",
+      });
+      return false;
+    }
+  },
+
   listConnectorAccountScopes: async (accountId) => {
     if (get().coreStatus !== "connected") return [];
     const res = await coreClient.request<ConnectorScopesListResult>(
@@ -2176,12 +2276,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     })),
   setComposerText: (text) =>
     set((s) => ({ draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: text } })),
-  fillComposer: (text) =>
+  setComposerQuote: (quote) =>
     set((s) => ({
       view: "chat",
-      draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: text },
+      quoteBySpace: { ...s.quoteBySpace, [s.activeSpaceId]: quote },
       composerFocusNonce: s.composerFocusNonce + 1,
     })),
+  clearComposerQuote: () =>
+    set((s) => ({
+      quoteBySpace: { ...s.quoteBySpace, [s.activeSpaceId]: null },
+    })),
+  fillComposer: (text, options) =>
+    set((s) => {
+      const existing = s.draftsBySpace[s.activeSpaceId] ?? "";
+      const nextText =
+        options?.mode === "replace" || !existing.trim()
+          ? text
+          : `${existing.trimEnd()}\n${text}`;
+      return {
+        view: "chat",
+        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: nextText },
+        composerFocusNonce: s.composerFocusNonce + 1,
+      };
+    }),
   mentionMember: (name) =>
     set((s) => {
       const draft = s.draftsBySpace[s.activeSpaceId] ?? "";
@@ -2938,6 +3055,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  listModelProviderModels: async (input) => {
+    try {
+      return await coreClient.request<ModelProviderModelsResult>(
+        {
+          type: "model.provider.models",
+          ...input,
+        },
+        12000,
+      );
+    } catch (err) {
+      return {
+        models: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+
   updateModelProfile: async (input) => {
     try {
       const settings = await coreClient.request<ModelSettingsSnapshot>({
@@ -2961,8 +3095,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   openSpaceSettings: (tab = "team") =>
     set({ view: "space-settings", spaceSettingsTab: tab }),
-  openAppSettings: (tab = "accounts") =>
-    set({ view: "app-settings", appSettingsTab: tab }),
+  openAppSettings: (tab) =>
+    set((s) => ({
+      appSettingsOpen: true,
+      appSettingsTab: tab ?? s.appSettingsTab,
+      activeDialog: s.activeDialog === "cmd" ? null : s.activeDialog,
+    })),
   openMemoriesView: (editMemId = null) =>
     set({ view: "memories", editingMemoryId: editMemId }),
 
@@ -2970,8 +3108,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const state = get();
     const spaceId = state.activeSpaceId;
     const draft = state.draftsBySpace[spaceId] ?? "";
-    const text = draft.trim();
-    if (!text || state.sendingBySpace[spaceId]) return;
+    const quote = state.quoteBySpace[spaceId] ?? null;
+    const trimmedDraft = draft.trim();
+    if ((!trimmedDraft && !quote) || state.sendingBySpace[spaceId]) return;
+    const text = quote
+      ? `> 引用（${quote.label}）：${quote.snippet}\n\n${trimmedDraft || "请结合这条引用展开说明"}`
+      : trimmedDraft;
 
     const currentSpace = state.spaces.find((s) => s.id === spaceId);
     if (!currentSpace) return;
@@ -2988,11 +3130,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           content: text,
         })
         .then(() => {
-          set((s) =>
-            s.draftsBySpace[spaceId] === draft
+          set((s) => ({
+            ...(s.draftsBySpace[spaceId] === draft
               ? { draftsBySpace: { ...s.draftsBySpace, [spaceId]: "" } }
-              : s,
-          );
+              : {}),
+            ...(s.quoteBySpace[spaceId] === quote
+              ? { quoteBySpace: { ...s.quoteBySpace, [spaceId]: null } }
+              : {}),
+          }));
         })
         .catch((err) => {
           toast.add({
@@ -3024,6 +3169,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     set({
       draftsBySpace: { ...state.draftsBySpace, [spaceId]: "" },
+      quoteBySpace: { ...state.quoteBySpace, [spaceId]: null },
       spaces: updateActiveSpace(state.spaces, spaceId, (s) => ({
         ...s,
         messages: [...s.messages, userMsg],

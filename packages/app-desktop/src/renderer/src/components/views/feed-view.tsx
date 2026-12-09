@@ -1,38 +1,77 @@
-import { ExternalLinkIcon, RefreshCwIcon, SearchIcon, SparklesIcon } from "lucide-react";
+import { PlugIcon, RefreshCwIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
-import { Badge } from "@/components/ui/badge";
+import { ChannelGlyph } from "@/components/icons/brand-icons";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  extractWhatsAppContactNames,
-  resolveContactIdsInText,
-} from "@/lib/contact-display";
+import { DetailFeed } from "@/components/views/feed/detail-feed";
+import { WhatsAppFeed } from "@/components/views/feed/whatsapp-feed";
+import { extractWhatsAppContactNames } from "@/lib/contact-display";
 import { formatRelativeTime } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
-import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+import {
+  type ChannelIcon,
+  type SpaceEvent,
+  useActiveSpace,
+  useWorkspaceStore,
+} from "@/store/workspace-store";
+
+type ChannelTabId = "whatsapp" | "github" | "asana" | "email";
+
+function normalizeEventChannel(ev: SpaceEvent): ChannelTabId | null {
+  const cid = ev.connectorId?.toLowerCase();
+  if (cid === "whatsapp" || ev.icon === "whatsapp") return "whatsapp";
+  if (cid === "github" || ev.icon === "github") return "github";
+  if (cid === "asana" || ev.icon === "asana") return "asana";
+  if (cid === "email" || ev.icon === "mail") return "email";
+  return null;
+}
+
+function normalizeFilterToTab(feedFilter: string): ChannelTabId | null {
+  const lower = feedFilter.toLowerCase();
+  if (lower === "whatsapp") return "whatsapp";
+  if (lower === "github") return "github";
+  if (lower === "asana") return "asana";
+  if (lower === "email") return "email";
+  return null;
+}
+
+const CHANNEL_META: Array<{
+  id: ChannelTabId;
+  label: string;
+  icon: ChannelIcon;
+}> = [
+  { id: "whatsapp", label: "WhatsApp", icon: "whatsapp" },
+  { id: "github", label: "GitHub", icon: "github" },
+  { id: "asana", label: "Asana", icon: "asana" },
+  { id: "email", label: "Email", icon: "mail" },
+];
 
 export function FeedView() {
   const space = useActiveSpace();
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const feedFilter = useWorkspaceStore((s) => s.feedFilter);
+  const setFeedFilter = useWorkspaceStore((s) => s.setFeedFilter);
+  const setView = useWorkspaceStore((s) => s.setView);
+  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
+  const setComposerQuote = useWorkspaceStore((s) => s.setComposerQuote);
+  const syncActiveSpaceNow = useWorkspaceStore((s) => s.syncActiveSpaceNow);
+  const runScheduleNow = useWorkspaceStore((s) => s.runScheduleNow);
+  const setWhatsAppContactAlias = useWorkspaceStore(
+    (s) => s.setWhatsAppContactAlias,
+  );
 
   const contactNames = useMemo(
     () => extractWhatsAppContactNames(connectorAccounts),
     [connectorAccounts],
   );
-  const setFeedFilter = useWorkspaceStore((s) => s.setFeedFilter);
-  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
-  const syncActiveSpaceNow = useWorkspaceStore((s) => s.syncActiveSpaceNow);
-  const runScheduleNow = useWorkspaceStore((s) => s.runScheduleNow);
+
+  const workerBots = space.bots.filter(
+    (b) => !(b.isLead ?? b.id.startsWith("lead")),
+  );
 
   const [syncing, setSyncing] = useState(false);
   const [digesting, setDigesting] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [topicFilter, setTopicFilter] = useState("all");
-  const [onlyUndigested, setOnlyUndigested] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -43,24 +82,68 @@ export function FeedView() {
 
   const lastSyncedLabel = formatRelativeTime(space.lastSyncedAt, nowMs);
 
-  const sources = ["all", ...Array.from(new Set(space.events.map((e) => e.source)))];
-  const undigestedCount = space.events.filter((e) => !e.digested).length;
-  const q = searchQuery.trim().toLowerCase();
+  // Determine visible channels (based on events or enabled scopes)
+  const channelTabs = useMemo(() => {
+    const countsByChannel: Record<
+      ChannelTabId,
+      { total: number; undigested: number }
+    > = {
+      whatsapp: { total: 0, undigested: 0 },
+      github: { total: 0, undigested: 0 },
+      asana: { total: 0, undigested: 0 },
+      email: { total: 0, undigested: 0 },
+    };
 
-  const filtered = space.events.filter((e) => {
-    if (feedFilter !== "all" && e.source !== feedFilter) return false;
-    if (onlyUndigested && e.digested) return false;
-    if (topicFilter !== "all" && (e.topicId ?? "general") !== topicFilter) return false;
-    if (!q) return true;
-    const authorText = resolveContactIdsInText(e.author, contactNames).toLowerCase();
-    const bodyText = resolveContactIdsInText(e.body, contactNames).toLowerCase();
-    return (
-      e.title.toLowerCase().includes(q) ||
-      authorText.includes(q) ||
-      bodyText.includes(q) ||
-      e.source.toLowerCase().includes(q)
+    for (const ev of space.events) {
+      const ch = normalizeEventChannel(ev);
+      if (!ch) continue;
+      countsByChannel[ch].total += 1;
+      if (!ev.digested) countsByChannel[ch].undigested += 1;
+    }
+
+    const enabledScopeChannels = new Set<ChannelTabId>();
+    for (const sc of space.scopes) {
+      if (!sc.enabled) continue;
+      if (sc.connectorId === "whatsapp" || sc.icon === "whatsapp") {
+        enabledScopeChannels.add("whatsapp");
+      } else if (sc.connectorId === "github" || sc.icon === "github") {
+        enabledScopeChannels.add("github");
+      } else if (sc.connectorId === "asana" || sc.icon === "asana") {
+        enabledScopeChannels.add("asana");
+      } else if (sc.connectorId === "email" || sc.icon === "mail") {
+        enabledScopeChannels.add("email");
+      }
+    }
+
+    const visibleChannels = CHANNEL_META.filter(
+      (meta) =>
+        countsByChannel[meta.id].total > 0 || enabledScopeChannels.has(meta.id),
     );
-  });
+
+    return {
+      countsByChannel,
+      visibleChannels,
+    };
+  }, [space.events, space.scopes]);
+
+  const requestedTab = normalizeFilterToTab(feedFilter);
+  const activeTab: ChannelTabId | null = useMemo(() => {
+    if (
+      requestedTab &&
+      channelTabs.visibleChannels.some((c) => c.id === requestedTab)
+    ) {
+      return requestedTab;
+    }
+    const firstWithEvents = channelTabs.visibleChannels.find(
+      (c) => channelTabs.countsByChannel[c.id].total > 0,
+    );
+    return firstWithEvents?.id ?? channelTabs.visibleChannels[0]?.id ?? null;
+  }, [channelTabs, requestedTab]);
+
+  const channelEvents = useMemo(() => {
+    if (!activeTab) return [];
+    return space.events.filter((ev) => normalizeEventChannel(ev) === activeTab);
+  }, [activeTab, space.events]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -84,239 +167,130 @@ export function FeedView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-semibold tracking-tight">
-            「{space.name}」动态与简报
+      {/* Unified Single Top Bar: Title + Channel Tabs (no "All") + Actions */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 shadow-[inset_0_-1px_0_var(--border)] md:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="shrink-0 text-base font-semibold tracking-tight">
+            外部动态
           </span>
-          <Badge
-            variant="secondary"
-            className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
-          >
-            免打扰收集
-          </Badge>
-          {lastSyncedLabel && (
-            <span className="text-[11px] text-muted-foreground/75 tabular-nums">
-              上次同步：{lastSyncedLabel}
-            </span>
+
+          {channelTabs.visibleChannels.length > 0 && (
+            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+              {channelTabs.visibleChannels.map((meta) => {
+                const active = activeTab === meta.id;
+                const counts = channelTabs.countsByChannel[meta.id];
+                return (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    onClick={() => setFeedFilter(meta.id)}
+                    className={cn(
+                      "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+                      active
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )}
+                  >
+                    <ChannelGlyph icon={meta.icon} className="size-3.5" />
+                    <span>{meta.label}</span>
+                    {counts.undigested > 0 ? (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/15 px-1 text-xs font-medium text-info-foreground tabular-nums">
+                        {counts.undigested}
+                      </span>
+                    ) : counts.total > 0 ? (
+                      <span className="tabular-nums text-muted-foreground/75">
+                        {counts.total}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex shrink-0 items-center gap-2">
+          {lastSyncedLabel && (
+            <span className="hidden text-xs text-muted-foreground/75 tabular-nums lg:inline">
+              {lastSyncedLabel}同步
+            </span>
+          )}
           {coreStatus === "connected" && (
             <Button
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={syncing}
-              className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+              className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
               onClick={() => void handleSync()}
             >
               {syncing ? (
-                <Spinner className="size-3" />
+                <Spinner className="size-3.5" />
               ) : (
-                <RefreshCwIcon className="size-3" />
+                <RefreshCwIcon className="size-3.5" />
               )}
-              <span>立即同步</span>
+              <span>同步</span>
             </Button>
           )}
           <Button
-            size="xs"
+            size="sm"
             disabled={digesting}
-            className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+            className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
             onClick={() => void handleDigest()}
           >
             {digesting ? (
-              <Spinner className="size-3" />
+              <Spinner className="size-3.5" />
             ) : (
-              <SparklesIcon className="size-3" />
+              <SparklesIcon className="size-3.5" />
             )}
             <span>生成简报</span>
           </Button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-8 py-6">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          {/* Search + filters */}
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] flex-1">
-                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索动态标题、正文或发送人…"
-                  className="h-8 rounded-lg bg-surface pl-8 text-[13px]"
-                />
-              </div>
-              <div className="inline-flex items-center rounded-lg bg-surface p-0.5 ring-1 ring-border">
-                <button
-                  type="button"
-                  onClick={() => setOnlyUndigested(false)}
-                  className={cn(
-                    "h-6 rounded-md px-2.5 text-xs font-medium transition-colors",
-                    !onlyUndigested
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  全部 ({space.events.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOnlyUndigested(true)}
-                  className={cn(
-                    "h-6 rounded-md px-2.5 text-xs font-medium transition-colors",
-                    onlyUndigested
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  未汇总 ({undigestedCount})
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex flex-wrap items-center gap-0.5">
-                {sources.map((src) => {
-                  const active = feedFilter === src;
-                  return (
-                    <button
-                      key={src}
-                      type="button"
-                      onClick={() => setFeedFilter(src)}
-                      className={cn(
-                        "h-[26px] rounded-md px-2.5 text-xs font-medium transition-colors",
-                        active
-                          ? "bg-info/10 text-info-foreground"
-                          : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-                      )}
-                    >
-                      {src === "all" ? "全部来源" : src}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {space.topics.length > 1 && (
-                <div className="inline-flex flex-wrap items-center gap-1">
-                  {space.topics.map((t) => {
-                    const active = topicFilter === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setTopicFilter(t.id)}
-                        className={cn(
-                          "inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
-                          active
-                            ? "bg-accent font-medium text-accent-foreground"
-                            : "bg-surface text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t.id !== "all" && <StatusDot tone={t.dot} />}
-                        <span>{t.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            {filtered.length === 0 ? (
-              <div className="py-10 text-center text-xs text-muted-foreground/75">
-                {space.events.length === 0
-                  ? "暂无已采集的外部动态。绑定 GitHub / Asana / Email / WhatsApp 数据源后点击右上角「立即同步」即可拉取。"
-                  : "当前筛选条件下没有匹配的动态。"}
-              </div>
-            ) : (
-              filtered.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex flex-col gap-1.5 rounded-xl bg-surface px-4 py-3"
-                >
-                  <div className="flex items-center justify-between gap-2.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
-                        <ChannelGlyph icon={ev.icon} />
-                      </span>
-                      <span className="truncate text-[13px] font-semibold text-foreground">
-                        {ev.title}
-                      </span>
-                      {ev.urgent ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-5 rounded-md bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground"
-                        >
-                          重要提醒
-                        </Badge>
-                      ) : !ev.digested ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-5 rounded-md bg-info/10 px-1.5 text-[11px] font-medium text-info-foreground"
-                        >
-                          未汇总
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="secondary"
-                          className="h-5 rounded-md bg-background px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
-                        >
-                          已汇总
-                        </Badge>
-                      )}
-                      <Badge
-                        variant="secondary"
-                        className="h-5 rounded-md bg-background px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
-                      >
-                        {ev.topicName}
-                      </Badge>
-                    </div>
-                    <span className="shrink-0 text-[11.5px] text-muted-foreground/75 tabular-nums">
-                      {ev.source} · {ev.time}
-                    </span>
-                  </div>
-
-                  <p className="select-text pl-8 text-[12.5px] leading-relaxed text-muted-foreground">
-                    <strong className="font-medium text-foreground">
-                      {resolveContactIdsInText(ev.author, contactNames)}
-                    </strong>
-                    ：{resolveContactIdsInText(ev.body, contactNames)}
-                  </p>
-
-                  <div className="flex items-center justify-end gap-1 pl-8">
-                    {ev.rawUrl && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                        onClick={() => openOriginalUrl(ev.rawUrl!)}
-                      >
-                        <ExternalLinkIcon className="size-3" />
-                        <span>打开原文</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      className="h-6 px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                      onClick={() =>
-                        fillComposer(
-                          `帮我跟进这条 ${ev.source} 动态：「${ev.title}」`,
-                        )
-                      }
-                    >
-                      回对话问 Lila
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+      {/* Main Content Area: Channel-Native Views */}
+      {!activeTab || space.events.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+          <p className="text-sm font-medium text-foreground">
+            暂无已采集的外部动态
+          </p>
+          <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
+            接入 WhatsApp、GitHub、Asana 或邮箱后，外部消息会静默汇总在这里，不再打断你的工作流。
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5 text-xs"
+            onClick={() => setView("scopes")}
+          >
+            <PlugIcon className="size-3.5" />
+            <span>前往连接工具</span>
+          </Button>
         </div>
-      </div>
+      ) : activeTab === "whatsapp" ? (
+        <WhatsAppFeed
+          events={channelEvents}
+          scopes={space.scopes}
+          contactNames={contactNames}
+          workerBots={workerBots}
+          onRenameContact={setWhatsAppContactAlias}
+          onQuote={(label, snippet) => setComposerQuote({ label, snippet })}
+          onAskLila={(prompt) => fillComposer(prompt)}
+          onAssignBot={(_botName, prompt) => fillComposer(prompt)}
+        />
+      ) : (
+        <DetailFeed
+          channelMode={activeTab}
+          events={channelEvents}
+          scopes={space.scopes}
+          contactNames={contactNames}
+          workerBots={workerBots}
+          onOpenExternal={openOriginalUrl}
+          onQuote={(label, snippet) => setComposerQuote({ label, snippet })}
+          onAskLila={(prompt) => fillComposer(prompt)}
+          onAssignBot={(_botName, prompt) => fillComposer(prompt)}
+        />
+      )}
     </div>
   );
 }

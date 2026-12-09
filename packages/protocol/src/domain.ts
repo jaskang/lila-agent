@@ -44,6 +44,16 @@ export interface ModelProviderTestResult {
   error?: string;
 }
 
+export interface ModelOption {
+  id: string;
+  label?: string;
+}
+
+export interface ModelProviderModelsResult {
+  models: ModelOption[];
+  error?: string;
+}
+
 export interface Space {
   id: string;
   name: string;

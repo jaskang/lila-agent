@@ -1,6 +1,17 @@
 import type { MemoryCategory } from "@lila/protocol";
-import { ArchiveIcon, PencilIcon, PinIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import {
+  ArchiveIcon,
+  CheckIcon,
+  CornerDownLeftIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -26,17 +37,46 @@ import {
 } from "@/store/workspace-store";
 
 const CATEGORY_OPTIONS: Array<{ value: MemoryCategory; label: string }> = [
-  { value: "decision", label: "关键决策" },
   { value: "rule", label: "规则" },
-  { value: "fact", label: "事实" },
   { value: "contact", label: "联系人" },
+  { value: "decision", label: "关键决策" },
   { value: "preference", label: "偏好" },
+  { value: "fact", label: "事实" },
 ];
 
 const summaryDateFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
   timeStyle: "short",
 });
+
+const shortDateFormat = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric",
+  day: "numeric",
+});
+
+function inferQuickMemoryMeta(text: string): {
+  title: string;
+  category: MemoryCategory;
+} {
+  const cleaned = text.trim().replace(/\s+/g, " ");
+  let category: MemoryCategory = "rule";
+  if (/(联系人|邮箱|微信|电话|负责|对接|客户|老板|总|经理)/.test(cleaned)) {
+    category = "contact";
+  } else if (/(决定|拍板|确认|定在|上线|截止|底线)/.test(cleaned)) {
+    category = "decision";
+  } else if (/(喜欢|偏好|习惯|语气|简洁|不要用|风格)/.test(cleaned)) {
+    category = "preference";
+  } else if (/(每次|一律|必须|先给我|发前|规则|禁止|每周|每天)/.test(cleaned)) {
+    category = "rule";
+  } else {
+    category = "fact";
+  }
+
+  const firstClause = cleaned.split(/[，。；：！？\n]/)[0]?.trim() || cleaned;
+  const title =
+    firstClause.length > 22 ? `${firstClause.slice(0, 22)}…` : firstClause;
+  return { title, category };
+}
 
 function MemoryEditorCard({
   mem,
@@ -74,12 +114,15 @@ function MemoryEditorCard({
   const [saving, setSaving] = useState(false);
 
   const commit = async () => {
-    if (!title.trim() || !content.trim()) return;
+    const trimmedContent = content.trim();
+    if (!trimmedContent) return;
+    const finalTitle =
+      title.trim() || inferQuickMemoryMeta(trimmedContent).title;
     setSaving(true);
     await onSave({
       ...(mem.id ? { id: mem.id } : {}),
-      title: title.trim(),
-      content: content.trim(),
+      title: finalTitle,
+      content: trimmedContent,
       category,
       topicId: topicId === "all" ? null : topicId,
       pinned: mem.pinned,
@@ -94,14 +137,14 @@ function MemoryEditorCard({
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="记忆标题，例如：陈总沟通偏好"
-          className="h-7 min-w-[180px] flex-1 bg-background text-[13px] font-medium"
+          placeholder="记忆标题（可留空自动生成）"
+          className="h-8 min-w-[180px] flex-1 bg-background text-sm font-medium"
         />
         <NativeSelect
           size="sm"
           value={category}
           onChange={(e) => setCategory(e.target.value as MemoryCategory)}
-          className="w-[108px] bg-background"
+          className="w-[112px] bg-background text-xs"
         >
           {CATEGORY_OPTIONS.map((opt) => (
             <NativeSelectOption key={opt.value} value={opt.value}>
@@ -109,21 +152,23 @@ function MemoryEditorCard({
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <NativeSelect
-          size="sm"
-          value={topicId}
-          onChange={(e) => setTopicId(e.target.value)}
-          className="w-[124px] bg-background"
-        >
-          <NativeSelectOption value="all">通用（全空间）</NativeSelectOption>
-          {topics
-            .filter((t) => t.id !== "all")
-            .map((t) => (
-              <NativeSelectOption key={t.id} value={t.id}>
-                {t.name}
-              </NativeSelectOption>
-            ))}
-        </NativeSelect>
+        {topics.length > 2 && (
+          <NativeSelect
+            size="sm"
+            value={topicId}
+            onChange={(e) => setTopicId(e.target.value)}
+            className="w-[132px] bg-background text-xs"
+          >
+            <NativeSelectOption value="all">通用（全空间）</NativeSelectOption>
+            {topics
+              .filter((t) => t.id !== "all")
+              .map((t) => (
+                <NativeSelectOption key={t.id} value={t.id}>
+                  {t.name}
+                </NativeSelectOption>
+              ))}
+          </NativeSelect>
+        )}
       </div>
 
       <Textarea
@@ -131,12 +176,12 @@ function MemoryEditorCard({
         value={content}
         onChange={(e) => setContent(e.target.value)}
         placeholder="输入要让 Lila 长期牢记的事实、决策、联系人或规则…"
-        className="rounded-lg bg-background text-[13px] leading-relaxed"
+        className="rounded-lg bg-background text-sm leading-relaxed"
       />
 
       <div className="flex items-center justify-end gap-2">
         <Button
-          size="xs"
+          size="sm"
           variant="ghost"
           className="h-7 rounded-lg px-2.5 text-xs"
           onClick={onCancel}
@@ -144,8 +189,8 @@ function MemoryEditorCard({
           取消
         </Button>
         <Button
-          size="xs"
-          disabled={saving || !title.trim() || !content.trim()}
+          size="sm"
+          disabled={saving || !content.trim()}
           className="h-7 rounded-lg px-3 text-xs"
           onClick={() => void commit()}
         >
@@ -168,14 +213,21 @@ export function MemoriesView() {
   const upsertMemory = useWorkspaceStore((s) => s.upsertMemory);
   const togglePinMemory = useWorkspaceStore((s) => s.togglePinMemory);
   const deleteMemory = useWorkspaceStore((s) => s.deleteMemory);
+  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
 
+  const [quickInput, setQuickInput] = useState("");
+  const [quickSaving, setQuickSaving] = useState(false);
   const [topicFilter, setTopicFilter] = useState<string>("all");
+  const [onlyAiReview, setOnlyAiReview] = useState(false);
   const [summariesOpen, setSummariesOpen] = useState(false);
   const [confirmDeleteMem, setConfirmDeleteMem] = useState<SpaceMemory | null>(null);
 
   const topicNameById = new Map(space.topics.map((t) => [t.id, t.name]));
+  const aiMemories = space.memories.filter((m) => m.updatedBy === "ai");
+
   const query = memorySearch.trim().toLowerCase();
   const filtered = space.memories.filter((m) => {
+    if (onlyAiReview && m.updatedBy !== "ai") return false;
     const matchesTopic = topicFilter === "all" || m.topic === topicFilter;
     if (!matchesTopic) return false;
     if (!query) return true;
@@ -186,54 +238,305 @@ export function MemoriesView() {
     );
   });
 
+  // Group: Pinned on top, remaining grouped by category
+  const grouped = useMemo(() => {
+    const pinned = filtered.filter((m) => m.pinned);
+    const unpinned = filtered.filter((m) => !m.pinned);
+    const sections: Array<{ key: string; label: string; items: SpaceMemory[] }> = [];
+    if (pinned.length > 0) {
+      sections.push({ key: "pinned", label: "置顶优先", items: pinned });
+    }
+    for (const opt of CATEGORY_OPTIONS) {
+      const items = unpinned.filter((m) => (m.category ?? "fact") === opt.value);
+      if (items.length > 0) {
+        sections.push({ key: opt.value, label: opt.label, items });
+      }
+    }
+    const categorizedIds = new Set(sections.flatMap((s) => s.items.map((i) => i.id)));
+    const leftovers = unpinned.filter((m) => !categorizedIds.has(m.id));
+    if (leftovers.length > 0) {
+      sections.push({ key: "other", label: "其他", items: leftovers });
+    }
+    return sections;
+  }, [filtered]);
+
   const summaries = space.summaries ?? [];
   const summaryTotal = space.summaryCount ?? summaries.length;
+
+  const submitQuickMemory = async () => {
+    const trimmed = quickInput.trim();
+    if (!trimmed || quickSaving) return;
+    const { title, category } = inferQuickMemoryMeta(trimmed);
+    setQuickSaving(true);
+    await upsertMemory({
+      title,
+      content: trimmed,
+      category,
+      topicId: topicFilter === "all" ? null : topicFilter,
+      pinned: false,
+    });
+    setQuickSaving(false);
+    setQuickInput("");
+  };
+
+  const confirmAiMemory = async (mem: SpaceMemory) => {
+    await upsertMemory({
+      id: mem.id,
+      title: mem.title,
+      content: mem.content,
+      category: mem.category ?? "fact",
+      topicId: mem.topic === "all" ? null : mem.topic,
+      pinned: mem.pinned,
+    });
+  };
+
+  const renderMemoryCard = (mem: SpaceMemory) => {
+    const isEditing = editingMemoryId === mem.id;
+    if (isEditing) {
+      return (
+        <MemoryEditorCard
+          key={mem.id}
+          mem={mem}
+          topics={space.topics}
+          onSave={upsertMemory}
+          onCancel={() => setEditingMemoryId(null)}
+        />
+      );
+    }
+
+    const topicLabel =
+      mem.topic && mem.topic !== "all"
+        ? topicNameById.get(mem.topic)
+        : null;
+    const dateLabel = mem.updatedAt
+      ? shortDateFormat.format(new Date(mem.updatedAt))
+      : null;
+
+    return (
+      <div
+        key={mem.id}
+        className="flex flex-col gap-2 rounded-xl bg-surface px-4 py-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold text-foreground">
+              {mem.title}
+            </span>
+            <Badge
+              variant="secondary"
+              className={cn(
+                "h-5 rounded-md px-2 text-xs font-medium",
+                mem.tone === "info"
+                  ? "bg-info/10 text-info-foreground"
+                  : "bg-background text-muted-foreground ring-1 ring-border",
+              )}
+            >
+              {mem.catLabel}
+            </Badge>
+            {topicLabel && (
+              <Badge
+                variant="secondary"
+                className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border"
+              >
+                {topicLabel}
+              </Badge>
+            )}
+            {mem.updatedBy === "ai" && (
+              <Badge
+                variant="secondary"
+                className="h-5 rounded-md bg-warning/15 px-2 text-xs font-medium text-warning-foreground"
+              >
+                AI 新提炼
+              </Badge>
+            )}
+          </span>
+
+          <span className="flex shrink-0 items-center gap-0.5">
+            {mem.updatedBy === "ai" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 rounded-md px-2 text-xs text-success-foreground hover:bg-success/10 hover:text-success-foreground"
+                title="确认这条 AI 提炼的记忆准确无误"
+                onClick={() => void confirmAiMemory(mem)}
+              >
+                <CheckIcon className="size-3.5" />
+                <span>确认</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+              title="编辑记忆"
+              aria-label={`编辑记忆 ${mem.title}`}
+              onClick={() => setEditingMemoryId(mem.id)}
+            >
+              <PencilIcon className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(
+                "size-7 rounded-md",
+                mem.pinned
+                  ? "text-info-foreground hover:text-info-foreground"
+                  : "text-muted-foreground",
+              )}
+              title={mem.pinned ? "取消置顶" : "置顶"}
+              aria-label={mem.pinned ? "取消置顶" : "置顶"}
+              onClick={() => togglePinMemory(mem.id)}
+            >
+              <PinIcon className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
+              title="删除记忆"
+              aria-label={`删除记忆 ${mem.title}`}
+              onClick={() => setConfirmDeleteMem(mem)}
+            >
+              <Trash2Icon className="size-3.5" />
+            </Button>
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setEditingMemoryId(mem.id)}
+          title="点击编辑标题、分类、主题或正文"
+          className="cursor-text whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {mem.content}
+        </button>
+
+        {(mem.sourceMessageId || dateLabel) && (
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground/75">
+            {mem.sourceMessageId ? (
+              <button
+                type="button"
+                onClick={() =>
+                  jumpToElement(`msg-${mem.sourceMessageId}`, {
+                    clearTopic: true,
+                  })
+                }
+                className="inline-flex items-center gap-1 text-info-foreground hover:underline"
+              >
+                <MessageSquareIcon className="size-3" />
+                <span>
+                  {dateLabel ? `来自 ${dateLabel} 对话 · 查看原文` : "来自历史对话 · 查看原文"}
+                </span>
+              </button>
+            ) : (
+              <span>{dateLabel ? `更新于 ${dateLabel}` : ""}</span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-semibold tracking-tight">
-            「{space.name}」空间记忆
+          <span className="text-base font-semibold tracking-tight">
+            记忆
           </span>
           <Badge
             variant="secondary"
-            className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
+            className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
           >
-            Lila 会长期记住 · 随时可改
+            长期记住 · 随时可改
           </Badge>
-          {summaryTotal > 0 && (
-            <button
-              type="button"
-              onClick={() => setSummariesOpen(true)}
-              className="inline-flex h-5 items-center gap-1 rounded-md bg-info/10 px-2 text-[11px] font-medium text-info-foreground transition-colors hover:bg-info/15"
-            >
-              <ArchiveIcon className="size-3" />
-              <span>早期对话摘要 ({summaryTotal})</span>
-            </button>
-          )}
         </div>
-        <Button
-          size="xs"
-          className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
-          onClick={addMemory}
-        >
-          <PlusIcon className="size-3.5" />
-          新增记忆
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {summaryTotal > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setSummariesOpen(true)}
+            >
+              <ArchiveIcon className="size-3.5" />
+              <span>历史归档 ({summaryTotal})</span>
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+            onClick={addMemory}
+          >
+            <PlusIcon className="size-3.5" />
+            <span>详细录入</span>
+          </Button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          <div className="flex flex-col gap-2.5">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-5">
+          {/* One-line quick capture */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitQuickMemory();
+            }}
+            className="flex items-center gap-2 rounded-xl bg-surface p-2 ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/50"
+          >
             <Input
-              value={memorySearch}
-              onChange={(e) => setMemorySearch(e.target.value)}
-              placeholder="搜索空间记忆标题、分类或正文…"
-              className="h-8 rounded-lg bg-surface text-[13px]"
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              placeholder="告诉 Lila 要长期记住什么，例如：发给陈总的邮件一律先给我确认…"
+              className="h-8 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
             />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!quickInput.trim() || quickSaving}
+              className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+            >
+              <CornerDownLeftIcon className="size-3.5" />
+              <span>{quickSaving ? "保存中…" : "记住"}</span>
+            </Button>
+          </form>
 
-            {space.topics.length > 1 && (
+          {/* Lightweight confirmation banner for AI-extracted memories */}
+          {aiMemories.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warning/10 px-3.5 py-2.5 text-xs text-warning-foreground">
+              <span className="flex items-center gap-2">
+                <SparklesIcon className="size-3.5 shrink-0" />
+                <span>
+                  Lila 自动提炼了 <strong>{aiMemories.length}</strong> 条记忆，确认一下是否准确？
+                </span>
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2.5 text-xs text-warning-foreground hover:bg-warning/15 hover:text-warning-foreground"
+                onClick={() => setOnlyAiReview((v) => !v)}
+              >
+                {onlyAiReview ? "查看全部记忆" : "仅看 AI 新提炼"}
+              </Button>
+            </div>
+          )}
+
+          {/* Search & Topic filters */}
+          <div className="flex flex-col gap-2.5">
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={memorySearch}
+                onChange={(e) => setMemorySearch(e.target.value)}
+                placeholder="搜索记忆标题、分类或正文…"
+                className="h-9 rounded-lg bg-surface pl-8 text-sm"
+              />
+            </div>
+
+            {space.topics.length > 2 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {space.topics.map((t) => {
                   const active = topicFilter === t.id;
@@ -243,7 +546,7 @@ export function MemoriesView() {
                       type="button"
                       onClick={() => setTopicFilter(t.id)}
                       className={cn(
-                        "inline-flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                        "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
                         active
                           ? "bg-accent font-medium text-accent-foreground"
                           : "bg-surface text-muted-foreground hover:text-foreground",
@@ -258,7 +561,7 @@ export function MemoriesView() {
             )}
           </div>
 
-          {/* Unsaved new memory draft editor (cancelling writes nothing to DB) */}
+          {/* Unsaved new memory draft editor (detailed mode) */}
           {draftMemory && (
             <MemoryEditorCard
               isNew
@@ -275,125 +578,26 @@ export function MemoriesView() {
             />
           )}
 
-          <div className="flex flex-col gap-2.5">
-            {filtered.length === 0 && !draftMemory ? (
-              <div className="py-10 text-center text-xs text-muted-foreground/75">
-                暂无匹配的空间记忆条目。对话中交代的关键决策会自动沉淀，也可点击右上角手动新增。
+          {/* Grouped memory sections */}
+          <div className="flex flex-col gap-5">
+            {grouped.length === 0 && !draftMemory ? (
+              <div className="rounded-xl bg-surface/60 py-10 text-center text-sm text-muted-foreground">
+                暂无匹配的记忆条目。在上方输入一句话即可让 Lila 长期记住，对话中交代的决策也会自动沉淀。
               </div>
             ) : (
-              filtered.map((mem) => {
-                const isEditing = editingMemoryId === mem.id;
-                if (isEditing) {
-                  return (
-                    <MemoryEditorCard
-                      key={mem.id}
-                      mem={mem}
-                      topics={space.topics}
-                      onSave={upsertMemory}
-                      onCancel={() => setEditingMemoryId(null)}
-                    />
-                  );
-                }
-
-                const topicLabel =
-                  mem.topic && mem.topic !== "all"
-                    ? topicNameById.get(mem.topic)
-                    : null;
-
-                return (
-                  <div
-                    key={mem.id}
-                    className="flex flex-col gap-2 rounded-xl bg-surface px-4 py-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[13.5px] font-semibold text-foreground">
-                          {mem.title}
-                        </span>
-                        <Badge
-                          variant="secondary"
-                          className={cn(
-                            "h-5 rounded-md px-2 text-[11px] font-medium",
-                            mem.tone === "info"
-                              ? "bg-info/10 text-info-foreground"
-                              : "bg-background text-muted-foreground ring-1 ring-border",
-                          )}
-                        >
-                          {mem.catLabel}
-                        </Badge>
-                        {topicLabel && (
-                          <Badge
-                            variant="secondary"
-                            className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
-                          >
-                            {topicLabel}
-                          </Badge>
-                        )}
-                        {mem.pinned && (
-                          <Badge
-                            variant="secondary"
-                            className="h-5 rounded-md bg-info/10 px-2 text-[11px] font-medium text-info-foreground"
-                          >
-                            置顶优先
-                          </Badge>
-                        )}
-                        {mem.updatedBy === "ai" && (
-                          <span className="text-[11px] text-muted-foreground/75">
-                            AI 提炼
-                          </span>
-                        )}
-                      </span>
-
-                      <span className="flex items-center gap-0.5">
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                          title="编辑记忆"
-                          aria-label={`编辑记忆 ${mem.title}`}
-                          onClick={() => setEditingMemoryId(mem.id)}
-                        >
-                          <PencilIcon className="size-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          className={cn(
-                            "size-6 rounded-md",
-                            mem.pinned
-                              ? "text-info-foreground hover:text-info-foreground"
-                              : "text-muted-foreground",
-                          )}
-                          title={mem.pinned ? "取消置顶" : "置顶"}
-                          aria-label={mem.pinned ? "取消置顶" : "置顶"}
-                          onClick={() => togglePinMemory(mem.id)}
-                        >
-                          <PinIcon className="size-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          className="size-6 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                          title="删除记忆"
-                          aria-label={`删除记忆 ${mem.title}`}
-                          onClick={() => setConfirmDeleteMem(mem)}
-                        >
-                          <Trash2Icon className="size-3" />
-                        </Button>
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setEditingMemoryId(mem.id)}
-                      title="点击编辑标题、分类、主题或正文"
-                      className="cursor-text whitespace-pre-wrap text-left text-[13px] leading-relaxed text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      {mem.content}
-                    </button>
+              grouped.map((sec) => (
+                <section key={sec.key} className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 px-1 text-xs font-semibold text-muted-foreground">
+                    <span>{sec.label}</span>
+                    <span className="tabular-nums text-muted-foreground/75">
+                      {sec.items.length}
+                    </span>
                   </div>
-                );
-              })
+                  <div className="flex flex-col gap-2">
+                    {sec.items.map(renderMemoryCard)}
+                  </div>
+                </section>
+              ))
             )}
           </div>
         </div>
@@ -406,8 +610,8 @@ export function MemoriesView() {
           className="w-full gap-0 bg-popover p-0 sm:max-w-[480px]"
         >
           <SheetHeader className="gap-1 px-5 py-4 shadow-[inset_0_-1px_0_var(--border)]">
-            <SheetTitle className="text-sm font-semibold">
-              早期对话摘要
+            <SheetTitle className="text-base font-semibold">
+              历史归档摘要
             </SheetTitle>
             <SheetDescription className="text-xs text-muted-foreground">
               随着对话变长，Lila 会自动把较早的聊天整理成摘要，既不拖慢速度，也不会忘记关键决策。
@@ -425,16 +629,16 @@ export function MemoriesView() {
                   key={sum.id}
                   className="flex flex-col gap-2 rounded-xl bg-surface p-3.5"
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                     <span>归档分段</span>
                     <span>{summaryDateFormat.format(new Date(sum.createdAt))}</span>
                   </div>
-                  <p className="select-text whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">
+                  <p className="select-text whitespace-pre-wrap text-sm leading-relaxed text-foreground">
                     {sum.summaryText}
                   </p>
                   {sum.keyDecisions.length > 0 && (
                     <div className="flex flex-col gap-1 border-t border-border pt-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-xs font-medium text-muted-foreground">
                         关键决策
                       </span>
                       <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
@@ -458,7 +662,7 @@ export function MemoriesView() {
         onOpenChange={(open) => {
           if (!open) setConfirmDeleteMem(null);
         }}
-        title="删除这条空间记忆？"
+        title="删除这条记忆？"
         description={
           confirmDeleteMem
             ? `删除「${confirmDeleteMem.title}」后，Lila 将不再在后续对话中自动引用它。`

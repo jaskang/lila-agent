@@ -109,7 +109,12 @@ allowedExtendedColorTokens:
   - `--font-sans`：`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`
   - `--font-mono`：`"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace`
 - **圆角阶梯**：直接沿用 `index.css` 基于 `--radius: 0.625rem` 派生的标准 Tailwind 阶梯（`rounded-sm` / `rounded-md` / `rounded-lg` / `rounded-xl` / `rounded-2xl` / `rounded-full`）。
-- **字号与数字**：正文 `14px`、导航/列表 `13px`、辅助信息 `11.5px–12px`、弱时间戳 `11px`（`text-muted-foreground/75`）；计数、Diff、时间统一使用 `tabular-nums`。
+- **字号与数字（严格对齐 Tailwind 原生 4 档，禁止 `text-[...px]` 任意字号）**：
+  - `text-xs`（`12px`）：辅助信息、时间戳、徽标、标签、区块小标题、次级提示（最弱层级靠 `text-muted-foreground/75` 拉开，不再下探 `11px`）；
+  - `text-sm`（`14px`）：全局主力字号——对话正文（配 `leading-relaxed`）、简报正文、输入框、导航项、列表标题、按钮与表单控件（配 `leading-snug`）；
+  - `text-base`（`16px`）：页面标题、弹窗主标题、简报与重点卡片标题（配 `font-semibold`）；
+  - `text-lg`（`18px`）：欢迎页与空态主标题（配 `font-semibold tracking-tight`）；
+  - 计数、Diff、时间统一使用 `tabular-nums`。
 - **轮廓与层次（零自定义阴影变量）**：
   - 主圆角面板 `.lila-pane`：`bg-background rounded-[10px]` + 单层锐利 `1px solid var(--border)`（`background-clip: padding-box`）+ 柔和贴地阴影（浅色双层微影 `4% + 3%`、深色纯黑外扩散影 `45%`）；
   - 底部输入框 `.lila-composer-ring`：普通态单层 `1px var(--input)`（浅色配极轻外影），聚焦态 `70% var(--ring)` 细边 + `20% var(--ring)` 柔和外晕；

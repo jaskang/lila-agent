@@ -52,7 +52,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setView = useWorkspaceStore((s) => s.setView);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
-  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
+  const setComposerQuote = useWorkspaceStore((s) => s.setComposerQuote);
   const setDark = useWorkspaceStore((s) => s.setDark);
   const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
 
@@ -179,9 +179,10 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                 onClick={() => {
                   const snippet = message.content.trim().slice(0, 140).replace(/\n+/g, " ");
                   close();
-                  fillComposer(
-                    `针对这条历史消息：「${snippet}${message.content.trim().length > 140 ? "…" : ""}」\n`,
-                  );
+                  setComposerQuote({
+                    label: `${sender} 的历史消息`,
+                    snippet: `${snippet}${message.content.trim().length > 140 ? "…" : ""}`,
+                  });
                 }}
               >
                 <QuoteIcon className="size-3" />
@@ -270,9 +271,10 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     value={`event-${ev.id}`}
                     onSelect={() => {
                       close();
-                      fillComposer(
-                        `帮我跟进这条 ${ev.connectorId} 动态：「${ev.title ?? ev.body.slice(0, 40)}」`,
-                      );
+                      setComposerQuote({
+                        label: `${ev.connectorId} · ${ev.author}`,
+                        snippet: (ev.title ?? ev.body).trim().slice(0, 140),
+                      });
                     }}
                   >
                     <RssIcon />
@@ -328,7 +330,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
               </CommandGroup>
             )}
             {!query && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <Kbd>⌘B</Kbd>
                   <span>收起左栏</span>

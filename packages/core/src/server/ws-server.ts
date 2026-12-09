@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   type ClientCommand,
   type CodingExecutorKind,
+  type ModelProviderModelsResult,
   type ModelProviderTestResult,
   type ServerEvent,
   type ServerResponse,
@@ -26,6 +27,7 @@ import {
 import {
   buildLanguageModel,
   defaultModelIdForKind,
+  fetchProviderModels,
   type ModelGateway,
 } from "../model/gateway.js";
 import { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
@@ -835,8 +837,16 @@ export class CoreWsServer {
               .listProfiles()
               .find((p) => p.providerId === storedProvider.id)
           : undefined;
-        const modelId =
-          cmd.modelId?.trim() || boundProfile?.modelId || defaultModelIdForKind(kind);
+        let modelId = cmd.modelId?.trim() || boundProfile?.modelId || "";
+        if (!modelId) {
+          const discovered = await fetchProviderModels({
+            kind,
+            baseUrl,
+            apiKey,
+            timeoutMs: 5000,
+          });
+          modelId = discovered.models[0]?.id || defaultModelIdForKind(kind);
+        }
 
         const result = await this.providerTester({
           kind,
@@ -844,6 +854,47 @@ export class CoreWsServer {
           baseUrl,
           apiKey,
           modelId,
+        });
+
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
+      case "model.provider.models": {
+        const storedProvider = cmd.providerId
+          ? this.modelSettings.getProvider(cmd.providerId)
+          : null;
+        const kind = cmd.kind ?? storedProvider?.kind;
+        const baseUrl =
+          cmd.baseUrl !== undefined ? cmd.baseUrl : storedProvider?.baseUrl;
+
+        if (!kind) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: {
+              code: "INVALID_PARAMS",
+              message: "请指定要查询的模型服务商类型",
+            },
+          });
+          return;
+        }
+
+        let apiKey = cmd.apiKey?.trim() || null;
+        if (!apiKey && storedProvider) {
+          apiKey = await this.gateway.resolveApiKey(storedProvider);
+        }
+
+        const result: ModelProviderModelsResult = await fetchProviderModels({
+          kind,
+          baseUrl,
+          apiKey,
         });
 
         this.send(ws, {
@@ -1230,6 +1281,74 @@ export class CoreWsServer {
           reqId: cmd.reqId,
           ok: true,
           data: { accounts },
+        });
+        return;
+      }
+
+      case "connector.contact.alias": {
+        if (!this.plugins) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "UNAVAILABLE", message: "PluginRepository not initialized" },
+          });
+          return;
+        }
+        const accounts = this.plugins.listAccountViews();
+        const target = cmd.accountId
+          ? this.plugins.getAccount(cmd.accountId)
+          : (() => {
+              const wa = accounts.find((a) => a.connectorId === "whatsapp");
+              return wa ? this.plugins.getAccount(wa.id) : null;
+            })();
+        if (!target) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: "未找到已连接的 WhatsApp 账号" },
+          });
+          return;
+        }
+        const bareKey = cmd.contactId.replace(/^\+/, "").trim();
+        const displayName = cmd.displayName.trim();
+        const prevMap =
+          target.meta &&
+          typeof target.meta.contactNames === "object" &&
+          target.meta.contactNames !== null
+            ? { ...(target.meta.contactNames as Record<string, string>) }
+            : {};
+        prevMap[bareKey] = displayName;
+        // Also propagate alias to any entry currently pointing to the same phone fallback
+        const phoneFallback = `+${bareKey}`;
+        for (const [k, v] of Object.entries(prevMap)) {
+          if (v === phoneFallback || v === bareKey) {
+            prevMap[k] = displayName;
+          }
+        }
+        this.plugins.upsertAccount({
+          id: target.id,
+          connectorId: target.connectorId,
+          displayName: target.displayName,
+          authState: target.authState,
+          meta: {
+            ...target.meta,
+            contactNames: prevMap,
+          },
+        });
+        this.plugins.rewriteWhatsAppEventNames(target.id, prevMap);
+        const updatedAccounts = this.plugins.listAccountViews();
+        this.broadcast({
+          kind: "event",
+          type: "connector.accounts.updated",
+          accounts: updatedAccounts,
+        });
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { accounts: updatedAccounts },
         });
         return;
       }

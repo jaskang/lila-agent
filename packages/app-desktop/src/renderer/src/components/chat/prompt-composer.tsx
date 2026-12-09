@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpIcon,
   AtSignIcon,
+  BookOpenIcon,
   ClockIcon,
   FolderInputIcon,
   KeyRoundIcon,
   PencilIcon,
   PlugIcon,
+  QuoteIcon,
   RotateCcwIcon,
   SearchIcon,
+  SlashIcon,
   SquareIcon,
-  TagIcon,
   XIcon,
 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -27,15 +29,26 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { selectLeadProvider, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
+interface SlashCommandItem {
+  id: string;
+  cmd: string;
+  label: string;
+  desc: string;
+  icon: typeof RotateCcwIcon;
+  run: () => void;
+}
+
 export function PromptComposer() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
+  const composerQuote = useWorkspaceStore((s) => s.quoteBySpace[s.activeSpaceId] ?? null);
   const queuedMessage = useWorkspaceStore((s) => s.queuedMessageBySpace[s.activeSpaceId] ?? "");
   const sending = useWorkspaceStore((s) => s.sendingBySpace[s.activeSpaceId] ?? false);
   const composerFocusNonce = useWorkspaceStore((s) => s.composerFocusNonce);
   const setComposerText = useWorkspaceStore((s) => s.setComposerText);
+  const clearComposerQuote = useWorkspaceStore((s) => s.clearComposerQuote);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
@@ -53,11 +66,13 @@ export function PromptComposer() {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState<number>(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const hasDraft = composerText.trim().length > 0;
+  const canSend = hasDraft || composerQuote !== null;
   const needsModel = hasSettings && !leadProvider?.hasSecret;
-  const hasExternalScope = space.scopes.some((scope) => scope.enabled && scope.icon !== "folder");
   const isStreaming = space.messages.some((m) => m.kind === "lead" && m.streaming);
   const workerBots = space.bots.filter((b) => !(b.isLead ?? b.id.startsWith("lead")));
   const activeTopicObj = space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
@@ -80,7 +95,77 @@ export function PromptComposer() {
     );
   }, [mentionQuery, space.bots]);
 
+  const slashCommands = useMemo<SlashCommandItem[]>(() => {
+    const base: SlashCommandItem[] = [
+      {
+        id: "digest",
+        cmd: "/简报",
+        label: "汇总近期动态",
+        desc: "让 Lila 梳理当前空间最近未读的外部消息",
+        icon: RotateCcwIcon,
+        run: () => fillComposer("帮我汇总当前空间最近的外部动态", { mode: "replace" }),
+      },
+      {
+        id: "remember",
+        cmd: "/记住",
+        label: "记住一条信息",
+        desc: "告诉 Lila 长期牢记的偏好、规则或联系人",
+        icon: BookOpenIcon,
+        run: () => fillComposer("请帮我记住：", { mode: "replace" }),
+      },
+      {
+        id: "search",
+        cmd: "/搜索",
+        label: "搜索空间记录",
+        desc: "查找历史消息、记忆、外部动态或切换空间（⌘K）",
+        icon: SearchIcon,
+        run: () => {
+          setComposerText("");
+          setActiveDialog("cmd");
+        },
+      },
+      {
+        id: "connections",
+        cmd: "/连接",
+        label: "管理外部连接",
+        desc: "接入 GitHub、Asana、邮箱、WhatsApp 或本地目录",
+        icon: PlugIcon,
+        run: () => {
+          setComposerText("");
+          setView("scopes");
+        },
+      },
+    ];
+    for (const bot of workerBots) {
+      base.push({
+        id: `bot-${bot.id}`,
+        cmd: `/交给${bot.name}`,
+        label: `交给 ${bot.name}`,
+        desc: bot.role || "异步派单给专业成员",
+        icon: AtSignIcon,
+        run: () => {
+          setComposerText(`@${bot.name} `);
+          textareaRef.current?.focus();
+        },
+      });
+    }
+    return base;
+  }, [fillComposer, setActiveDialog, setComposerText, setView, workerBots]);
+
+  const slashCandidates = useMemo(() => {
+    if (slashQuery === null) return [];
+    const q = slashQuery.toLowerCase();
+    if (!q) return slashCommands;
+    return slashCommands.filter(
+      (item) =>
+        item.cmd.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        item.desc.toLowerCase().includes(q),
+    );
+  }, [slashCommands, slashQuery]);
+
   const mentionOpen = mentionQuery !== null && mentionCandidates.length > 0;
+  const slashOpen = !mentionOpen && slashQuery !== null && slashCandidates.length > 0;
 
   useEffect(() => {
     if (composerFocusNonce > 0) {
@@ -88,17 +173,26 @@ export function PromptComposer() {
     }
   }, [composerFocusNonce]);
 
-  const detectMention = (value: string, cursor: number) => {
+  const detectTriggers = (value: string, cursor: number) => {
     const before = value.slice(0, cursor);
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
-    if (match) {
+    const mentionMatch = /(?:^|\s)@([^\s@]*)$/.exec(before);
+    if (mentionMatch) {
       const atPos = before.lastIndexOf("@");
       setMentionStart(atPos);
-      setMentionQuery(match[1] ?? "");
+      setMentionQuery(mentionMatch[1] ?? "");
       setMentionIndex(0);
+      setSlashQuery(null);
+      return;
+    }
+    setMentionStart(-1);
+    setMentionQuery(null);
+
+    const slashMatch = /^\/([^\s/]*)$/.exec(before);
+    if (slashMatch) {
+      setSlashQuery(slashMatch[1] ?? "");
+      setSlashIndex(0);
     } else {
-      setMentionStart(-1);
-      setMentionQuery(null);
+      setSlashQuery(null);
     }
   };
 
@@ -122,10 +216,20 @@ export function PromptComposer() {
     }
   };
 
+  const applySlashCommand = (item: SlashCommandItem) => {
+    setSlashQuery(null);
+    item.run();
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  };
+
   const handleSubmit = () => {
-    if (!hasDraft || needsModel) return;
+    if (!canSend || needsModel) return;
     if (isStreaming) {
-      queueMessage(composerText);
+      if (hasDraft) {
+        queueMessage(composerText);
+      }
       return;
     }
     sendMessage();
@@ -174,28 +278,28 @@ export function PromptComposer() {
               </span>
               <span className="truncate">{queuedMessage}</span>
             </span>
-            <span className="flex shrink-0 items-center gap-0.5">
+            <span className="flex shrink-0 items-center gap-1">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="size-5 rounded-md text-muted-foreground hover:text-foreground"
+                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
                 aria-label="编辑待发消息"
                 title="拉回输入框编辑"
                 onClick={popQueuedMessageToDraft}
               >
-                <PencilIcon className="size-3" />
+                <PencilIcon className="size-3.5" />
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="size-5 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
                 aria-label="取消待发消息"
                 title="取消排队"
                 onClick={clearQueuedMessage}
               >
-                <XIcon className="size-3" />
+                <XIcon className="size-3.5" />
               </Button>
             </span>
           </div>
@@ -206,9 +310,9 @@ export function PromptComposer() {
           <div
             role="listbox"
             aria-label="选择要 @ 的团队成员"
-            className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[300px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
+            className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[320px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
           >
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
               选择成员（↑↓ 选择，Enter 确认）
             </div>
             {mentionCandidates.map((bot, idx) => {
@@ -226,7 +330,7 @@ export function PromptComposer() {
                   }}
                   onMouseEnter={() => setMentionIndex(idx)}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                    "flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
                     selected
                       ? "bg-accent text-accent-foreground"
                       : "text-foreground hover:bg-muted/60",
@@ -235,7 +339,7 @@ export function PromptComposer() {
                   <Avatar size="sm" className="size-5">
                     <AvatarFallback
                       className={cn(
-                        "text-[10px] font-semibold",
+                        "text-xs font-semibold",
                         isLead
                           ? "bg-primary text-primary-foreground"
                           : "bg-muted text-foreground",
@@ -245,8 +349,50 @@ export function PromptComposer() {
                     </AvatarFallback>
                   </Avatar>
                   <span className="font-medium">{bot.name}</span>
-                  <span className="ml-auto truncate text-[11px] text-muted-foreground">
+                  <span className="ml-auto truncate text-xs text-muted-foreground">
                     {bot.role}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* /Slash command autocomplete popover */}
+        {slashOpen && (
+          <div
+            role="listbox"
+            aria-label="快捷指令"
+            className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[360px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
+          >
+            <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+              快捷指令（↑↓ 选择，Enter 确认）
+            </div>
+            {slashCandidates.map((item, idx) => {
+              const Icon = item.icon;
+              const selected = idx === slashIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashCommand(item);
+                  }}
+                  onMouseEnter={() => setSlashIndex(idx)}
+                  className={cn(
+                    "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                    selected
+                      ? "bg-accent text-accent-foreground"
+                      : "text-foreground hover:bg-muted/60",
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="shrink-0 text-sm font-medium">{item.cmd}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">
+                    {item.desc}
                   </span>
                 </button>
               );
@@ -267,6 +413,29 @@ export function PromptComposer() {
             </div>
           )}
 
+          {/* Removable quote chip (never overwrites user draft) */}
+          {composerQuote && (
+            <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1.5 text-xs ring-1 ring-border">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <QuoteIcon className="size-3.5 shrink-0 text-info-foreground" />
+                <span className="shrink-0 font-medium text-foreground">
+                  {composerQuote.label}：
+                </span>
+                <span className="truncate">{composerQuote.snippet}</span>
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+                aria-label="移除引用"
+                onClick={clearComposerQuote}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            </div>
+          )}
+
           <InputGroupTextarea
             ref={textareaRef}
             rows={1}
@@ -274,15 +443,16 @@ export function PromptComposer() {
             onChange={(e) => {
               const val = e.target.value;
               setComposerText(val);
-              detectMention(val, e.target.selectionStart ?? val.length);
+              detectTriggers(val, e.target.selectionStart ?? val.length);
             }}
             onClick={(e) => {
               const target = e.currentTarget;
-              detectMention(target.value, target.selectionStart ?? target.value.length);
+              detectTriggers(target.value, target.selectionStart ?? target.value.length);
             }}
             onBlur={() => {
               window.setTimeout(() => {
                 setMentionQuery(null);
+                setSlashQuery(null);
               }, 120);
             }}
             onKeyDown={(e) => {
@@ -311,6 +481,31 @@ export function PromptComposer() {
                   return;
                 }
               }
+              if (slashOpen) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashIndex((i) => (i + 1) % slashCandidates.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashIndex(
+                    (i) => (i - 1 + slashCandidates.length) % slashCandidates.length,
+                  );
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  const chosen = slashCandidates[slashIndex];
+                  if (chosen) applySlashCommand(chosen);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSlashQuery(null);
+                  return;
+                }
+              }
               // Recall last sent user message with ArrowUp when input is empty
               if (
                 e.key === "ArrowUp" &&
@@ -333,9 +528,11 @@ export function PromptComposer() {
             placeholder={
               isStreaming
                 ? "Lila 正在回复中，输入下一句按 Enter 自动排队，或按 Esc 停止…"
-                : activeTopic !== "all"
-                  ? `在「${activeTopicObj.name}」主题下与 Lila 对话，或输入 @ 交代成员…`
-                  : "和 Lila 对话，或输入 @ 交代专业成员…"
+                : composerQuote
+                  ? "输入针对这条引用的追问…"
+                  : activeTopic !== "all"
+                    ? `在「${activeTopicObj.name}」主题下对话，输入 @ 交代成员，输入 / 呼出指令…`
+                    : "和 Lila 对话，输入 @ 交代成员，输入 / 呼出快捷指令…"
             }
             className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
           />
@@ -349,10 +546,11 @@ export function PromptComposer() {
                 <Button
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="sm"
+                  className="h-7 gap-1.5 px-2.5 text-xs"
                   onClick={() => openAppSettings("models")}
                 >
-                  <KeyRoundIcon data-icon="inline-start" />
+                  <KeyRoundIcon className="size-3.5" />
                   配置对话模型
                 </Button>
                 <span id="composer-model-status" className="text-xs text-muted-foreground">
@@ -360,51 +558,21 @@ export function PromptComposer() {
                 </span>
               </div>
             ) : (
-              <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-                {/* Explicit topic destination pill (only shown when space has multiple topics) */}
-                {(space.topics.length > 2 || activeTopic !== "all") && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          className={cn(
-                            "gap-1 font-normal",
-                            activeTopic !== "all"
-                              ? "bg-info/10 text-info-foreground hover:bg-info/15 hover:text-info-foreground"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                      }
-                    >
-                      {activeTopic !== "all" ? (
-                        <StatusDot tone={activeTopicObj.dot} />
-                      ) : (
-                        <TagIcon className="size-3" />
-                      )}
-                      <span className="max-w-[96px] truncate">
-                        {activeTopic !== "all" ? activeTopicObj.name : "归类主题"}
-                      </span>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" side="top">
-                      {space.topics.map((t) => (
-                        <DropdownMenuItem
-                          key={t.id}
-                          onClick={() => setActiveTopic(t.id)}
-                          className="gap-2 text-xs"
-                        >
-                          {t.id !== "all" ? (
-                            <StatusDot tone={t.dot} />
-                          ) : (
-                            <TagIcon className="size-3 text-muted-foreground" />
-                          )}
-                          <span>{t.id === "all" ? "不指定主题（通用）" : t.name}</span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {/* Active topic indicator pill (only shown when explicitly filtered to a topic) */}
+                {activeTopic !== "all" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 bg-info/10 px-2 text-xs font-normal text-info-foreground hover:bg-info/15 hover:text-info-foreground"
+                    title="点击退出当前主题限定"
+                    onClick={() => setActiveTopic("all")}
+                  >
+                    <StatusDot tone={activeTopicObj.dot} />
+                    <span className="max-w-[96px] truncate">{activeTopicObj.name}</span>
+                    <XIcon className="size-3 opacity-75" />
+                  </Button>
                 )}
 
                 {/* @Member picker */}
@@ -415,12 +583,12 @@ export function PromptComposer() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="xs"
-                          className="font-normal text-muted-foreground"
+                          size="sm"
+                          className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
                         />
                       }
                     >
-                      <AtSignIcon data-icon="inline-start" />
+                      <AtSignIcon className="size-3.5" />
                       成员
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" side="top">
@@ -428,53 +596,50 @@ export function PromptComposer() {
                         <DropdownMenuItem
                           key={bot.id}
                           onClick={() => mentionMember(bot.name)}
-                          className="gap-2 text-xs"
+                          className="gap-2 text-sm"
                         >
                           <span className="font-medium">@{bot.name}</span>
-                          <span className="text-muted-foreground">{bot.role}</span>
+                          <span className="text-xs text-muted-foreground">{bot.role}</span>
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
 
-                {!hasDraft && (
-                  <>
-                    {hasExternalScope ? (
+                {/* /Slash commands trigger */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
-                        className="font-normal text-muted-foreground"
-                        onClick={() => fillComposer("帮我汇总当前空间最近的外部动态")}
-                      >
-                        <RotateCcwIcon data-icon="inline-start" />
-                        汇总近期动态
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="font-normal text-muted-foreground"
-                        onClick={() => setView("scopes")}
-                      >
-                        <PlugIcon data-icon="inline-start" />
-                        管理数据源
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      className="font-normal text-muted-foreground"
-                      onClick={() => setActiveDialog("cmd")}
-                    >
-                      <SearchIcon data-icon="inline-start" />
-                      搜索空间
-                    </Button>
-                  </>
-                )}
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
+                      />
+                    }
+                  >
+                    <SlashIcon className="size-3.5" />
+                    指令
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" side="top" className="w-64">
+                    {slashCommands.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <DropdownMenuItem
+                          key={item.id}
+                          onClick={() => applySlashCommand(item)}
+                          className="gap-2 text-sm"
+                        >
+                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="font-medium">{item.cmd}</span>
+                          <span className="ml-auto truncate text-xs text-muted-foreground">
+                            {item.label}
+                          </span>
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
 
@@ -483,12 +648,12 @@ export function PromptComposer() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="xs"
-                  className="h-7 gap-1 rounded-lg px-2 text-xs"
+                  size="sm"
+                  className="h-7 gap-1 rounded-lg px-2.5 text-xs"
                   onClick={handleSubmit}
                   title="当前回复完成后自动发出"
                 >
-                  <ClockIcon className="size-3" />
+                  <ClockIcon className="size-3.5" />
                   <span>排队</span>
                 </Button>
               )}
@@ -496,7 +661,7 @@ export function PromptComposer() {
                 <Button
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="sm"
                   className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
                   onClick={abortStreaming}
                   aria-label="停止生成"
@@ -510,10 +675,10 @@ export function PromptComposer() {
                   size="icon-sm"
                   className="size-7 shrink-0 rounded-lg"
                   onClick={handleSubmit}
-                  disabled={!hasDraft || sending || needsModel}
+                  disabled={!canSend || sending || needsModel}
                   aria-label={sending ? "正在发送消息" : "发送消息"}
                 >
-                  {sending ? <Spinner /> : <ArrowUpIcon />}
+                  {sending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
                 </Button>
               )}
             </div>

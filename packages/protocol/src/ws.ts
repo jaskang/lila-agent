@@ -6,6 +6,7 @@ import type {
   ConnectorAccountView,
   ExternalEventRecord,
   MessageSummary,
+  ModelProviderModelsResult,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
   PendingItem,
@@ -22,7 +23,7 @@ import type {
 } from "./domain.js";
 import type { ScopeDescriptor } from "./connector.js";
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export const MemoryCategorySchema = z.enum([
   "fact",
@@ -258,6 +259,13 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("connector.contact.alias"),
+    accountId: z.string().min(1).optional(),
+    contactId: z.string().min(1).max(80),
+    displayName: z.string().min(1).max(80),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("connector.scopes.list"),
     accountId: z.string().min(1),
   }),
@@ -357,6 +365,14 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     baseUrl: z.string().trim().optional(),
     apiKey: z.string().optional(),
     modelId: z.string().min(1).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.provider.models"),
+    providerId: z.string().min(1).optional(),
+    kind: ModelProviderKindSchema.optional(),
+    baseUrl: z.string().trim().optional(),
+    apiKey: z.string().optional(),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -607,6 +623,8 @@ export interface ModelProviderUpsertResult {
 }
 
 export type ModelProviderTestCommandResult = ModelProviderTestResult;
+
+export type ModelProviderModelsCommandResult = ModelProviderModelsResult;
 
 export interface SpaceHistorySearchResult {
   messages: SpaceMessage[];

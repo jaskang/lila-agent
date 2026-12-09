@@ -221,6 +221,13 @@ function getSelfMentionIds(): Set<string> {
   return ids;
 }
 
+function formatPhoneFallback(digits: string): string | null {
+  const clean = digits.replace(/^\+/, "").trim();
+  // Real E.164 phone numbers are typically 8-13 digits; 14+ digits are usually internal WhatsApp LIDs
+  if (!/^\d{8,13}$/.test(clean)) return null;
+  return `+${clean}`;
+}
+
 function buildResolvedContactMap(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [bare, name] of contactNames.entries()) {
@@ -235,6 +242,16 @@ function buildResolvedContactMap(): Record<string, string> {
       if (peerName) {
         out[bare] = peerName;
         break;
+      }
+    }
+    // If no display name exists yet, fall back to a linked real phone number instead of opaque 14-digit LID
+    if (!out[bare]) {
+      for (const peer of peers) {
+        const phone = formatPhoneFallback(peer);
+        if (phone) {
+          out[bare] = phone;
+          break;
+        }
       }
     }
   }
@@ -512,19 +529,29 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
     linkAliases(participant, participantPn);
   }
 
-  const pushName = msg.pushName?.trim();
-  if (!fromMe && pushName) {
+  const pushName =
+    msg.pushName?.trim() ||
+    ((msg as { verifiedBizName?: string }).verifiedBizName?.trim() ?? "") ||
+    undefined;
+  const bracketPrefixMatch = /^\[([^\]\n]{1,24})\][:：]\s*/.exec(rawText.trim());
+  const inferredName =
+    pushName ||
+    (bracketPrefixMatch && !isPureNumericName(bracketPrefixMatch[1]!)
+      ? bracketPrefixMatch[1]!.trim()
+      : undefined);
+
+  if (!fromMe && inferredName) {
     if (isGroup && participant) {
-      upsertContactName(participant, pushName, "normal");
-      if (participantAlt) upsertContactName(participantAlt, pushName, "normal");
-      if (participantPn) upsertContactName(participantPn, pushName, "normal");
+      upsertContactName(participant, inferredName, "normal");
+      if (participantAlt) upsertContactName(participantAlt, inferredName, "normal");
+      if (participantPn) upsertContactName(participantPn, inferredName, "normal");
     } else if (!isGroup) {
-      upsertContactName(remoteJid, pushName, "normal");
+      upsertContactName(remoteJid, inferredName, "normal");
     }
   }
 
   if (!isGroup) {
-    upsertKnownChat(remoteJid, fromMe ? undefined : pushName);
+    upsertKnownChat(remoteJid, fromMe ? undefined : inferredName);
   } else {
     upsertKnownChat(remoteJid);
   }
@@ -534,11 +561,24 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
   const chatName = knownChats.get(remoteJid)?.name ?? remoteJid;
 
   const selfName = getSelfInfo().name;
+  const resolvedPhoneFallback = (() => {
+    const bare = participant ? extractBareId(participant) : extractBareId(remoteJid);
+    const peers = bare ? aliasLinks.get(bare) : undefined;
+    if (peers) {
+      for (const p of peers) {
+        const formatted = formatPhoneFallback(p);
+        if (formatted) return formatted;
+      }
+    }
+    return bare ? formatPhoneFallback(bare) : null;
+  })();
+
   const senderName = fromMe
     ? selfName ? `${selfName}(我)` : "我"
     : (participant ? resolveDisplayName(participant) : null) ||
-      pushName ||
+      inferredName ||
       (!isGroup ? resolveDisplayName(remoteJid) : null) ||
+      resolvedPhoneFallback ||
       (participant ? extractBareId(participant) : undefined) ||
       chatName;
 

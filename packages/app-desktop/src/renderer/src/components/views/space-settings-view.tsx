@@ -2,6 +2,8 @@ import type { BotExecutorKind } from "@lila/protocol";
 import { useEffect, useState } from "react";
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   ClockIcon,
   PlayIcon,
   PlusIcon,
@@ -70,6 +72,7 @@ export function SpaceSettingsView() {
   const [confirmRemoveBot, setConfirmRemoveBot] = useState<SpaceBot | null>(null);
   const [confirmDeleteSched, setConfirmDeleteSched] = useState<SpaceSchedule | null>(null);
   const [confirmArchiveSpace, setConfirmArchiveSpace] = useState(false);
+  const [showAdvancedExecutor, setShowAdvancedExecutor] = useState(false);
 
   useEffect(() => {
     setNameDraft(space.name);
@@ -115,12 +118,12 @@ export function SpaceSettingsView() {
       {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-semibold tracking-tight">
-            「{space.name}」空间设置
+          <span className="text-base font-semibold tracking-tight">
+            空间设置
           </span>
           <Badge
             variant="secondary"
-            className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
+            className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
           >
             仅作用于当前空间
           </Badge>
@@ -146,7 +149,7 @@ export function SpaceSettingsView() {
               type="button"
               onClick={() => setTab(t.id)}
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] transition-colors",
+                "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors",
                 active
                   ? "bg-accent font-medium text-accent-foreground"
                   : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
@@ -154,7 +157,7 @@ export function SpaceSettingsView() {
             >
               <Icon className="size-3.5 shrink-0" />
               <span>{t.label}</span>
-              <span className="text-[11px] text-muted-foreground/75 tabular-nums">
+              <span className="text-xs text-muted-foreground/75 tabular-nums">
                 {t.count}
               </span>
             </button>
@@ -169,13 +172,13 @@ export function SpaceSettingsView() {
               <div className="flex items-end justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
                 <div>
                   <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
-                  <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    每个空间默认配备 Lila 负责日常对话与调度，可按需增配专业成员在后台隔离执行任务。
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    每个空间默认配备总管负责日常对话与调度，可按需增配专业成员在后台异步执行任务。
                   </p>
                 </div>
                 <Button
-                  size="xs"
-                  className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+                  size="sm"
+                  className="h-7 gap-1 rounded-lg px-2.5 text-xs"
                   onClick={() => setActiveDialog("add-bot")}
                 >
                   <PlusIcon className="size-3.5" />
@@ -186,24 +189,19 @@ export function SpaceSettingsView() {
               <div className="flex flex-col gap-2">
                 {space.bots.map((b) => {
                   const isLead = b.isLead ?? b.id.startsWith("lead");
-                  const isCodingRole =
-                    !isLead &&
-                    (b.roleKey === "engineer" ||
-                      (b.executorKind !== undefined &&
-                        b.executorKind !== "builtin"));
                   return (
                     <div
                       key={b.id}
                       className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <Avatar className="size-[30px]">
+                        <Avatar className="size-8">
                           <AvatarFallback
                             className={cn(
                               "text-xs font-semibold",
                               isLead
                                 ? "bg-primary text-primary-foreground"
-                                : "bg-background text-foreground",
+                                : "bg-background text-foreground ring-1 ring-border",
                             )}
                           >
                             {b.avatar}
@@ -211,14 +209,14 @@ export function SpaceSettingsView() {
                         </Avatar>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-[13.5px] font-semibold text-foreground">
+                            <span className="text-sm font-semibold text-foreground">
                               {b.name}
                             </span>
                             <Badge
                               variant="secondary"
-                              className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
+                              className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border"
                             >
-                              {isLead ? "主助手 · 默认" : "专业成员"}
+                              {isLead ? "总管 · 默认" : "专业成员"}
                             </Badge>
                           </div>
                           <div className="mt-0.5 text-xs text-muted-foreground">
@@ -228,33 +226,6 @@ export function SpaceSettingsView() {
                       </div>
 
                       <div className="flex items-center gap-2.5">
-                        {isCodingRole && (
-                          <NativeSelect
-                            size="sm"
-                            value={b.executorKind ?? "pi_coding"}
-                            onChange={(e) =>
-                              updateBotExecutor(
-                                b.id,
-                                e.target.value as BotExecutorKind,
-                              )
-                            }
-                            aria-label={`选择 ${b.name} 执行引擎`}
-                            className="w-[176px] bg-background text-xs"
-                          >
-                            <NativeSelectOption value="pi_coding">
-                              {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
-                            </NativeSelectOption>
-                            <NativeSelectOption value="agy_acp">
-                              {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
-                            </NativeSelectOption>
-                            <NativeSelectOption value="codex_app_server">
-                              {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
-                            </NativeSelectOption>
-                            <NativeSelectOption value="builtin">
-                              {EXECUTOR_DISPLAY_NAMES.builtin.label}
-                            </NativeSelectOption>
-                          </NativeSelect>
-                        )}
                         <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                           <StatusDot tone={b.tone} />
                           {b.status}
@@ -262,8 +233,8 @@ export function SpaceSettingsView() {
                         {!isLead && (
                           <Button
                             variant="ghost"
-                            size="xs"
-                            className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive-foreground"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive-foreground"
                             onClick={() => setConfirmRemoveBot(b)}
                           >
                             移除
@@ -275,33 +246,93 @@ export function SpaceSettingsView() {
                 })}
               </div>
 
-              {hasCodingBot && executorStatuses.length > 0 && (
-                <div className="flex flex-col gap-2 rounded-xl bg-surface p-4">
-                  <div className="text-xs font-semibold text-foreground">
-                    本机代码执行环境状态
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {executorStatuses.map((st) => (
-                      <div
-                        key={st.kind}
-                        className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-foreground">
-                            {EXECUTOR_DISPLAY_NAMES[st.kind]?.shortLabel ?? st.kind}
-                          </span>
-                          <StatusDot
-                            tone={st.available ? "success" : "muted"}
-                          />
+              {hasCodingBot && (
+                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedExecutor((v) => !v)}
+                    className="flex items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <span>高级设置：代码执行引擎（默认自动选择）</span>
+                    {showAdvancedExecutor ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                  </button>
+
+                  {showAdvancedExecutor && (
+                    <div className="flex flex-col gap-3 pt-2">
+                      {space.bots
+                        .filter(
+                          (b) =>
+                            !(b.isLead ?? b.id.startsWith("lead")) &&
+                            (b.roleKey === "engineer" ||
+                              (b.executorKind !== undefined &&
+                                b.executorKind !== "builtin")),
+                        )
+                        .map((b) => (
+                          <div
+                            key={b.id}
+                            className="flex items-center justify-between gap-3 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
+                          >
+                            <span className="text-sm font-medium text-foreground">
+                              {b.name}
+                            </span>
+                            <NativeSelect
+                              size="sm"
+                              value={b.executorKind ?? "pi_coding"}
+                              onChange={(e) =>
+                                updateBotExecutor(
+                                  b.id,
+                                  e.target.value as BotExecutorKind,
+                                )
+                              }
+                              aria-label={`选择 ${b.name} 执行引擎`}
+                              className="w-[184px] bg-background text-xs"
+                            >
+                              <NativeSelectOption value="pi_coding">
+                                {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
+                              </NativeSelectOption>
+                              <NativeSelectOption value="agy_acp">
+                                {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
+                              </NativeSelectOption>
+                              <NativeSelectOption value="codex_app_server">
+                                {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
+                              </NativeSelectOption>
+                              <NativeSelectOption value="builtin">
+                                {EXECUTOR_DISPLAY_NAMES.builtin.label}
+                              </NativeSelectOption>
+                            </NativeSelect>
+                          </div>
+                        ))}
+
+                      {executorStatuses.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          {executorStatuses.map((st) => (
+                            <div
+                              key={st.kind}
+                              className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-foreground">
+                                  {EXECUTOR_DISPLAY_NAMES[st.kind]?.shortLabel ?? st.kind}
+                                </span>
+                                <StatusDot
+                                  tone={st.available ? "success" : "muted"}
+                                />
+                              </div>
+                              <div className="truncate text-xs text-muted-foreground">
+                                {st.available
+                                  ? st.version || "已就绪"
+                                  : st.reason || "未检测到本机工具"}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                        <div className="truncate text-[11px] text-muted-foreground">
-                          {st.available
-                            ? st.version || "已就绪"
-                            : st.reason || "未检测到本机 CLI"}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -313,7 +344,7 @@ export function SpaceSettingsView() {
                 <h2 className="text-base font-semibold tracking-tight">
                   定时汇报与穿透提醒
                 </h2>
-                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                <p className="mt-0.5 text-sm text-muted-foreground">
                   外部消息默认静默同步入库，并按以下节奏在本空间推送结构化简报，避免打扰。
                 </p>
               </div>
@@ -331,18 +362,18 @@ export function SpaceSettingsView() {
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13.5px] font-semibold text-foreground">
+                          <span className="text-sm font-semibold text-foreground">
                             {sc.name}
                           </span>
                           <Badge
                             variant="secondary"
                             title={sc.cron}
-                            className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border tabular-nums"
+                            className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border tabular-nums"
                           >
                             {formatCronHuman(sc.cron)}
                           </Badge>
                         </div>
-                        <p className="mt-1 text-[12.5px] text-muted-foreground">
+                        <p className="mt-1 text-sm text-muted-foreground">
                           {sc.desc}
                         </p>
                       </div>
@@ -350,7 +381,7 @@ export function SpaceSettingsView() {
                         <Button
                           variant="outline"
                           size="xs"
-                          className="h-6 gap-1 rounded-md px-2 text-[11px]"
+                          className="h-6 gap-1 rounded-md px-2 text-xs"
                           onClick={() => void runScheduleNow(sc.id)}
                         >
                           <PlayIcon className="size-3" />
@@ -456,7 +487,7 @@ export function SpaceSettingsView() {
                       + 添加
                     </Button>
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     当前触发计划：{formatCronHuman(effectiveCron)}
                     <span className="ml-2 font-mono text-muted-foreground/75">
                       ({effectiveCron})
@@ -473,7 +504,7 @@ export function SpaceSettingsView() {
                 <h2 className="text-base font-semibold tracking-tight">
                   空间概览与主题分类
                 </h2>
-                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                <p className="mt-0.5 text-sm text-muted-foreground">
                   当单个空间承接多个耦合项目时，可用主题对简报、待办和记忆进行轻量归类。
                 </p>
               </div>
@@ -487,7 +518,7 @@ export function SpaceSettingsView() {
                     <Input
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
-                      className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+                      className="h-8 flex-1 rounded-lg bg-background text-sm"
                     />
                     <Button
                       size="sm"
@@ -509,7 +540,7 @@ export function SpaceSettingsView() {
                     value={descDraft}
                     onChange={(e) => setDescDraft(e.target.value)}
                     placeholder="例如：负责公司核心产品研发与客户交付跟进…"
-                    className="rounded-lg bg-background text-[13px]"
+                    className="rounded-lg bg-background text-sm"
                   />
                   {descDraft.trim() !== (space.description ?? "").trim() && (
                     <div className="flex justify-end">
@@ -528,10 +559,10 @@ export function SpaceSettingsView() {
 
               <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold text-foreground">
+                  <span className="text-sm font-semibold text-foreground">
                     空间内主题
                   </span>
-                  <span className="text-[11.5px] text-muted-foreground/75">
+                  <span className="text-xs text-muted-foreground/75">
                     用于对话筛选、早报分组与记忆归类
                   </span>
                 </div>
@@ -571,7 +602,7 @@ export function SpaceSettingsView() {
                       }
                     }}
                     placeholder="新增主题名，例如：Q1 性能优化…"
-                    className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+                    className="h-8 flex-1 rounded-lg bg-background text-sm"
                   />
                   <Button
                     variant="secondary"
@@ -591,7 +622,7 @@ export function SpaceSettingsView() {
               {/* Space lifecycle: archive */}
               <div className="flex items-center justify-between gap-4 rounded-xl bg-surface p-4">
                 <div>
-                  <div className="text-[13px] font-semibold text-foreground">
+                  <div className="text-sm font-semibold text-foreground">
                     归档当前空间
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">

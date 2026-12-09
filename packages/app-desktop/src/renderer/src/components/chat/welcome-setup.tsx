@@ -1,6 +1,13 @@
 import type { ModelProviderKind } from "@lila/protocol";
-import { AlertCircleIcon, ArrowRightIcon, CheckCircle2Icon, SparklesIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  ArrowRightIcon,
+  CheckCircle2Icon,
+  ExternalLinkIcon,
+  SparklesIcon,
+} from "lucide-react";
 import { useState } from "react";
+import { ModelIdCombobox } from "@/components/overlays/model-id-combobox";
 import { PasswordInput } from "@/components/overlays/password-input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -18,6 +25,7 @@ const QUICK_PROVIDERS: Array<{
   baseUrl: string;
   modelId: string;
   placeholder: string;
+  keyConsoleUrl?: string;
 }> = [
   {
     kind: "deepseek",
@@ -27,6 +35,7 @@ const QUICK_PROVIDERS: Array<{
     baseUrl: "https://api.deepseek.com",
     modelId: "deepseek-chat",
     placeholder: "粘贴 DeepSeek API Key (sk-...)",
+    keyConsoleUrl: "https://platform.deepseek.com/api_keys",
   },
   {
     kind: "openai_compatible",
@@ -35,6 +44,7 @@ const QUICK_PROVIDERS: Array<{
     baseUrl: "https://api.siliconflow.cn/v1",
     modelId: "deepseek-ai/DeepSeek-V3",
     placeholder: "粘贴网关 API Key (sk-...)",
+    keyConsoleUrl: "https://cloud.siliconflow.cn/account/ak",
   },
   {
     kind: "openai",
@@ -43,6 +53,7 @@ const QUICK_PROVIDERS: Array<{
     baseUrl: "",
     modelId: "gpt-4o-mini",
     placeholder: "粘贴 OpenAI API Key (sk-...)",
+    keyConsoleUrl: "https://platform.openai.com/api-keys",
   },
   {
     kind: "anthropic",
@@ -51,6 +62,7 @@ const QUICK_PROVIDERS: Array<{
     baseUrl: "",
     modelId: "claude-sonnet-4-20250514",
     placeholder: "粘贴 Anthropic API Key (sk-ant-...)",
+    keyConsoleUrl: "https://console.anthropic.com/settings/keys",
   },
   {
     kind: "google",
@@ -59,6 +71,7 @@ const QUICK_PROVIDERS: Array<{
     baseUrl: "",
     modelId: "gemini-2.5-flash",
     placeholder: "粘贴 Gemini API Key (AIza...)",
+    keyConsoleUrl: "https://aistudio.google.com/apikey",
   },
 ];
 
@@ -81,6 +94,14 @@ export function WelcomeSetup() {
   const canSubmit =
     apiKey.trim().length > 0 &&
     (!isCustomGateway || (baseUrl.trim().length > 0 && modelId.trim().length > 0));
+
+  const openExternal = (url: string) => {
+    if (window.lila?.openExternal) {
+      void window.lila.openExternal(url);
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
 
   const submit = async (skipTest = false) => {
     if (!canSubmit || submitting) return;
@@ -109,10 +130,10 @@ export function WelcomeSetup() {
           </AvatarFallback>
         </Avatar>
         <div className="min-w-0">
-          <h1 className="text-base font-semibold tracking-tight text-foreground">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">
             你好，我是你的桌面助理 Lila
           </h1>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             这里不需要反复新建聊天：我会在同一个空间里长期记住你的事情、帮你打理邮件与项目，重要操作发出前都会先给你确认。
           </p>
         </div>
@@ -126,11 +147,11 @@ export function WelcomeSetup() {
         className="flex flex-col gap-4 rounded-xl bg-background p-4 ring-1 ring-border"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
             <SparklesIcon className="size-3.5 text-muted-foreground" />
             第一步：接入一个 AI 模型即可开始对话
           </span>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             密钥仅保存在本机钥匙串
           </span>
         </div>
@@ -148,7 +169,7 @@ export function WelcomeSetup() {
                   setError(null);
                 }}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors",
                   active
                     ? "bg-primary text-primary-foreground"
                     : "bg-surface text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -156,7 +177,7 @@ export function WelcomeSetup() {
               >
                 <span>{p.label}</span>
                 {p.badge && !active && (
-                  <span className="text-[10px] text-info-foreground">{p.badge}</span>
+                  <span className="text-xs text-info-foreground">{p.badge}</span>
                 )}
               </button>
             );
@@ -165,9 +186,21 @@ export function WelcomeSetup() {
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="welcome-api-key" className="text-xs">
-              {preset.name} API Key
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="welcome-api-key" className="text-xs">
+                {preset.name} API Key
+              </Label>
+              {preset.keyConsoleUrl && (
+                <button
+                  type="button"
+                  onClick={() => openExternal(preset.keyConsoleUrl!)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-info-foreground hover:underline"
+                >
+                  <span>如何获取 API Key</span>
+                  <ExternalLinkIcon className="size-3" />
+                </button>
+              )}
+            </div>
             <PasswordInput
               id="welcome-api-key"
               autoFocus
@@ -200,12 +233,15 @@ export function WelcomeSetup() {
                 <Label htmlFor="welcome-model-id" className="text-xs">
                   模型名称（Model ID）
                 </Label>
-                <Input
+                <ModelIdCombobox
                   id="welcome-model-id"
                   value={modelId}
-                  onChange={(e) => setModelId(e.target.value)}
-                  placeholder="deepseek-ai/DeepSeek-V3"
-                  className="h-8 font-mono text-xs"
+                  kind="openai_compatible"
+                  baseUrl={baseUrl}
+                  apiKey={apiKey}
+                  onChange={setModelId}
+                  placeholder="选择或输入模型 ID"
+                  className="w-full"
                 />
               </div>
             </div>
@@ -220,10 +256,10 @@ export function WelcomeSetup() {
               <div>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="secondary"
                   disabled={submitting}
-                  className="h-6 rounded-md px-2 text-[11px]"
+                  className="h-7 rounded-md px-2.5 text-xs"
                   onClick={() => void submit(true)}
                 >
                   跳过验证，直接保存并进入
@@ -262,7 +298,7 @@ export function WelcomeSetup() {
         </div>
       </form>
 
-      <div className="grid grid-cols-3 gap-2 text-[11.5px] text-muted-foreground">
+      <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
         <div className="flex items-center gap-1.5">
           <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
           <span>长期记住你的习惯</span>

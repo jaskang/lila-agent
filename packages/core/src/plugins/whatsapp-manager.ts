@@ -419,10 +419,16 @@ export class WhatsAppWorkerManager {
         existing.meta.contactNames !== null
           ? (existing.meta.contactNames as Record<string, string>)
           : {};
-      const mergedMap: Record<string, string> = {
-        ...prevMap,
-        ...msg.contactNames,
-      };
+      const mergedMap: Record<string, string> = { ...prevMap };
+      for (const [k, v] of Object.entries(msg.contactNames)) {
+        const existingName = mergedMap[k];
+        const isIncomingPhoneFallback = /^\+\d{6,20}$/.test(v.trim());
+        const hasRealExistingName =
+          Boolean(existingName) && !/^\+?\d{6,20}$/.test(existingName!.trim());
+        // Never overwrite a real contact/user alias with a numeric phone fallback
+        if (isIncomingPhoneFallback && hasRealExistingName) continue;
+        mergedMap[k] = v;
+      }
 
       if (existing) {
         this.plugins.upsertAccount({

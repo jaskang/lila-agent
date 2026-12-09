@@ -32,6 +32,7 @@ export function TopTitlebar() {
   const spaces = useWorkspaceStore((s) => s.spaces);
   const activeSpaceId = useWorkspaceStore((s) => s.activeSpaceId);
   const view = useWorkspaceStore((s) => s.view);
+  const appSettingsOpen = useWorkspaceStore((s) => s.appSettingsOpen);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const rightClosed = useWorkspaceStore((s) => s.rightClosed);
   const themeMode = useWorkspaceStore((s) => s.themeMode);
@@ -42,6 +43,7 @@ export function TopTitlebar() {
   const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const setAppSettingsOpen = useWorkspaceStore((s) => s.setAppSettingsOpen);
   const archiveSpace = useWorkspaceStore((s) => s.archiveSpace);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
 
@@ -114,7 +116,7 @@ export function TopTitlebar() {
               const pendingCount = space.pendingItems.filter(
                 (p) => p.status === "pending",
               ).length;
-              const active = view !== "app-settings" && activeSpaceId === space.id;
+              const active = activeSpaceId === space.id;
               return (
                 <ContextMenu key={space.id}>
                   <ContextMenuTrigger
@@ -127,7 +129,7 @@ export function TopTitlebar() {
                           idx < 9 ? `${space.name}（⌘${idx + 1}）` : space.name
                         }
                         className={cn(
-                          "inline-flex h-7 max-w-[148px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
+                          "inline-flex h-7 max-w-[148px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium transition-colors active:scale-[0.98]",
                           active
                             ? "border-border bg-card text-card-foreground shadow-xs"
                             : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
@@ -267,12 +269,14 @@ export function TopTitlebar() {
                   size="icon-sm"
                   className={cn(
                     "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-                    view === "app-settings" &&
+                    appSettingsOpen &&
                       "bg-card text-card-foreground shadow-2xs ring-1 ring-border",
                   )}
-                  onClick={() => openAppSettings()}
+                  onClick={() =>
+                    appSettingsOpen ? setAppSettingsOpen(false) : openAppSettings()
+                  }
                   aria-label="应用设置"
-                  aria-current={view === "app-settings" ? "page" : undefined}
+                  aria-expanded={appSettingsOpen}
                 />
               }
             >

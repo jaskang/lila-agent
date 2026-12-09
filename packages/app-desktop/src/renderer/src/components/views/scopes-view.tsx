@@ -36,51 +36,88 @@ import {
   useWorkspaceStore,
 } from "@/store/workspace-store";
 
-interface ToolCatalogItem {
-  id: "github" | "email" | "asana" | "whatsapp" | "mcp-bridge";
+type SourceId = "local" | "email" | "github" | "asana" | "whatsapp" | "mcp-bridge";
+
+interface SourceCatalogItem {
+  id: SourceId;
   name: string;
   icon: ChannelIcon;
-  hint: string;
+  shortHint: string;
+  description: string;
   autoReady: boolean;
 }
 
-const TOOL_CATALOG: ToolCatalogItem[] = [
+const SOURCE_CATALOG: SourceCatalogItem[] = [
+  {
+    id: "local",
+    name: "本地文件夹",
+    icon: "folder",
+    shortHint: "代码目录与沙箱",
+    description: "绑定本机代码或文档目录，让工程师在安全沙箱里排查、修改与运行测试。",
+    autoReady: true,
+  },
   {
     id: "email",
     name: "Email 邮箱",
     icon: "mail",
-    hint: "连上即用 · 自动同步收件箱",
+    shortHint: "自动同步收件箱",
+    description: "连上即用，自动同步收件箱并支持按主题归类与关键词紧急提醒。",
     autoReady: true,
   },
   {
     id: "github",
     name: "GitHub",
     icon: "github",
-    hint: "挑选要关注的仓库（PR / Issue）",
+    shortHint: "仓库 PR 与 Issue",
+    description: "按空间挑选要关注的 GitHub 仓库，静默汇总 PR、Issue 与评审动态。",
     autoReady: false,
   },
   {
     id: "asana",
     name: "Asana",
     icon: "asana",
-    hint: "挑选要跟踪的项目任务",
+    shortHint: "项目任务与进度",
+    description: "挑选当前空间负责的 Asana 项目，自动追踪任务变更与到期风险。",
     autoReady: false,
   },
   {
     id: "whatsapp",
     name: "WhatsApp",
     icon: "whatsapp",
-    hint: "仅关注你勾选的群聊或联系人",
+    shortHint: "指定群聊与联系人",
+    description: "保持在线同步，仅关注你主动勾选的客户群聊或联系人，绝不打扰无关消息。",
     autoReady: false,
   },
   {
     id: "mcp-bridge",
     name: "MCP 外部工具",
     icon: "plug",
-    hint: "连上即用 · 自动启用服务工具",
+    shortHint: "扩展第三方服务",
+    description: "接入官方远程或本机扩展工具，连上即可自动启用，写操作均需你确认。",
     autoReady: true,
   },
 ];
+
+function scopeMatchesSource(scope: SpaceScope, sourceId: SourceId): boolean {
+  switch (sourceId) {
+    case "local":
+      return (
+        scope.connectorId === "local-workspace" ||
+        scope.connectorId === "local" ||
+        scope.icon === "folder"
+      );
+    case "email":
+      return scope.connectorId === "email" || scope.icon === "mail";
+    case "github":
+      return scope.connectorId === "github" || scope.icon === "github";
+    case "asana":
+      return scope.connectorId === "asana" || scope.icon === "asana";
+    case "whatsapp":
+      return scope.connectorId === "whatsapp" || scope.icon === "whatsapp";
+    case "mcp-bridge":
+      return scope.connectorId === "mcp-bridge" || scope.icon === "plug";
+  }
+}
 
 export function ScopesView() {
   const space = useActiveSpace();
@@ -98,6 +135,13 @@ export function ScopesView() {
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
 
+  // Master-detail active source (defaults to local workspace folder)
+  const [selectedSourceId, setSelectedSourceId] = useState<SourceId>("local");
+  const [selectedAccountIdBySource, setSelectedAccountIdBySource] = useState<
+    Partial<Record<SourceId, string>>
+  >({});
+  const [scopeSearch, setScopeSearch] = useState("");
+
   const [showManualPath, setShowManualPath] = useState(false);
   const [manualPath, setManualPath] = useState("");
   const [binding, setBinding] = useState(false);
@@ -106,12 +150,14 @@ export function ScopesView() {
   const [authDialogConnector, setAuthDialogConnector] =
     useState<AuthDialogConnectorId | null>(null);
 
-  // Inline scope picker for a connected account
+  // Inline scope picker for the active connected account
   const [pickingAccountId, setPickingAccountId] = useState<string | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [remoteError, setRemoteError] = useState(false);
   const [remoteScopes, setRemoteScopes] = useState<ScopeDescriptor[]>([]);
   const [remoteFilter, setRemoteFilter] = useState("");
+  const [selectedRemoteIds, setSelectedRemoteIds] = useState<Set<string>>(new Set());
+  const [showPickerAdvanced, setShowPickerAdvanced] = useState(false);
   const [urgentKeywords, setUrgentKeywords] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("all");
   const [bindingAll, setBindingAll] = useState(false);
@@ -135,14 +181,56 @@ export function ScopesView() {
   const connectedAccounts = connectorAccounts.filter(
     (account) => account.authState === "connected",
   );
+
+  const activeSource =
+    SOURCE_CATALOG.find((s) => s.id === selectedSourceId) ?? SOURCE_CATALOG[0]!;
+  const isLocalSource = activeSource.id === "local";
+
+  const activeSourceAccounts = isLocalSource
+    ? []
+    : connectedAccounts.filter((acc) => acc.connectorId === activeSource.id);
+  const activeAccount =
+    activeSourceAccounts.find(
+      (acc) => acc.id === selectedAccountIdBySource[activeSource.id],
+    ) ??
+    activeSourceAccounts[0] ??
+    null;
+
   const pickingAccount =
-    connectedAccounts.find((acc) => acc.id === pickingAccountId) ?? null;
+    pickingAccountId &&
+    activeSourceAccounts.some((acc) => acc.id === pickingAccountId)
+      ? activeSourceAccounts.find((acc) => acc.id === pickingAccountId) ?? null
+      : null;
+
+  const activeSourceScopes = space.scopes.filter((sc) =>
+    scopeMatchesSource(sc, activeSource.id),
+  );
+  const activeEnabledCount = activeSourceScopes.filter((s) => s.enabled).length;
+
+  const filteredActiveScopes = scopeSearch.trim()
+    ? activeSourceScopes.filter((sc) => {
+        const q = scopeSearch.trim().toLowerCase();
+        return (
+          sc.name.toLowerCase().includes(q) ||
+          sc.detail.toLowerCase().includes(q)
+        );
+      })
+    : activeSourceScopes;
 
   const canSync = space.scopes.some(
     (scope) =>
       scope.enabled &&
       (scope.icon === "github" || scope.icon === "asana" || scope.icon === "mail"),
   );
+
+  const handleSelectSource = (sourceId: SourceId) => {
+    if (sourceId === selectedSourceId) return;
+    setSelectedSourceId(sourceId);
+    setPickingAccountId(null);
+    setEditingScopeId(null);
+    setShowManualPath(false);
+    setScopeSearch("");
+  };
 
   const handlePickDirectory = async () => {
     const picked = await window.lila?.pickDirectory?.();
@@ -164,16 +252,32 @@ export function ScopesView() {
     setBinding(false);
   };
 
-  const openScopePicker = async (accountId: string) => {
+  const openScopePicker = async (accountId: string, autoPreselect = false) => {
     const request = ++scopeRequest.current;
     setPickingAccountId(accountId);
     setRemoteScopes([]);
+    setSelectedRemoteIds(new Set());
+    setShowPickerAdvanced(false);
     setRemoteFilter("");
     setRemoteError(false);
     setLoadingRemote(true);
     try {
       const list = await listConnectorAccountScopes(accountId);
-      if (scopeRequest.current === request) setRemoteScopes(list);
+      if (scopeRequest.current === request) {
+        setRemoteScopes(list);
+        if (autoPreselect) {
+          const existing = new Set(
+            space.scopes
+              .filter((s) => s.accountId === accountId)
+              .map((s) => s.detail),
+          );
+          const suggested = list
+            .filter((item) => !existing.has(item.externalId))
+            .slice(0, 3)
+            .map((item) => item.externalId);
+          setSelectedRemoteIds(new Set(suggested));
+        }
+      }
     } catch {
       if (scopeRequest.current === request) setRemoteError(true);
     } finally {
@@ -182,13 +286,30 @@ export function ScopesView() {
   };
 
   const handleAccountConnected = (account: ConnectorAccountView) => {
-    // Email & MCP auto-bind defaults; for selective connectors, open picker right here
+    const sourceId = account.connectorId as SourceId;
+    if (SOURCE_CATALOG.some((s) => s.id === sourceId)) {
+      setSelectedSourceId(sourceId);
+      setSelectedAccountIdBySource((prev) => ({
+        ...prev,
+        [sourceId]: account.id,
+      }));
+    }
+    // Email & MCP auto-bind defaults; for selective connectors, open picker with smart preselection
     if (
       account.connectorId === "github" ||
       account.connectorId === "asana" ||
       account.connectorId === "whatsapp"
     ) {
-      void openScopePicker(account.id);
+      void openScopePicker(account.id, true);
+    }
+  };
+
+  const handleConnectActiveSource = () => {
+    if (activeSource.id === "local") return;
+    if (activeSource.id === "whatsapp") {
+      setActiveDialog("qr");
+    } else {
+      setAuthDialogConnector(activeSource.id);
     }
   };
 
@@ -238,6 +359,56 @@ export function ScopesView() {
     (item) => !boundExternalIds.has(item.externalId),
   );
 
+  const toggleRemoteSelection = (externalId: string) => {
+    setSelectedRemoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(externalId)) {
+        next.delete(externalId);
+      } else {
+        next.add(externalId);
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmSelectedScopes = async () => {
+    if (!pickingAccount || bindingAll) return;
+    const toBind = remoteScopes.filter(
+      (item) =>
+        selectedRemoteIds.has(item.externalId) &&
+        !boundExternalIds.has(item.externalId),
+    );
+    if (toBind.length === 0) {
+      setPickingAccountId(null);
+      return;
+    }
+    setBindingAll(true);
+    const keywords = urgentKeywords
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const item of toBind) {
+      await bindExternalScope({
+        accountId: pickingAccount.id,
+        scopeExternalId: item.externalId,
+        scopeName: item.name,
+        scopeType: item.scopeType,
+        topicId: selectedTopicId === "all" ? null : selectedTopicId,
+        urgentKeywords: keywords,
+      });
+    }
+    setBindingAll(false);
+    setSelectedRemoteIds(new Set());
+    setPickingAccountId(null);
+    if (
+      pickingAccount.connectorId === "github" ||
+      pickingAccount.connectorId === "asana" ||
+      pickingAccount.connectorId === "email"
+    ) {
+      void syncActiveSpaceNow();
+    }
+  };
+
   const handleBindAllFiltered = async () => {
     if (!pickingAccount || unboundFiltered.length === 0 || bindingAll) return;
     setBindingAll(true);
@@ -256,17 +427,26 @@ export function ScopesView() {
       });
     }
     setBindingAll(false);
+    setPickingAccountId(null);
+    if (
+      pickingAccount.connectorId === "github" ||
+      pickingAccount.connectorId === "asana" ||
+      pickingAccount.connectorId === "email"
+    ) {
+      void syncActiveSpaceNow();
+    }
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* Top Bar */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-semibold tracking-tight">
-            「{space.name}」数据源
+          <span className="text-base font-semibold tracking-tight">
+            连接
           </span>
           {lastSyncedLabel && (
-            <span className="text-[11px] text-muted-foreground/75 tabular-nums">
+            <span className="text-xs text-muted-foreground/75 tabular-nums">
               上次同步：{lastSyncedLabel}
             </span>
           )}
@@ -275,193 +455,282 @@ export function ScopesView() {
           {coreStatus === "connected" && canSync && (
             <Button
               variant="secondary"
-              size="xs"
+              size="sm"
               disabled={syncing}
-              className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+              className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
               onClick={() => void handleSyncNow()}
             >
               {syncing ? (
-                <Spinner className="size-3" />
+                <Spinner className="size-3.5" />
               ) : (
-                <RefreshCwIcon className="size-3" />
+                <RefreshCwIcon className="size-3.5" />
               )}
               <span>立即同步</span>
             </Button>
           )}
           <Button
             variant="ghost"
-            size="xs"
-            className="h-[26px] rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="sm"
+            className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => openAppSettings("accounts")}
           >
-            管理已连账号
+            全局账号
           </Button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
         <div className="mx-auto flex max-w-[780px] flex-col gap-6">
-          {/* Unified one-stop tool catalog */}
+          {/* Top Source Selector Cards (clean overview, actions consolidated below) */}
           <section className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                  接入工具与文件夹
-                </h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  直接在这里连接常用工具。邮箱与 MCP 连上即自动开启；GitHub、Asana、WhatsApp 可按需挑选关注的仓库、项目或群聊。
-                </p>
-              </div>
+            <div>
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                外部工具与本地目录
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                选择要让 Lila 看到的工具或目录，授权后勾选需要关注的项目即可自动同步。
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {/* Local workspace folder card */}
-              <div className="flex flex-col justify-between gap-3 rounded-xl bg-surface p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-foreground ring-1 ring-border">
-                    <ChannelGlyph icon="folder" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-foreground">
-                      本地文件夹
-                    </div>
-                    <div className="mt-0.5 text-[11.5px] text-muted-foreground">
-                      让工程师在安全沙箱里查看或修改代码
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowManualPath((v) => !v)}
-                    className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    {showManualPath ? (
-                      <ChevronDownIcon className="size-3" />
-                    ) : (
-                      <ChevronRightIcon className="size-3" />
-                    )}
-                    <span>粘贴路径</span>
-                  </button>
-                  {Boolean(window.lila?.pickDirectory) ? (
-                    <Button
-                      size="xs"
-                      disabled={binding}
-                      className="h-7 gap-1 rounded-lg px-2.5 text-xs"
-                      onClick={() => void handlePickDirectory()}
-                    >
-                      <FolderPlusIcon className="size-3" />
-                      <span>选择文件夹</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      className="h-7 rounded-lg px-2.5 text-xs"
-                      onClick={() => setShowManualPath(true)}
-                    >
-                      添加路径
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {/* Built-in external connectors */}
-              {TOOL_CATALOG.map((tool) => {
-                const accounts = connectedAccounts.filter(
-                  (a) => a.connectorId === tool.id,
+            <div
+              role="tablist"
+              aria-label="选择数据源"
+              className="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+            >
+              {SOURCE_CATALOG.map((source) => {
+                const selected = selectedSourceId === source.id;
+                const accounts =
+                  source.id === "local"
+                    ? []
+                    : connectedAccounts.filter((a) => a.connectorId === source.id);
+                const sourceScopes = space.scopes.filter((s) =>
+                  scopeMatchesSource(s, source.id),
                 );
+                const enabledCount = sourceScopes.filter((s) => s.enabled).length;
                 const primaryAcc = accounts[0] ?? null;
-                const boundCount = space.scopes.filter(
-                  (s) =>
-                    s.enabled &&
-                    (s.connectorId === tool.id ||
-                      (tool.id === "email" && s.icon === "mail") ||
-                      (tool.id === "github" && s.icon === "github") ||
-                      (tool.id === "asana" && s.icon === "asana") ||
-                      (tool.id === "whatsapp" && s.icon === "whatsapp")),
-                ).length;
+
+                const subtitle =
+                  source.id === "local"
+                    ? sourceScopes.length > 0
+                      ? `已绑定 ${sourceScopes.length} 个目录`
+                      : source.shortHint
+                    : primaryAcc
+                      ? accounts.length > 1
+                        ? `${primaryAcc.displayName} 等 ${accounts.length} 个`
+                        : primaryAcc.displayName
+                      : source.shortHint;
 
                 return (
-                  <div
-                    key={tool.id}
-                    className="flex flex-col justify-between gap-3 rounded-xl bg-surface p-3.5"
+                  <button
+                    key={source.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => handleSelectSource(source.id)}
+                    className={cn(
+                      "flex flex-col gap-2 rounded-xl p-3 text-left transition-colors active:scale-[0.99]",
+                      selected
+                        ? "bg-background ring-1 ring-foreground/25 shadow-xs"
+                        : "bg-surface ring-1 ring-transparent hover:bg-muted/70",
+                    )}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-foreground ring-1 ring-border">
-                          <ChannelGlyph icon={tool.icon} />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground ring-1 ring-border",
+                            selected ? "bg-surface" : "bg-background",
+                          )}
+                        >
+                          <ChannelGlyph icon={source.icon} />
                         </span>
-                        <div className="min-w-0">
-                          <div className="truncate text-[13px] font-semibold text-foreground">
-                            {tool.name}
-                          </div>
-                          <div className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
-                            {primaryAcc ? primaryAcc.displayName : tool.hint}
-                          </div>
-                        </div>
+                        <span className="truncate text-sm font-semibold text-foreground">
+                          {source.name}
+                        </span>
                       </div>
-                      {boundCount > 0 && (
+
+                      {enabledCount > 0 ? (
                         <Badge
                           variant="secondary"
-                          className="h-5 shrink-0 rounded-md bg-success/10 px-1.5 text-[10.5px] font-medium text-success-foreground tabular-nums"
+                          className="h-5 shrink-0 rounded-md bg-success/10 px-1.5 text-xs font-medium text-success-foreground tabular-nums"
                         >
-                          已启用 {boundCount}
+                          已启用 {enabledCount}
                         </Badge>
-                      )}
+                      ) : primaryAcc ? (
+                        <Badge
+                          variant="secondary"
+                          className="h-5 shrink-0 rounded-md bg-background px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                        >
+                          已连接
+                        </Badge>
+                      ) : null}
                     </div>
 
-                    <div className="flex items-center justify-end gap-1.5">
-                      {primaryAcc ? (
-                        <>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            className="h-7 rounded-lg px-2.5 text-xs"
-                            onClick={() => void openScopePicker(primaryAcc.id)}
-                          >
-                            {tool.autoReady ? "调整范围" : "选择关注项"}
-                          </Button>
-                          {tool.id !== "whatsapp" && (
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              title={`新增另一个 ${tool.name} 账号`}
-                              aria-label={`新增另一个 ${tool.name} 账号`}
-                              className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
-                              onClick={() => {
-                                if (tool.id !== "whatsapp") {
-                                  setAuthDialogConnector(tool.id);
-                                }
-                              }}
-                            >
-                              <PlusIcon className="size-3.5" />
-                            </Button>
-                          )}
-                        </>
-                      ) : (
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          className="h-7 rounded-lg px-2.5 text-xs"
-                          onClick={() => {
-                            if (tool.id === "whatsapp") {
-                              setActiveDialog("qr");
-                            } else {
-                              setAuthDialogConnector(tool.id);
-                            }
-                          }}
-                        >
-                          {tool.id === "whatsapp" ? "扫码连接" : "连接"}
-                        </Button>
-                      )}
+                    <div className="truncate text-xs text-muted-foreground">
+                      {subtitle}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
+          </section>
 
-            {showManualPath && (
+          {/* Bottom Detail Panel for Selected Source */}
+          <section
+            role="tabpanel"
+            aria-label={`${activeSource.name} 配置与启用项`}
+            className="flex flex-col gap-4 border-t border-border pt-5"
+          >
+            {/* Detail Header + Consolidated Source Actions */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-foreground ring-1 ring-border">
+                  <ChannelGlyph icon={activeSource.icon} />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold tracking-tight text-foreground">
+                      {activeSource.name}
+                    </h3>
+                    {activeSourceScopes.length > 0 && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        已启用 {activeEnabledCount} / {activeSourceScopes.length}
+                      </span>
+                    )}
+                    {!isLocalSource && activeSourceAccounts.length === 1 && activeAccount && (
+                      <Badge
+                        variant="secondary"
+                        className="h-5 rounded-md bg-surface px-2 text-xs font-normal text-muted-foreground ring-1 ring-border"
+                      >
+                        {activeAccount.displayName}
+                      </Badge>
+                    )}
+                    {!isLocalSource && activeSourceAccounts.length > 1 && activeAccount && (
+                      <NativeSelect
+                        size="sm"
+                        aria-label="切换账号"
+                        value={activeAccount.id}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedAccountIdBySource((prev) => ({
+                            ...prev,
+                            [activeSource.id]: nextId,
+                          }));
+                          if (pickingAccountId) {
+                            void openScopePicker(nextId);
+                          }
+                        }}
+                        className="h-6 w-[164px] bg-background text-xs"
+                      >
+                        {activeSourceAccounts.map((acc) => (
+                          <NativeSelectOption key={acc.id} value={acc.id}>
+                            {acc.displayName}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {activeSource.description}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action buttons for the active source */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isLocalSource ? (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="h-7 gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowManualPath((v) => !v)}
+                    >
+                      {showManualPath ? (
+                        <ChevronDownIcon className="size-3" />
+                      ) : (
+                        <ChevronRightIcon className="size-3" />
+                      )}
+                      <span>粘贴路径</span>
+                    </Button>
+                    {Boolean(window.lila?.pickDirectory) ? (
+                      <Button
+                        size="xs"
+                        disabled={binding}
+                        className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+                        onClick={() => void handlePickDirectory()}
+                      >
+                        <FolderPlusIcon className="size-3.5" />
+                        <span>选择文件夹</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        className="h-7 rounded-lg px-2.5 text-xs"
+                        onClick={() => setShowManualPath(true)}
+                      >
+                        添加路径
+                      </Button>
+                    )}
+                  </>
+                ) : activeAccount ? (
+                  <>
+                    {activeSource.id === "whatsapp" ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={handleConnectActiveSource}
+                      >
+                        扫码重连
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="h-7 gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={handleConnectActiveSource}
+                      >
+                        <PlusIcon className="size-3" />
+                        <span>新增账号</span>
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant={pickingAccount ? "secondary" : "default"}
+                      className="h-7 rounded-lg px-2.5 text-xs"
+                      onClick={() => {
+                        if (pickingAccount) {
+                          setPickingAccountId(null);
+                        } else {
+                          void openScopePicker(activeAccount.id);
+                        }
+                      }}
+                    >
+                      {pickingAccount
+                        ? "收起选择列表"
+                        : activeSource.autoReady
+                          ? "调整范围"
+                          : "选择关注项"}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="xs"
+                    className="h-7 rounded-lg px-3 text-xs"
+                    onClick={handleConnectActiveSource}
+                  >
+                    {activeSource.id === "whatsapp"
+                      ? "扫码连接 WhatsApp"
+                      : `连接 ${activeSource.name}`}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Manual local path input bar */}
+            {isLocalSource && showManualPath && (
               <div className="flex items-center gap-2 rounded-xl bg-surface p-3 ring-1 ring-border">
                 <Input
                   autoFocus
@@ -487,322 +756,435 @@ export function ScopesView() {
                 </Button>
               </div>
             )}
-          </section>
 
-          {/* Inline scope picker drawer/panel for selected connected account */}
-          {pickingAccount && (
-            <section className="flex flex-col gap-3 rounded-xl bg-surface p-4 ring-1 ring-border">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    选择「{pickingAccount.displayName}」中要关注的资源
-                  </span>
-                  {connectedAccounts.filter(
-                    (a) => a.connectorId === pickingAccount.connectorId,
-                  ).length > 1 && (
-                    <NativeSelect
-                      size="sm"
-                      aria-label="切换账号"
-                      value={pickingAccount.id}
-                      onChange={(e) => void openScopePicker(e.target.value)}
-                      className="w-[160px] bg-background text-xs"
+            {/* Inline scope picker wizard for the active external account */}
+            {pickingAccount && (
+              <div className="flex flex-col gap-3 rounded-xl bg-surface p-4 ring-1 ring-border">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-semibold text-foreground">
+                      勾选要关注的内容（{pickingAccount.displayName}）
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      已为你智能预选最近活跃项，确认后将立即首次同步。
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {unboundFiltered.length > 1 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={bindingAll}
+                        className="h-7 rounded-md px-2.5 text-xs"
+                        onClick={() => void handleBindAllFiltered()}
+                      >
+                        {bindingAll
+                          ? "启用中…"
+                          : `全部关注 (${Math.min(unboundFiltered.length, 25)})`}
+                      </Button>
+                    )}
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="关闭选择面板"
+                      className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                      onClick={() => setPickingAccountId(null)}
                     >
-                      {connectedAccounts
-                        .filter(
-                          (a) => a.connectorId === pickingAccount.connectorId,
-                        )
-                        .map((acc) => (
-                          <NativeSelectOption key={acc.id} value={acc.id}>
-                            {acc.displayName}
-                          </NativeSelectOption>
-                        ))}
-                    </NativeSelect>
-                  )}
+                      <XIcon className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {unboundFiltered.length > 1 && (
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[200px] flex-1">
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={remoteFilter}
+                      onChange={(e) => setRemoteFilter(e.target.value)}
+                      placeholder="搜索仓库、项目、文件夹或联系人…"
+                      className="h-8 rounded-lg bg-background pl-8 text-xs"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1 px-2.5 text-xs text-muted-foreground"
+                    onClick={() => setShowPickerAdvanced((v) => !v)}
+                  >
+                    {showPickerAdvanced ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span>主题与提醒词（可选）</span>
+                  </Button>
+                </div>
+
+                {showPickerAdvanced && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-background/70 p-2.5 ring-1 ring-border">
+                    {space.topics.length > 2 && (
+                      <NativeSelect
+                        size="sm"
+                        aria-label="归属主题"
+                        value={selectedTopicId}
+                        onChange={(e) => setSelectedTopicId(e.target.value)}
+                        className="w-[140px] bg-background text-xs"
+                      >
+                        <NativeSelectOption value="all">归属：通用</NativeSelectOption>
+                        {space.topics
+                          .filter((t) => t.id !== "all")
+                          .map((t) => (
+                            <NativeSelectOption key={t.id} value={t.id}>
+                              {t.name}
+                            </NativeSelectOption>
+                          ))}
+                      </NativeSelect>
+                    )}
+                    <Input
+                      value={urgentKeywords}
+                      onChange={(e) => setUrgentKeywords(e.target.value)}
+                      aria-label="重要提醒关键词（可选）"
+                      placeholder="重要提醒词（可选，逗号分隔，命中立刻通知）"
+                      className="h-8 min-w-[220px] flex-1 rounded-lg bg-background text-xs"
+                    />
+                  </div>
+                )}
+
+                {loadingRemote ? (
+                  <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
+                    <Spinner className="size-3.5" />
+                    <span role="status">正在读取可用列表…</span>
+                  </div>
+                ) : remoteError ? (
+                  <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                    <span role="status">暂时无法读取列表，请稍后重试。</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => void openScopePicker(pickingAccount.id)}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                ) : filteredRemoteScopes.length === 0 ? (
+                  <div className="py-2 text-xs text-muted-foreground">
+                    {remoteScopes.length === 0
+                      ? "该账号下暂未发现可勾选的项目。"
+                      : "没有匹配搜索词的项目。"}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1">
+                      {filteredRemoteScopes.map((item) => {
+                        const alreadyBound = boundExternalIds.has(item.externalId);
+                        const checked =
+                          alreadyBound || selectedRemoteIds.has(item.externalId);
+                        return (
+                          <button
+                            key={item.externalId}
+                            type="button"
+                            disabled={alreadyBound}
+                            onClick={() => toggleRemoteSelection(item.externalId)}
+                            className={cn(
+                              "flex min-h-10 w-full items-center justify-between gap-2.5 rounded-lg bg-background px-3 py-2 text-left ring-1 transition-colors",
+                              alreadyBound
+                                ? "cursor-default opacity-65 ring-border"
+                                : checked
+                                  ? "ring-foreground/30"
+                                  : "ring-border hover:bg-muted/40",
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={cn(
+                                  "inline-flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
+                                  checked
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-input bg-background",
+                                )}
+                              >
+                                {checked && <CheckIcon className="size-3" />}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-medium text-foreground">
+                                  {item.name}
+                                </div>
+                                <div className="truncate font-mono text-xs text-muted-foreground">
+                                  {item.externalId}
+                                </div>
+                              </div>
+                            </div>
+                            {alreadyBound && (
+                              <Badge
+                                variant="secondary"
+                                className="h-5 shrink-0 rounded-md px-1.5 text-xs"
+                              >
+                                已关注
+                              </Badge>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                      <span className="text-xs text-muted-foreground">
+                        已勾选 {selectedRemoteIds.size} 项
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs"
+                          onClick={() => setPickingAccountId(null)}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={bindingAll || selectedRemoteIds.size === 0}
+                          className="h-8 px-3 text-xs"
+                          onClick={() => void handleConfirmSelectedScopes()}
+                        >
+                          {bindingAll
+                            ? "正在启用并同步…"
+                            : `完成关注并同步 (${selectedRemoteIds.size})`}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Bound scopes list for the active source only */}
+            {activeSourceScopes.length === 0 ? (
+              <div className="flex flex-col items-center gap-2.5 rounded-xl bg-surface/60 px-6 py-9 text-center">
+                <div className="text-xs font-medium text-foreground">
+                  {isLocalSource
+                    ? "当前空间暂未绑定本地文件夹"
+                    : activeAccount
+                      ? `当前空间尚未启用任何 ${activeSource.name} 关注项`
+                      : `尚未连接 ${activeSource.name} 账号`}
+                </div>
+                <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
+                  {isLocalSource
+                    ? "添加本地项目目录后，工程师即可在沙箱中排查代码、修改文件并运行测试。"
+                    : activeAccount
+                      ? "点击下方按钮挑选该账号下要同步进当前空间的资源范围。"
+                      : activeSource.description}
+                </p>
+                <div className="pt-1">
+                  {isLocalSource ? (
+                    Boolean(window.lila?.pickDirectory) ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={binding}
+                        className="h-7 gap-1.5 rounded-lg px-3 text-xs"
+                        onClick={() => void handlePickDirectory()}
+                      >
+                        <FolderPlusIcon className="size-3.5" />
+                        <span>选择本地文件夹</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="h-7 rounded-lg px-3 text-xs"
+                        onClick={() => setShowManualPath(true)}
+                      >
+                        粘贴文件夹路径
+                      </Button>
+                    )
+                  ) : activeAccount ? (
+                    !pickingAccount && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="h-7 rounded-lg px-3 text-xs"
+                        onClick={() => void openScopePicker(activeAccount.id)}
+                      >
+                        {activeSource.autoReady ? "查看并调整范围" : "选择要关注的资源"}
+                      </Button>
+                    )
+                  ) : (
                     <Button
                       size="xs"
                       variant="outline"
-                      disabled={bindingAll}
-                      className="h-6 rounded-md px-2 text-[11px]"
-                      onClick={() => void handleBindAllFiltered()}
+                      className="h-7 rounded-lg px-3 text-xs"
+                      onClick={handleConnectActiveSource}
                     >
-                      {bindingAll
-                        ? "启用中…"
-                        : `一键全部启用 (${Math.min(unboundFiltered.length, 25)})`}
+                      {activeSource.id === "whatsapp"
+                        ? "扫码连接 WhatsApp"
+                        : `立即连接 ${activeSource.name}`}
                     </Button>
                   )}
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label="关闭资源选择面板"
-                    className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                    onClick={() => setPickingAccountId(null)}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[180px] flex-1">
-                  <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={remoteFilter}
-                    onChange={(e) => setRemoteFilter(e.target.value)}
-                    placeholder="搜索仓库、项目、文件夹或联系人…"
-                    className="h-7 rounded-lg bg-background pl-8 text-xs"
-                  />
-                </div>
-                {space.topics.length > 2 && (
-                  <NativeSelect
-                    size="sm"
-                    aria-label="归属主题"
-                    value={selectedTopicId}
-                    onChange={(e) => setSelectedTopicId(e.target.value)}
-                    className="w-[120px] bg-background text-xs"
-                  >
-                    <NativeSelectOption value="all">归属：通用</NativeSelectOption>
-                    {space.topics
-                      .filter((t) => t.id !== "all")
-                      .map((t) => (
-                        <NativeSelectOption key={t.id} value={t.id}>
-                          {t.name}
-                        </NativeSelectOption>
-                      ))}
-                  </NativeSelect>
-                )}
-                <Input
-                  value={urgentKeywords}
-                  onChange={(e) => setUrgentKeywords(e.target.value)}
-                  aria-label="重要提醒关键词（可选）"
-                  placeholder="重要提醒词（可选，逗号分隔）"
-                  className="h-7 w-[190px] rounded-lg bg-background text-xs"
-                />
-              </div>
-
-              {loadingRemote ? (
-                <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
-                  <Spinner className="size-3.5" />
-                  <span role="status">正在读取可用列表…</span>
-                </div>
-              ) : remoteError ? (
-                <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-                  <span role="status">暂时无法读取列表，请稍后重试。</span>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => void openScopePicker(pickingAccount.id)}
-                  >
-                    重试
-                  </Button>
-                </div>
-              ) : filteredRemoteScopes.length === 0 ? (
-                <div className="py-2 text-xs text-muted-foreground">
-                  {remoteScopes.length === 0
-                    ? "该账号下暂未发现可勾选的资源。"
-                    : "没有匹配搜索词的资源。"}
-                </div>
-              ) : (
-                <div className="flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1">
-                  {filteredRemoteScopes.map((item) => {
-                    const alreadyBound = boundExternalIds.has(item.externalId);
-                    return (
-                      <div
-                        key={item.externalId}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-foreground">
-                            {item.name}
-                          </div>
-                          <div className="truncate font-mono text-[11px] text-muted-foreground">
-                            {item.externalId}
-                          </div>
-                        </div>
-                        <Button
-                          size="xs"
-                          variant={alreadyBound ? "secondary" : "default"}
-                          disabled={alreadyBound}
-                          className="h-6 shrink-0 gap-1 rounded-md px-2.5 text-[11px]"
-                          onClick={() =>
-                            void bindExternalScope({
-                              accountId: pickingAccount.id,
-                              scopeExternalId: item.externalId,
-                              scopeName: item.name,
-                              scopeType: item.scopeType,
-                              topicId:
-                                selectedTopicId === "all"
-                                  ? null
-                                  : selectedTopicId,
-                              urgentKeywords: urgentKeywords
-                                .split(/[,，]/)
-                                .map((s) => s.trim())
-                                .filter(Boolean),
-                            })
-                          }
-                        >
-                          {alreadyBound && <CheckIcon className="size-3" />}
-                          <span>{alreadyBound ? "已启用" : "启用"}</span>
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* Bound scopes list */}
-          <section className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
-                当前空间已启用（{space.scopes.length}）
-              </h2>
-            </div>
-
-            {space.scopes.length === 0 ? (
-              <div className="rounded-xl bg-surface/60 py-8 text-center text-xs text-muted-foreground">
-                还没有启用任何工具或文件夹。点击上方卡片即可一键接入。
               </div>
             ) : (
-              <div className="flex flex-col gap-2">
-                {space.scopes.map((sc) => {
-                  const topicLabel =
-                    sc.topicId && sc.topicId !== "all"
-                      ? topicNameById.get(sc.topicId)
-                      : null;
-                  const isEditing = editingScopeId === sc.id;
-                  const isLocal = sc.icon === "folder";
+              <div className="flex flex-col gap-2.5">
+                {activeSourceScopes.length >= 5 && (
+                  <div className="relative">
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={scopeSearch}
+                      onChange={(e) => setScopeSearch(e.target.value)}
+                      placeholder={`筛选已启用的 ${activeSource.name} 项目…`}
+                      className="h-8 rounded-lg bg-surface pl-8 text-xs"
+                    />
+                  </div>
+                )}
 
-                  return (
-                    <div
-                      key={sc.id}
-                      className="flex flex-col gap-2.5 rounded-xl bg-surface px-4 py-3"
-                    >
-                      <div className="flex items-center justify-between gap-3.5">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
-                            <ChannelGlyph icon={sc.icon} />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-[13.5px] font-medium text-foreground">
-                                {sc.name}
+                {filteredActiveScopes.length === 0 ? (
+                  <div className="rounded-xl bg-surface/60 py-6 text-center text-xs text-muted-foreground">
+                    没有匹配「{scopeSearch.trim()}」的已启用项
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {filteredActiveScopes.map((sc) => {
+                      const topicLabel =
+                        sc.topicId && sc.topicId !== "all"
+                          ? topicNameById.get(sc.topicId)
+                          : null;
+                      const isEditing = editingScopeId === sc.id;
+                      const isLocal = sc.icon === "folder";
+
+                      return (
+                        <div
+                          key={sc.id}
+                          className="flex flex-col gap-2.5 rounded-xl bg-surface px-4 py-3"
+                        >
+                          <div className="flex items-center justify-between gap-3.5">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
+                                <ChannelGlyph icon={sc.icon} />
                               </span>
-                              {topicLabel && (
-                                <Badge
-                                  variant="secondary"
-                                  className="h-5 rounded-md bg-background px-1.5 text-[10.5px] font-medium text-muted-foreground ring-1 ring-border"
-                                >
-                                  {topicLabel}
-                                </Badge>
-                              )}
-                              {sc.urgentKeywords && sc.urgentKeywords.length > 0 && (
-                                <Badge
-                                  variant="secondary"
-                                  className="h-5 rounded-md bg-warning/15 px-1.5 text-[10.5px] font-medium text-warning-foreground"
-                                >
-                                  重要提醒：{sc.urgentKeywords.join("、")}
-                                </Badge>
-                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-sm font-medium text-foreground">
+                                    {sc.name}
+                                  </span>
+                                  {topicLabel && (
+                                    <Badge
+                                      variant="secondary"
+                                      className="h-5 rounded-md bg-background px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                                    >
+                                      {topicLabel}
+                                    </Badge>
+                                  )}
+                                  {sc.urgentKeywords &&
+                                    sc.urgentKeywords.length > 0 && (
+                                      <Badge
+                                        variant="secondary"
+                                        className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground"
+                                      >
+                                        重要提醒：{sc.urgentKeywords.join("、")}
+                                      </Badge>
+                                    )}
+                                </div>
+                                <div className="truncate font-mono text-xs text-muted-foreground">
+                                  {sc.detail}
+                                </div>
+                              </div>
                             </div>
-                            <div className="truncate font-mono text-xs text-muted-foreground">
-                              {sc.detail}
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={`编辑 ${sc.name} 配置`}
+                                title="编辑归属主题与重要提醒词"
+                                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                onClick={() =>
+                                  isEditing
+                                    ? setEditingScopeId(null)
+                                    : startEditScope(sc)
+                                }
+                              >
+                                <PencilIcon className="size-3.5" />
+                              </Button>
+                              <Switch
+                                checked={sc.enabled}
+                                onCheckedChange={() => toggleScope(sc.id)}
+                                aria-label={`开关 ${sc.name}`}
+                              />
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={`移除 ${sc.name}`}
+                                className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                                onClick={() => setConfirmRemoveScope(sc)}
+                              >
+                                <Trash2Icon className="size-3.5" />
+                              </Button>
                             </div>
                           </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`编辑 ${sc.name} 配置`}
-                            title="编辑归属主题与重要提醒词"
-                            className="size-7 rounded-md text-muted-foreground hover:text-foreground"
-                            onClick={() =>
-                              isEditing ? setEditingScopeId(null) : startEditScope(sc)
-                            }
-                          >
-                            <PencilIcon className="size-3.5" />
-                          </Button>
-                          <Switch
-                            checked={sc.enabled}
-                            onCheckedChange={() => toggleScope(sc.id)}
-                            aria-label={`开关 ${sc.name}`}
-                          />
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`移除 ${sc.name}`}
-                            className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                            onClick={() => setConfirmRemoveScope(sc)}
-                          >
-                            <Trash2Icon className="size-3.5" />
-                          </Button>
-                        </div>
-                      </div>
 
-                      {isEditing && (
-                        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 pl-[42px]">
-                          {space.topics.length > 2 && (
-                            <NativeSelect
-                              size="sm"
-                              aria-label="归属主题"
-                              value={editTopicId}
-                              onChange={(e) => setEditTopicId(e.target.value)}
-                              className="w-[140px] bg-background text-xs"
-                            >
-                              <NativeSelectOption value="all">
-                                归属：通用
-                              </NativeSelectOption>
-                              {space.topics
-                                .filter((t) => t.id !== "all")
-                                .map((t) => (
-                                  <NativeSelectOption key={t.id} value={t.id}>
-                                    {t.name}
+                          {isEditing && (
+                            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 pl-[42px]">
+                              {space.topics.length > 2 && (
+                                <NativeSelect
+                                  size="sm"
+                                  aria-label="归属主题"
+                                  value={editTopicId}
+                                  onChange={(e) => setEditTopicId(e.target.value)}
+                                  className="w-[140px] bg-background text-xs"
+                                >
+                                  <NativeSelectOption value="all">
+                                    归属：通用
                                   </NativeSelectOption>
-                                ))}
-                            </NativeSelect>
+                                  {space.topics
+                                    .filter((t) => t.id !== "all")
+                                    .map((t) => (
+                                      <NativeSelectOption key={t.id} value={t.id}>
+                                        {t.name}
+                                      </NativeSelectOption>
+                                    ))}
+                                </NativeSelect>
+                              )}
+                              {!isLocal && (
+                                <Input
+                                  value={editKeywords}
+                                  onChange={(e) => setEditKeywords(e.target.value)}
+                                  placeholder="重要提醒关键词（逗号分隔，命中时立刻通知）"
+                                  className="h-7 min-w-[200px] flex-1 rounded-lg bg-background text-xs"
+                                />
+                              )}
+                              <div className="ml-auto flex items-center gap-1.5">
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  className="h-7 rounded-lg px-2 text-xs"
+                                  onClick={() => setEditingScopeId(null)}
+                                >
+                                  取消
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  disabled={savingEdit}
+                                  className="h-7 rounded-lg px-2.5 text-xs"
+                                  onClick={() => void commitEditScope(sc.id)}
+                                >
+                                  {savingEdit ? "保存中…" : "保存"}
+                                </Button>
+                              </div>
+                            </div>
                           )}
-                          {!isLocal && (
-                            <Input
-                              value={editKeywords}
-                              onChange={(e) => setEditKeywords(e.target.value)}
-                              placeholder="重要提醒关键词（逗号分隔，命中时立刻通知）"
-                              className="h-7 min-w-[200px] flex-1 rounded-lg bg-background text-xs"
-                            />
-                          )}
-                          <div className="ml-auto flex items-center gap-1.5">
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              className="h-7 rounded-lg px-2 text-xs"
-                              onClick={() => setEditingScopeId(null)}
-                            >
-                              取消
-                            </Button>
-                            <Button
-                              size="xs"
-                              disabled={savingEdit}
-                              className="h-7 rounded-lg px-2.5 text-xs"
-                              onClick={() => void commitEditScope(sc.id)}
-                            >
-                              {savingEdit ? "保存中…" : "保存"}
-                            </Button>
-                          </div>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </section>
         </div>
       </div>
 
-      {/* In-place connector auth dialog (zero page hopping) */}
       <ConnectorAuthDialog
         connectorId={authDialogConnector}
         onClose={() => setAuthDialogConnector(null)}
@@ -814,15 +1196,17 @@ export function ScopesView() {
         onOpenChange={(open) => {
           if (!open) setConfirmRemoveScope(null);
         }}
-        title="移除此数据源？"
+        title="移除连接？"
         description={
           confirmRemoveScope
-            ? `将从「${space.name}」移除「${confirmRemoveScope.name}」。已同步的历史消息会保留，后续将不再更新。`
+            ? `确定从「${space.name}」空间移除「${confirmRemoveScope.name}」吗？后续可随时重新添加。`
             : ""
         }
         confirmLabel="确认移除"
         onConfirm={() => {
-          if (confirmRemoveScope) removeScope(confirmRemoveScope.id);
+          if (confirmRemoveScope) {
+            void removeScope(confirmRemoveScope.id);
+          }
         }}
       />
     </div>

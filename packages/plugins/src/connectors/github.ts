@@ -327,7 +327,7 @@ export const githubConnector: ConnectorDefinition = {
             eventType: isPr ? "pr" : "issue",
             author: item.user?.login ?? "unknown",
             title: `#${item.number} ${item.title}`,
-            body: (item.body ?? "").slice(0, 1200) || `状态：${item.state}`,
+            body: (item.body ?? "").slice(0, 4000) || `状态：${item.state}`,
             rawUrl: item.html_url,
             occurredAt: item.updated_at,
             meta: {

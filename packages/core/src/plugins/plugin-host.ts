@@ -583,6 +583,8 @@ export class PluginHost {
         warning: preview.warning ?? "将执行外部写操作，请确认后继续。",
         connectorId: connector.id,
         connectorName: connector.displayName,
+        accountId: account.id,
+        accountDisplayName: account.displayName,
         actionName: action.name,
         riskLevel: action.riskLevel,
         editableFieldKey: editableField?.fieldKey ?? null,

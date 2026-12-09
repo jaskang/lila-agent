@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
-import { StatusDot } from "@/components/icons/brand-icons";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { ArrowLeftIcon, CheckIcon } from "lucide-react";
+import { useState } from "react";
+import { AppSettingsDialog } from "@/components/overlays/app-settings-dialog";
 import { SpaceSearchDialog } from "@/components/overlays/space-search-dialog";
+import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -12,56 +15,63 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
-const BOT_PRESETS = [
+interface BotPreset {
+  name: string;
+  avatar: string;
+  roleKey: string;
+  executorKind: "pi_coding" | "builtin";
+  modelProfile: "worker_coding" | "worker_reasoning";
+  role: string;
+  desc: string;
+}
+
+const BOT_PRESETS: BotPreset[] = [
   {
     name: "工程师",
     avatar: "工",
     roleKey: "engineer",
-    executorKind: "pi_coding" as const,
-    modelProfile: "worker_coding" as const,
-    role: "pi-coding-agent · 沙箱（可切换 agy / codex）",
-    desc: "绑定本地代码目录，异步排查、修改、跑测与提交审批",
+    executorKind: "pi_coding",
+    modelProfile: "worker_coding",
+    role: "代码排查与修改",
+    desc: "绑定本地代码目录，异步排查问题、修改代码、跑测并提交审批",
+  },
+  {
+    name: "事务专员",
+    avatar: "事",
+    roleKey: "coordinator",
+    executorKind: "builtin",
+    modelProfile: "worker_reasoning",
+    role: "项目跟进与协调",
+    desc: "整理跨系统事项、跟踪任务进度与外部客户沟通草稿",
   },
   {
     name: "调研专员",
     avatar: "研",
     roleKey: "researcher",
-    executorKind: "builtin" as const,
-    modelProfile: "worker_reasoning" as const,
-    role: "DeepSeek-R1 · 资料与竞品调研",
+    executorKind: "builtin",
+    modelProfile: "worker_reasoning",
+    role: "资料与竞品调研",
     desc: "适合跨文档归纳、行业检索与长文结构化总结",
   },
   {
     name: "运营助理",
     avatar: "运",
     roleKey: "ops",
-    executorKind: "builtin" as const,
-    modelProfile: "worker_reasoning" as const,
-    role: "DeepSeek-V3 · 内容与客户跟进",
+    executorKind: "builtin",
+    modelProfile: "worker_reasoning",
+    role: "内容与客户跟进",
     desc: "起草对外通知、整理客户反馈与活动复盘",
   },
-];
-
-const QR_PATTERN = [
-  1, 1, 1, 0, 1, 0, 1, 1, 1,
-  1, 0, 1, 1, 0, 1, 1, 0, 1,
-  1, 1, 1, 0, 1, 0, 1, 1, 1,
-  0, 1, 0, 1, 1, 1, 0, 1, 0,
-  1, 0, 1, 1, 0, 1, 1, 0, 1,
-  0, 1, 1, 0, 1, 0, 0, 1, 1,
-  1, 1, 1, 0, 1, 1, 0, 1, 0,
-  1, 0, 1, 1, 0, 0, 1, 0, 1,
-  1, 1, 1, 0, 1, 1, 1, 1, 0,
 ];
 
 export function WorkspaceDialogs() {
   const space = useActiveSpace();
   const activeDialog = useWorkspaceStore((s) => s.activeDialog);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
-  const whatsappAuth = useWorkspaceStore((s) => s.whatsappAuth);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setView = useWorkspaceStore((s) => s.setView);
   const addBot = useWorkspaceStore((s) => s.addBot);
@@ -69,63 +79,170 @@ export function WorkspaceDialogs() {
   const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
   const [customSpaceName, setCustomSpaceName] = useState("");
+  const [selectedPreset, setSelectedPreset] = useState<BotPreset | null>(null);
+  const [customBotName, setCustomBotName] = useState("");
 
-  useEffect(() => {
-    if (
-      activeDialog === "qr" &&
-      coreStatus === "connected" &&
-      whatsappAuth.status === "idle"
-    ) {
-      void connectWhatsApp(false);
-    }
-  }, [activeDialog, coreStatus, whatsappAuth.status, connectWhatsApp]);
+  const close = () => {
+    setActiveDialog(null);
+    setSelectedPreset(null);
+    setCustomBotName("");
+  };
 
-  const close = () => setActiveDialog(null);
+  const existingRoleKeys = new Set(
+    space.bots.map((b) => b.roleKey).filter(Boolean),
+  );
+
+  const confirmAddBot = () => {
+    if (!selectedPreset) return;
+    const trimmed = customBotName.trim() || selectedPreset.name;
+    addBot({
+      ...selectedPreset,
+      name: trimmed,
+      avatar: trimmed.slice(0, 1) || selectedPreset.avatar,
+    });
+    setSelectedPreset(null);
+    setCustomBotName("");
+  };
 
   return (
     <>
+      <AppSettingsDialog />
       <SpaceSearchDialog key={space.id} open={activeDialog === "cmd"} />
 
       {/* Add Team Member Dialog */}
       <Dialog
         open={activeDialog === "add-bot"}
-        onOpenChange={(open) => setActiveDialog(open ? "add-bot" : null)}
+        onOpenChange={(open) => {
+          setActiveDialog(open ? "add-bot" : null);
+          if (!open) {
+            setSelectedPreset(null);
+            setCustomBotName("");
+          }
+        }}
       >
-        <DialogContent className="sm:max-w-[440px]">
+        <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
-            <DialogTitle>为「{space.name}」空间添加成员</DialogTitle>
-            <DialogDescription>
-              专业成员默认静默，接到 Lila 调度或被 @ 时在隔离上下文中异步干活。
+            <DialogTitle className="text-base">
+              {selectedPreset ? `配置「${selectedPreset.name}」` : `为「${space.name}」添加成员`}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {selectedPreset
+                ? "确认成员名称后即可加入当前空间，随时可在空间设置里微调。"
+                : "专业成员默认静默，接到总管调度或被 @ 时在独立上下文中异步干活。"}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-2">
-            {BOT_PRESETS.map((tpl) => (
-              <button
-                key={tpl.name}
-                type="button"
-                onClick={() => addBot(tpl)}
-                className="flex flex-col gap-1 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
-              >
-                <div className="flex items-center gap-2">
-                  <Avatar size="sm" className="size-[22px]">
-                    <AvatarFallback className="bg-background text-[11px] font-semibold text-foreground">
-                      {tpl.avatar}
-                    </AvatarFallback>
-                  </Avatar>
-                  <span className="text-[13px] font-semibold text-foreground">
-                    {tpl.name}
-                  </span>
-                  <span className="ml-auto text-[11.5px] text-muted-foreground/75">
-                    {tpl.role}
-                  </span>
+          {selectedPreset ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-start gap-3 rounded-xl bg-surface p-3.5">
+                <Avatar size="sm" className="size-8 shrink-0">
+                  <AvatarFallback className="bg-background text-sm font-semibold text-foreground ring-1 ring-border">
+                    {(customBotName.trim() || selectedPreset.name).slice(0, 1)}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-foreground">
+                    {selectedPreset.role}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                    {selectedPreset.desc}
+                  </p>
                 </div>
-                <div className="pl-[30px] text-xs text-muted-foreground">
-                  {tpl.desc}
-                </div>
-              </button>
-            ))}
-          </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="new-bot-name" className="text-xs">
+                  成员称呼（对话时用 @{customBotName.trim() || selectedPreset.name} 呼叫）
+                </Label>
+                <Input
+                  id="new-bot-name"
+                  autoFocus
+                  value={customBotName}
+                  onChange={(e) => setCustomBotName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      confirmAddBot();
+                    }
+                  }}
+                  placeholder={selectedPreset.name}
+                  className="h-9 text-sm"
+                />
+              </div>
+
+              <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => {
+                    setSelectedPreset(null);
+                    setCustomBotName("");
+                  }}
+                >
+                  <ArrowLeftIcon className="size-3.5" />
+                  <span>返回选择</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={confirmAddBot}
+                >
+                  确认添加
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {BOT_PRESETS.map((tpl) => {
+                const alreadyAdded = existingRoleKeys.has(tpl.roleKey);
+                return (
+                  <button
+                    key={tpl.roleKey}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPreset(tpl);
+                      setCustomBotName(
+                        alreadyAdded ? `${tpl.name} 2` : tpl.name,
+                      );
+                    }}
+                    className={cn(
+                      "flex flex-col gap-1 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent",
+                      alreadyAdded && "opacity-75",
+                    )}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Avatar size="sm" className="size-6">
+                        <AvatarFallback className="bg-background text-xs font-semibold text-foreground ring-1 ring-border">
+                          {tpl.avatar}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="text-sm font-semibold text-foreground">
+                        {tpl.name}
+                      </span>
+                      {alreadyAdded ? (
+                        <Badge
+                          variant="secondary"
+                          className="ml-auto h-5 gap-1 rounded-md bg-success/10 px-1.5 text-xs font-medium text-success-foreground"
+                        >
+                          <CheckIcon className="size-3" />
+                          <span>已添加</span>
+                        </Badge>
+                      ) : (
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          {tpl.role}
+                        </span>
+                      )}
+                    </div>
+                    <div className="pl-8 text-xs leading-relaxed text-muted-foreground">
+                      {tpl.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -137,10 +254,10 @@ export function WorkspaceDialogs() {
           if (!open) setCustomSpaceName("");
         }}
       >
-        <DialogContent className="sm:max-w-[440px]">
+        <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
-            <DialogTitle>新建空间</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="text-base">新建空间</DialogTitle>
+            <DialogDescription className="text-xs">
               按上下文边界划分：耦合项目放一起，需保密或隔离的领域再新建空间。
             </DialogDescription>
           </DialogHeader>
@@ -158,12 +275,12 @@ export function WorkspaceDialogs() {
                   }
                 }}
                 placeholder="输入自定义空间名称…"
-                className="h-8 flex-1 text-[13px]"
+                className="h-9 flex-1 text-sm"
               />
               <Button
                 size="sm"
                 disabled={!customSpaceName.trim()}
-                className="h-8 rounded-lg px-3 text-xs"
+                className="h-9 rounded-lg px-3.5 text-xs"
                 onClick={() => {
                   if (!customSpaceName.trim()) return;
                   createSpace(customSpaceName.trim(), "work-default");
@@ -174,16 +291,16 @@ export function WorkspaceDialogs() {
               </Button>
             </div>
 
-            <div className="text-[11px] font-medium text-muted-foreground">
+            <div className="text-xs font-medium text-muted-foreground">
               或从内置模板快速创建
             </div>
 
             <button
               type="button"
               onClick={() => createSpace("个人", "personal")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
             >
-              <div className="text-[13px] font-semibold text-foreground">
+              <div className="text-sm font-semibold text-foreground">
                 个人
               </div>
               <div className="text-xs text-muted-foreground">
@@ -194,9 +311,9 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("客户交付", "client-delivery")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
             >
-              <div className="text-[13px] font-semibold text-foreground">
+              <div className="text-sm font-semibold text-foreground">
                 客户交付
               </div>
               <div className="text-xs text-muted-foreground">
@@ -207,9 +324,9 @@ export function WorkspaceDialogs() {
             <button
               type="button"
               onClick={() => createSpace("技术攻坚", "deep-tech")}
-              className="flex flex-col gap-0.5 rounded-[9px] bg-surface px-3 py-2.5 text-left transition-colors hover:bg-accent"
+              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
             >
-              <div className="text-[13px] font-semibold text-foreground">
+              <div className="text-sm font-semibold text-foreground">
                 技术攻坚
               </div>
               <div className="text-xs text-muted-foreground">
@@ -227,85 +344,19 @@ export function WorkspaceDialogs() {
       >
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle>连接个人 WhatsApp（独立子进程）</DialogTitle>
-            <DialogDescription>
-              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。会话密钥仅保存在本地受限目录，发信 100% 需人工确认。
+            <DialogTitle className="text-base">连接个人 WhatsApp</DialogTitle>
+            <DialogDescription className="text-xs">
+              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。会话仅保存在本机，发信前均需你确认。
             </DialogDescription>
           </DialogHeader>
 
-          {coreStatus === "connected" ? (
-            <div className="flex flex-col items-center gap-3 py-2">
-              {whatsappAuth.status === "connected" ? (
-                <div className="flex flex-col items-center gap-2 rounded-xl bg-success/10 px-5 py-6 text-center">
-                  <div className="flex items-center gap-1.5 text-sm font-semibold text-success-foreground">
-                    <StatusDot tone="success" />
-                    <span>{whatsappAuth.displayName || "WhatsApp 长连接在线"}</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    已建立独立子进程长连接，可前往「数据源」勾选要同步进当前空间的客户群与联系人。
-                  </p>
-                  <Button
-                    size="xs"
-                    className="mt-1 h-7 rounded-lg px-3 text-xs"
-                    onClick={() => {
-                      close();
-                      setView("scopes");
-                    }}
-                  >
-                    前往勾选群聊与联系人
-                  </Button>
-                </div>
-              ) : whatsappAuth.qrDataUrl ? (
-                <div className="rounded-xl bg-white p-2.5 ring-1 ring-border">
-                  <img
-                    src={whatsappAuth.qrDataUrl}
-                    alt="WhatsApp 绑定二维码"
-                    className="size-[208px] rounded-md"
-                  />
-                </div>
-              ) : (
-                <div className="flex size-[208px] flex-col items-center justify-center gap-2 rounded-xl bg-surface text-xs text-muted-foreground ring-1 ring-border">
-                  <Spinner className="size-5" />
-                  <span>正在生成二维码…</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
-                <StatusDot
-                  tone={
-                    whatsappAuth.status === "connected"
-                      ? "success"
-                      : whatsappAuth.status === "error"
-                        ? "destructive"
-                        : "warning"
-                  }
-                />
-                <span>
-                  {whatsappAuth.message ||
-                    (whatsappAuth.status === "qr"
-                      ? "请用手机 WhatsApp 扫描二维码"
-                      : "等待独立子进程就绪…")}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="mx-auto my-2 grid size-[168px] grid-cols-9 gap-[3px] rounded-xl bg-white p-3 ring-1 ring-border">
-                {QR_PATTERN.map((cell, idx) => (
-                  <span
-                    key={idx}
-                    className={
-                      cell ? "rounded-[1.5px] bg-black" : "rounded-[1.5px]"
-                    }
-                  />
-                ))}
-              </div>
-              <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-success-foreground">
-                <StatusDot tone="success" />
-                <span>预览模式演示二维码</span>
-              </div>
-            </>
-          )}
+          <WhatsAppQrPanel
+            active={activeDialog === "qr"}
+            onGoToScopes={() => {
+              close();
+              setView("scopes");
+            }}
+          />
 
           <DialogFooter className="gap-2">
             {coreStatus === "connected" && (
