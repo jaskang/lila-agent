@@ -98,6 +98,14 @@ const SOURCE_CATALOG: SourceCatalogItem[] = [
   },
 ];
 
+function stripAccountPrefix(displayName: string): string {
+  const sep = displayName.indexOf(" · ");
+  if (sep > 0 && sep + 3 < displayName.length) {
+    return displayName.slice(sep + 3).trim();
+  }
+  return displayName;
+}
+
 function scopeMatchesSource(scope: SpaceScope, sourceId: SourceId): boolean {
   switch (sourceId) {
     case "local":
@@ -509,6 +517,9 @@ export function ScopesView() {
                 const enabledCount = sourceScopes.filter((s) => s.enabled).length;
                 const primaryAcc = accounts[0] ?? null;
 
+                const cleanAccName = primaryAcc
+                  ? stripAccountPrefix(primaryAcc.displayName)
+                  : "";
                 const subtitle =
                   source.id === "local"
                     ? sourceScopes.length > 0
@@ -516,8 +527,8 @@ export function ScopesView() {
                       : source.shortHint
                     : primaryAcc
                       ? accounts.length > 1
-                        ? `${primaryAcc.displayName} 等 ${accounts.length} 个`
-                        : primaryAcc.displayName
+                        ? `${cleanAccName} 等 ${accounts.length} 个`
+                        : cleanAccName
                       : source.shortHint;
 
                 return (
@@ -528,18 +539,20 @@ export function ScopesView() {
                     aria-selected={selected}
                     onClick={() => handleSelectSource(source.id)}
                     className={cn(
-                      "flex flex-col gap-2 rounded-xl p-3 text-left transition-colors active:scale-[0.99]",
+                      "group/card flex flex-col gap-2 rounded-xl p-3 text-left transition-all duration-150 active:scale-[0.99]",
                       selected
-                        ? "bg-background ring-1 ring-foreground/25 shadow-xs"
-                        : "bg-surface ring-1 ring-transparent hover:bg-muted/70",
+                        ? "bg-info/8 shadow-2xs ring-1 ring-info/45"
+                        : "bg-surface/80 ring-1 ring-border/70 hover:bg-surface hover:ring-foreground/20",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
                           className={cn(
-                            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground ring-1 ring-border",
-                            selected ? "bg-surface" : "bg-background",
+                            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors",
+                            selected
+                              ? "bg-info/15 text-info-foreground"
+                              : "bg-background text-muted-foreground ring-1 ring-border group-hover/card:text-foreground",
                           )}
                         >
                           <ChannelGlyph icon={source.icon} />
@@ -566,7 +579,12 @@ export function ScopesView() {
                       ) : null}
                     </div>
 
-                    <div className="truncate text-xs text-muted-foreground">
+                    <div
+                      className={cn(
+                        "truncate text-xs",
+                        selected ? "text-foreground/75" : "text-muted-foreground",
+                      )}
+                    >
                       {subtitle}
                     </div>
                   </button>
