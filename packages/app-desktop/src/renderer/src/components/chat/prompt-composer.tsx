@@ -361,8 +361,8 @@ export function PromptComposer() {
               </div>
             ) : (
               <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-                {/* Explicit topic destination pill */}
-                {space.topics.length > 1 && (
+                {/* Explicit topic destination pill (only shown when space has multiple topics) */}
+                {(space.topics.length > 2 || activeTopic !== "all") && (
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={

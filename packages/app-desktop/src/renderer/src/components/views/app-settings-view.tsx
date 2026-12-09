@@ -8,6 +8,8 @@ import type {
 } from "@lila/protocol";
 import {
   CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   KeyRoundIcon,
   LayersIcon,
   PlugIcon,
@@ -243,6 +245,7 @@ export function AppSettingsView() {
   const [confirmDeleteProvider, setConfirmDeleteProvider] =
     useState<ModelProviderView | null>(null);
   const [justConfiguredModel, setJustConfiguredModel] = useState(false);
+  const [showAdvancedRouting, setShowAdvancedRouting] = useState(false);
 
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [form, setForm] = useState<ProviderFormState>({
@@ -791,24 +794,42 @@ export function AppSettingsView() {
                   </div>
 
                   <div className="flex flex-col gap-2">
-                    <div className="text-xs font-medium text-muted-foreground">
-                      场景路由档位
-                    </div>
-                    {modelSettings.profiles.map((binding) => (
-                      <ModelProfileRow
-                        key={`${binding.profile}-${binding.providerId}-${binding.modelId}`}
-                        binding={binding}
-                        providers={modelSettings.providers}
-                        disabled={!isCoreConnected}
-                        onSave={async (providerId, modelId) => {
-                          await updateModelProfile({
-                            profile: binding.profile,
-                            providerId,
-                            modelId,
-                          });
-                        }}
-                      />
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedRouting((v) => !v)}
+                      className="flex w-full items-center justify-between rounded-xl bg-surface px-4 py-3 text-left transition-colors hover:bg-muted/70"
+                    >
+                      <div>
+                        <div className="text-[13px] font-medium text-foreground">
+                          高级：按任务类型分别指定模型
+                        </div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">
+                          默认所有任务共用主模型，需要精细控成本或切换代码专用模型时可展开调整
+                        </div>
+                      </div>
+                      {showAdvancedRouting ? (
+                        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+                      )}
+                    </button>
+
+                    {showAdvancedRouting &&
+                      modelSettings.profiles.map((binding) => (
+                        <ModelProfileRow
+                          key={`${binding.profile}-${binding.providerId}-${binding.modelId}`}
+                          binding={binding}
+                          providers={modelSettings.providers}
+                          disabled={!isCoreConnected}
+                          onSave={async (providerId, modelId) => {
+                            await updateModelProfile({
+                              profile: binding.profile,
+                              providerId,
+                              modelId,
+                            });
+                          }}
+                        />
+                      ))}
                   </div>
                 </>
               ) : (

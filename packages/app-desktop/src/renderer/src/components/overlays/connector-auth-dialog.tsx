@@ -1,3 +1,4 @@
+import type { ConnectorAccountView } from "@lila/protocol";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -55,9 +56,11 @@ const DEFAULT_ASANA_CALLBACK = "http://localhost:3334/oauth/callback";
 export function ConnectorAuthDialog({
   connectorId,
   onClose,
+  onConnected,
 }: {
   connectorId: AuthDialogConnectorId | null;
   onClose: () => void;
+  onConnected?: (account: ConnectorAccountView) => void;
 }) {
   const startConnectorAuth = useWorkspaceStore((s) => s.startConnectorAuth);
   const cancelConnectorAuth = useWorkspaceStore((s) => s.cancelConnectorAuth);
@@ -207,10 +210,10 @@ export function ConnectorAuthDialog({
   const handleSubmit = async () => {
     if (!connectorId || !canSubmit || submitting) return;
     setSubmitting(true);
-    let ok = false;
+    let account: ConnectorAccountView | null = null;
 
     if (connectorId === "github") {
-      ok = await startConnectorAuth({
+      account = await startConnectorAuth({
         connectorId: "github",
         params: {
           mode: githubMode,
@@ -222,7 +225,7 @@ export function ConnectorAuthDialog({
         },
       });
     } else if (connectorId === "asana") {
-      ok = await startConnectorAuth({
+      account = await startConnectorAuth({
         connectorId: "asana",
         params:
           asanaMode === "oauth_pkce"
@@ -244,7 +247,7 @@ export function ConnectorAuthDialog({
               },
       });
     } else if (connectorId === "email") {
-      ok = await startConnectorAuth({
+      account = await startConnectorAuth({
         connectorId: "email",
         params:
           effectiveEmailMode === "oauth_pkce"
@@ -276,7 +279,7 @@ export function ConnectorAuthDialog({
       const headers = mcpBearerToken.trim()
         ? { Authorization: `Bearer ${mcpBearerToken.trim()}` }
         : undefined;
-      ok = await startConnectorAuth({
+      account = await startConnectorAuth({
         connectorId: "mcp-bridge",
         displayName: mcpName.trim() ? `MCP · ${mcpName.trim()}` : undefined,
         params:
@@ -300,7 +303,8 @@ export function ConnectorAuthDialog({
     }
 
     setSubmitting(false);
-    if (ok) {
+    if (account) {
+      onConnected?.(account);
       onClose();
     }
   };

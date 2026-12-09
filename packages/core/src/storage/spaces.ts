@@ -172,8 +172,8 @@ interface SpaceTemplateDef {
 
 const SPACE_TEMPLATES: Record<string, SpaceTemplateDef> = {
   "work-default": {
-    description: "默认工作域：统筹日常多项目事务、外部消息汇总与异步任务。",
-    topics: [{ name: "日常通用", color: "#3b82f6", description: "空间内默认通用主题" }],
+    description: "把日常工作里的消息、待办和代码交给 Lila 一起打理。",
+    topics: [{ name: "日常通用", color: "#3b82f6", description: "默认通用主题" }],
   },
   personal: {
     description: "个人生活、阅读笔记与私密事务，与工作空间完全隔离。",

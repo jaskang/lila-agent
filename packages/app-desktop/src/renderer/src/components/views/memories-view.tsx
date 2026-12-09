@@ -200,7 +200,7 @@ export function MemoriesView() {
             variant="secondary"
             className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
           >
-            自动注入上下文 · 随时纠偏
+            Lila 会长期记住 · 随时可改
           </Badge>
           {summaryTotal > 0 && (
             <button
@@ -209,7 +209,7 @@ export function MemoriesView() {
               className="inline-flex h-5 items-center gap-1 rounded-md bg-info/10 px-2 text-[11px] font-medium text-info-foreground transition-colors hover:bg-info/15"
             >
               <ArchiveIcon className="size-3" />
-              <span>查看 {summaryTotal} 段归档摘要</span>
+              <span>早期对话摘要 ({summaryTotal})</span>
             </button>
           )}
         </div>
@@ -407,10 +407,10 @@ export function MemoriesView() {
         >
           <SheetHeader className="gap-1 px-5 py-4 shadow-[inset_0_-1px_0_var(--border)]">
             <SheetTitle className="text-sm font-semibold">
-              已归档对话摘要（L2）
+              早期对话摘要
             </SheetTitle>
             <SheetDescription className="text-xs text-muted-foreground">
-              随着永续对话变长，系统会在后台自动把早期对话压缩为以下摘要并保留全文检索能力。
+              随着对话变长，Lila 会自动把较早的聊天整理成摘要，既不拖慢速度，也不会忘记关键决策。
             </SheetDescription>
           </SheetHeader>
 

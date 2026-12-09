@@ -1166,6 +1166,7 @@ export interface WorkspaceStore {
   activeTopic: string;
   leftClosed: boolean;
   rightClosed: boolean;
+  rightClosedUserOverride: boolean;
   rightPaneWidth: number;
   lastViewBySpace: Partial<Record<string, ViewMode>>;
   highlightedElementId: string | null;
@@ -1244,7 +1245,16 @@ export interface WorkspaceStore {
     connectorId: string;
     displayName?: string;
     params: Record<string, unknown>;
-  }) => Promise<boolean>;
+  }) => Promise<ConnectorAccountView | null>;
+  autoBindDefaultScopes: (account: ConnectorAccountView) => Promise<number>;
+  quickSetupModelProvider: (input: {
+    kind: ModelProviderKind;
+    name: string;
+    baseUrl?: string;
+    apiKey: string;
+    modelId: string;
+    skipTest?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
   cancelConnectorAuth: (connectorId?: string) => Promise<void>;
   clearConnectorAuthProgress: () => void;
   connectWhatsApp: (resetAuth?: boolean) => Promise<void>;
@@ -1375,6 +1385,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeTopic: "all",
   leftClosed: false,
   rightClosed: false,
+  rightClosedUserOverride: false,
   rightPaneWidth: INITIAL_RIGHT_PANE_WIDTH,
   lastViewBySpace: {},
   highlightedElementId: null,
@@ -1462,7 +1473,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
   setActiveTopic: (activeTopic) => set({ activeTopic }),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
-  toggleRight: () => set((s) => ({ rightClosed: !s.rightClosed })),
+  toggleRight: () =>
+    set((s) => ({
+      rightClosed: !s.rightClosed,
+      rightClosedUserOverride: true,
+    })),
   setRightPaneWidth: (width) => {
     const clamped = Math.min(360, Math.max(228, Math.round(width)));
     set({ rightPaneWidth: clamped });
@@ -1634,7 +1649,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   startConnectorAuth: async (input) => {
-    if (get().coreStatus !== "connected") return false;
+    if (get().coreStatus !== "connected") return null;
     set({
       connectorAuthProgress: {
         connectorId: input.connectorId,
@@ -1654,16 +1669,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         180_000,
       );
       set({ connectorAccounts: res.accounts, connectorAuthProgress: null });
+
+      // Auto-enable zero-config connectors (Email INBOX / MCP all tools) in the active space
+      if (
+        res.account.connectorId === "email" ||
+        res.account.connectorId === "mcp-bridge"
+      ) {
+        const autoCount = await get().autoBindDefaultScopes(res.account);
+        if (autoCount > 0) {
+          toast.add({
+            title:
+              res.account.connectorId === "email"
+                ? `已连接「${res.account.displayName}」，并自动开启收件箱同步`
+                : `已连接「${res.account.displayName}」，并自动启用 ${autoCount} 个工具`,
+            type: "success",
+          });
+          return res.account;
+        }
+      }
+
       toast.add({
-        title: `已授权连接「${res.account.displayName}」`,
+        title: `已连接「${res.account.displayName}」`,
         type: "success",
       });
-      return true;
+      return res.account;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes("授权已取消")) {
         set({ connectorAuthProgress: null });
-        return false;
+        return null;
       }
       set({
         connectorAuthProgress: {
@@ -1676,7 +1710,127 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         title: `授权失败：${message}`,
         type: "error",
       });
-      return false;
+      return null;
+    }
+  },
+
+  autoBindDefaultScopes: async (account) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return 0;
+    try {
+      const scopes = await get().listConnectorAccountScopes(account.id);
+      if (scopes.length === 0) return 0;
+
+      let targets: ScopeDescriptor[] = [];
+      if (account.connectorId === "email") {
+        const inbox =
+          scopes.find(
+            (sc) =>
+              sc.externalId.toLowerCase() === "inbox" ||
+              sc.name.toLowerCase() === "inbox" ||
+              sc.meta?.specialUse === "\\Inbox",
+          ) ?? scopes[0];
+        if (inbox) targets = [inbox];
+      } else if (account.connectorId === "mcp-bridge") {
+        targets = scopes;
+      }
+
+      let bound = 0;
+      for (const sc of targets) {
+        try {
+          await coreClient.request({
+            type: "space.scope.bind",
+            spaceId: get().activeSpaceId,
+            accountId: account.id,
+            scopeExternalId: sc.externalId,
+            scopeName: sc.name,
+            scopeType: sc.scopeType,
+            topicId: null,
+          });
+          bound += 1;
+        } catch {
+          // ignore individual bind failure
+        }
+      }
+      return bound;
+    } catch {
+      return 0;
+    }
+  },
+
+  quickSetupModelProvider: async (input) => {
+    const state = get();
+    if (state.coreStatus !== "connected") {
+      return { ok: false, error: "本地服务尚未连接" };
+    }
+
+    const existing = state.modelSettings?.providers.find(
+      (p) => p.kind === input.kind && (input.kind !== "openai_compatible" || p.baseUrl === input.baseUrl),
+    );
+    const providerId =
+      existing?.id ?? (input.kind === "deepseek" ? "deepseek" : undefined);
+
+    if (!input.skipTest) {
+      const testRes = await get().testModelProvider({
+        providerId,
+        kind: input.kind,
+        name: input.name,
+        baseUrl: input.baseUrl,
+        apiKey: input.apiKey,
+        modelId: input.modelId,
+      });
+      if (!testRes.ok) {
+        return { ok: false, error: testRes.error || "API Key 连通性测试未通过，请检查后重试" };
+      }
+    }
+
+    try {
+      const upsertRes = await coreClient.request<{
+        providerId: string;
+        settings: ModelSettingsSnapshot;
+      }>({
+        type: "model.provider.upsert",
+        id: providerId,
+        kind: input.kind,
+        name: input.name,
+        baseUrl: input.baseUrl || undefined,
+        apiKey: input.apiKey,
+      });
+
+      const finalProviderId = upsertRes.providerId;
+      let latestSettings = upsertRes.settings;
+
+      // Bind all 4 profiles to this provider so first-time users never hit missing-key errors on any task
+      const profiles: ModelProfileKey[] = [
+        "lead",
+        "worker_reasoning",
+        "worker_coding",
+        "utility",
+      ];
+      for (const profile of profiles) {
+        try {
+          latestSettings = await coreClient.request<ModelSettingsSnapshot>({
+            type: "model.profile.update",
+            profile,
+            providerId: finalProviderId,
+            modelId: input.modelId,
+          });
+        } catch {
+          // continue updating other profiles
+        }
+      }
+
+      set({
+        modelSettings: latestSettings,
+        modelProfiles: deriveModelProfiles(latestSettings),
+      });
+      toast.add({ title: `已连接 ${input.name}，可以开始对话了`, type: "success" });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   },
 
@@ -2082,7 +2236,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       }
 
       const finalSpaces = mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES;
-      set({
+      const activeSpace =
+        finalSpaces.find((s) => s.id === (targetId ?? INITIAL_SPACES[0]!.id)) ??
+        finalSpaces[0];
+      const isRightPaneEmpty =
+        activeSpace !== undefined &&
+        activeSpace.bots.length <= 1 &&
+        activeSpace.pendingItems.filter((p) => p.status === "pending").length === 0 &&
+        activeSpace.artifacts.length === 0 &&
+        (activeSpace.tasks?.length ?? 0) === 0;
+
+      set((s) => ({
         coreSynced: true,
         modelSettings,
         modelProfiles: deriveModelProfiles(modelSettings),
@@ -2090,7 +2254,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         connectorAccounts: accountsRes.accounts,
         spaces: finalSpaces,
         activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
-      });
+        ...(s.rightClosedUserOverride ? {} : { rightClosed: isRightPaneEmpty }),
+      }));
       syncDesktopBadge(finalSpaces);
       return true;
     } catch (err) {
@@ -2468,6 +2633,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
           return {
             activeTaskDetail: nextDetail,
+            ...(s.rightClosed && !s.rightClosedUserOverride
+              ? { rightClosed: false }
+              : {}),
             spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
               const prevTasks = sp.tasks ?? [];
               const taskExists = prevTasks.some((t) => t.id === event.task.id);
@@ -2545,7 +2713,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             };
           });
           syncDesktopBadge(nextSpaces);
-          return { spaces: nextSpaces };
+          return {
+            spaces: nextSpaces,
+            ...(mapped.status === "pending" && s.rightClosed && !s.rightClosedUserOverride
+              ? { rightClosed: false }
+              : {}),
+          };
         });
         return;
 

@@ -93,7 +93,7 @@ export function FeedView() {
             variant="secondary"
             className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
           >
-            默认静默入库
+            免打扰收集
           </Badge>
           {lastSyncedLabel && (
             <span className="text-[11px] text-muted-foreground/75 tabular-nums">
@@ -171,7 +171,7 @@ export function FeedView() {
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  待汇总 ({undigestedCount})
+                  未汇总 ({undigestedCount})
                 </button>
               </div>
             </div>
@@ -250,21 +250,21 @@ export function FeedView() {
                           variant="secondary"
                           className="h-5 rounded-md bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground"
                         >
-                          高优穿透
+                          重要提醒
                         </Badge>
                       ) : !ev.digested ? (
                         <Badge
                           variant="secondary"
                           className="h-5 rounded-md bg-info/10 px-1.5 text-[11px] font-medium text-info-foreground"
                         >
-                          待汇总
+                          未汇总
                         </Badge>
                       ) : (
                         <Badge
                           variant="secondary"
                           className="h-5 rounded-md bg-background px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
                         >
-                          已归档
+                          已汇总
                         </Badge>
                       )}
                       <Badge

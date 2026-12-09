@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
     spaces.create({
       name: "工作",
       templateId: "work-default",
-      description: "默认工作域：统筹日常多项目事务、外部消息汇总与异步任务。",
+      description: "把日常工作里的消息、待办和代码交给 Lila 一起打理。",
     });
   } else {
     for (const space of spaces.list()) {

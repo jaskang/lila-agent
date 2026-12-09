@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from "react";
 import {
   AlertCircleIcon,
   ArrowRightIcon,
-  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -22,6 +21,7 @@ import { ActionCard } from "@/components/chat/action-card";
 import { DigestSection } from "@/components/chat/digest-section";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { PromptComposer } from "@/components/chat/prompt-composer";
+import { WelcomeSetup } from "@/components/chat/welcome-setup";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -117,6 +117,7 @@ export function ChatView() {
   const topicObj =
     space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
   const isFiltered = activeTopic !== "all";
+  const hasMultipleTopics = space.topics.length > 2;
   const modelReady = !hasSettings || Boolean(leadProvider?.hasSecret);
   const scopeReady = space.scopes.some((s) => s.enabled);
 
@@ -178,48 +179,50 @@ export function ChatView() {
           {space.name}
         </span>
 
-        <div className="flex min-w-0 items-center gap-1">
-          <Select
-            value={activeTopic}
-            onValueChange={(topic) => { if (topic) setActiveTopic(topic); }}
-          >
-            <SelectTrigger
-              ref={topicTrigger}
-              size="sm"
-              aria-label="按主题筛选"
-              className={cn("max-w-44", isFiltered && "text-info-foreground")}
+        {(hasMultipleTopics || isFiltered) && (
+          <div className="flex min-w-0 items-center gap-1">
+            <Select
+              value={activeTopic}
+              onValueChange={(topic) => { if (topic) setActiveTopic(topic); }}
             >
-              <SelectValue>
-                {isFiltered && <StatusDot tone={topicObj.dot} />}
-                <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {space.topics.map((topic) => (
-                  <SelectItem key={topic.id} value={topic.id}>
-                    {topic.id !== "all" && <StatusDot tone={topic.dot} />}
-                    {topic.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {isFiltered && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="清除主题筛选"
-              onClick={() => {
-                setActiveTopic("all");
-                topicTrigger.current?.focus();
-              }}
-            >
-              <XIcon />
-            </Button>
-          )}
-        </div>
+              <SelectTrigger
+                ref={topicTrigger}
+                size="sm"
+                aria-label="按主题筛选"
+                className={cn("max-w-44", isFiltered && "text-info-foreground")}
+              >
+                <SelectValue>
+                  {isFiltered && <StatusDot tone={topicObj.dot} />}
+                  <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {space.topics.map((topic) => (
+                    <SelectItem key={topic.id} value={topic.id}>
+                      {topic.id !== "all" && <StatusDot tone={topic.dot} />}
+                      {topic.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {isFiltered && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="清除主题筛选"
+                onClick={() => {
+                  setActiveTopic("all");
+                  topicTrigger.current?.focus();
+                }}
+              >
+                <XIcon />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Sticky pending banner when right pane is collapsed */}
@@ -306,6 +309,8 @@ export function ChatView() {
                         查看全部主题
                       </Button>
                     </div>
+                  ) : !modelReady ? (
+                    <WelcomeSetup />
                   ) : (
                     <div className="my-8 flex flex-col gap-4 rounded-2xl bg-surface p-6">
                       <div className="flex items-center gap-3">
@@ -316,71 +321,39 @@ export function ChatView() {
                         </Avatar>
                         <div className="min-w-0">
                           <div className="text-sm font-semibold text-foreground">
-                            欢迎来到「{space.name}」永续空间
+                            欢迎来到「{space.name}」
                           </div>
                           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                            {space.description || "无需反复新建会话，所有决策、任务与记忆都会在这里持续沉淀。"}
+                            这里不需要新建会话：你可以直接交代任务、让我记住习惯，或接入邮箱、GitHub 和代码目录一起打理。
                           </p>
                         </div>
                       </div>
 
-                      {/* 3-step onboarding readiness checklist */}
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <button
-                          type="button"
-                          onClick={() => openAppSettings("models")}
-                          className="flex items-center justify-between gap-2.5 rounded-xl bg-background px-3.5 py-2.5 text-left ring-1 ring-border transition-colors hover:bg-accent/50"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            {modelReady ? (
-                              <CheckCircle2Icon className="size-4 shrink-0 text-success-foreground" />
-                            ) : (
-                              <KeyRoundIcon className="size-4 shrink-0 text-warning-foreground" />
-                            )}
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-foreground">
-                                1. 配置对话模型
-                              </div>
-                              <div className="truncate text-[11px] text-muted-foreground">
-                                {modelReady
-                                  ? `${leadProvider?.name ?? "模型"} 已就绪`
-                                  : "填写 DeepSeek 或兼容网关 API Key"}
-                              </div>
-                            </div>
-                          </div>
-                          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        </button>
-
+                      {!scopeReady && (
                         <button
                           type="button"
                           onClick={() => setView("scopes")}
                           className="flex items-center justify-between gap-2.5 rounded-xl bg-background px-3.5 py-2.5 text-left ring-1 ring-border transition-colors hover:bg-accent/50"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            {scopeReady ? (
-                              <CheckCircle2Icon className="size-4 shrink-0 text-success-foreground" />
-                            ) : (
-                              <PlugIcon className="size-4 shrink-0 text-muted-foreground" />
-                            )}
+                            <PlugIcon className="size-4 shrink-0 text-muted-foreground" />
                             <div className="min-w-0">
                               <div className="text-xs font-medium text-foreground">
-                                2. 绑定工作区或数据源
+                                连接工具或本地文件夹（可选）
                               </div>
                               <div className="truncate text-[11px] text-muted-foreground">
-                                {scopeReady
-                                  ? `已绑定 ${space.scopes.filter((s) => s.enabled).length} 项数据源`
-                                  : "接入本地代码目录、GitHub、Asana 或 WhatsApp"}
+                                接入邮箱、GitHub、Asana、WhatsApp 或代码目录，让 Lila 帮我汇总与跟进
                               </div>
                             </div>
                           </div>
                           <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
                         </button>
-                      </div>
+                      )}
 
                       {/* Starter prompts */}
                       <div className="flex flex-col gap-1.5">
                         <div className="text-[11px] font-medium text-muted-foreground">
-                          试试这样开场
+                          可以直接这样开始
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {starterPrompts.map((prompt) => (
@@ -822,8 +795,10 @@ export function ChatView() {
         </MessageScroller>
       </MessageScrollerProvider>
 
-      {/* Bottom Prompt Input */}
-      <PromptComposer />
+      {/* Bottom Prompt Input (hidden during full-screen first-time WelcomeSetup) */}
+      {(modelReady || visibleMessages.length > 0 || isFiltered || isHydrating) && (
+        <PromptComposer />
+      )}
     </div>
   );
 }

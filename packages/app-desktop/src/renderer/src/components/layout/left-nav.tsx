@@ -139,40 +139,38 @@ export function LeftNav() {
           icon: SlidersHorizontalIcon,
         })}
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={() => openAppSettings("appearance")}
-                className="lila-nav-btn flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
-                aria-label="查看本地 Core 运行状态"
-              />
-            }
-          >
-            <StatusDot
-              tone={
-                coreStatus === "connected"
-                  ? "success"
-                  : coreStatus === "connecting" || coreStatus === "reconnecting"
+        {coreStatus !== "connected" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => openAppSettings("appearance")}
+                  className="lila-nav-btn flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                  aria-label="查看本地服务状态"
+                />
+              }
+            >
+              <StatusDot
+                tone={
+                  coreStatus === "connecting" || coreStatus === "reconnecting"
                     ? "warning"
                     : "muted"
-              }
-            />
-            <span className="lila-nav-hide-rail truncate">
-              {coreStatus === "connected"
-                ? "Core 运行中"
-                : coreStatus === "reconnecting"
-                  ? "Core 重连中"
+                }
+              />
+              <span className="lila-nav-hide-rail truncate">
+                {coreStatus === "reconnecting"
+                  ? "服务重连中"
                   : coreStatus === "connecting"
-                    ? "Core 连接中"
-                    : "本地预览模式"}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="right" className="hidden max-[1120px]:block">
-            {coreStatus === "connected" ? "Core 运行中" : "Core 状态"}
-          </TooltipContent>
-        </Tooltip>
+                    ? "服务连接中"
+                    : "预览模式"}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="hidden max-[1120px]:block">
+              本地服务状态
+            </TooltipContent>
+          </Tooltip>
+        )}
       </div>
     </nav>
   );
