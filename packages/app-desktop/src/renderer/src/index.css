@@ -354,9 +354,76 @@
   animation: lila-dot-ripple 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+/* Smooth indeterminate bar for background tasks (composite-only) */
+@keyframes lila-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.lila-indeterminate-bar {
+  width: 40%;
+  animation: lila-indeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+/* Spatial arrival pulse ring when jumping to a card/message */
+@keyframes lila-arrive-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--warning) 0%, transparent);
+  }
+  20% {
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--warning) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--warning) 0%, transparent);
+  }
+}
+
+.lila-arrive-highlight {
+  animation: lila-arrive-pulse 1.35s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+/* Soft edge fade for scrollable space tab strip */
+.lila-tab-strip {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black 8px,
+    black calc(100% - 12px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black 8px,
+    black calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+.lila-panes-grid.resizing {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lila-dot-ripple {
     animation: none;
     opacity: 0;
+  }
+  .lila-indeterminate-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
+  .lila-arrive-highlight {
+    animation: none;
+  }
+  .lila-panes-grid,
+  .lila-left-slot {
+    transition: none;
   }
 }

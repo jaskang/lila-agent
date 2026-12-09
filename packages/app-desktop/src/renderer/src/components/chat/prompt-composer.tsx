@@ -2,12 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpIcon,
   AtSignIcon,
+  ClockIcon,
+  FolderInputIcon,
   KeyRoundIcon,
+  PencilIcon,
   PlugIcon,
   RotateCcwIcon,
   SearchIcon,
   SquareIcon,
   TagIcon,
+  XIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -28,6 +32,7 @@ export function PromptComposer() {
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
+  const queuedMessage = useWorkspaceStore((s) => s.queuedMessageBySpace[s.activeSpaceId] ?? "");
   const sending = useWorkspaceStore((s) => s.sendingBySpace[s.activeSpaceId] ?? false);
   const composerFocusNonce = useWorkspaceStore((s) => s.composerFocusNonce);
   const setComposerText = useWorkspaceStore((s) => s.setComposerText);
@@ -40,11 +45,15 @@ export function PromptComposer() {
   const leadProvider = useWorkspaceStore(selectLeadProvider);
   const sendMessage = useWorkspaceStore((s) => s.sendMessage);
   const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
+  const queueMessage = useWorkspaceStore((s) => s.queueMessage);
+  const clearQueuedMessage = useWorkspaceStore((s) => s.clearQueuedMessage);
+  const popQueuedMessageToDraft = useWorkspaceStore((s) => s.popQueuedMessageToDraft);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState<number>(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const hasDraft = composerText.trim().length > 0;
   const needsModel = hasSettings && !leadProvider?.hasSecret;
@@ -52,6 +61,14 @@ export function PromptComposer() {
   const isStreaming = space.messages.some((m) => m.kind === "lead" && m.streaming);
   const workerBots = space.bots.filter((b) => !(b.isLead ?? b.id.startsWith("lead")));
   const activeTopicObj = space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
+
+  const lastUserMessage = useMemo(() => {
+    for (let i = space.messages.length - 1; i >= 0; i--) {
+      const m = space.messages[i];
+      if (m?.kind === "user") return m.content;
+    }
+    return null;
+  }, [space.messages]);
 
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
@@ -105,9 +122,85 @@ export function PromptComposer() {
     }
   };
 
+  const handleSubmit = () => {
+    if (!hasDraft || needsModel) return;
+    if (isStreaming) {
+      queueMessage(composerText);
+      return;
+    }
+    sendMessage();
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const files = Array.from(e.dataTransfer.files);
+    const paths = files
+      .map((f) => (f as File & { path?: string }).path || f.name)
+      .filter(Boolean);
+    if (paths.length === 0) return;
+    const inserted = paths.join("\n");
+    const next = composerText.trim()
+      ? `${composerText.trimEnd()}\n${inserted}`
+      : inserted;
+    setComposerText(next);
+    textareaRef.current?.focus();
+  };
+
   return (
-    <div className="shrink-0 px-6 pt-2.5 pb-4">
+    <div
+      className="shrink-0 px-6 pt-2.5 pb-4"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDraggingFile(false);
+        }
+      }}
+      onDrop={handleDrop}
+    >
       <div className="relative mx-auto max-w-[700px]">
+        {/* Queued next message bar when user submits while assistant is streaming */}
+        {queuedMessage && (
+          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-1.5 text-xs ring-1 ring-border">
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
+              <span className="shrink-0 font-medium text-foreground">
+                回复完成后将自动发送：
+              </span>
+              <span className="truncate">{queuedMessage}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-5 rounded-md text-muted-foreground hover:text-foreground"
+                aria-label="编辑待发消息"
+                title="拉回输入框编辑"
+                onClick={popQueuedMessageToDraft}
+              >
+                <PencilIcon className="size-3" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-5 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                aria-label="取消待发消息"
+                title="取消排队"
+                onClick={clearQueuedMessage}
+              >
+                <XIcon className="size-3" />
+              </Button>
+            </span>
+          </div>
+        )}
+
         {/* @Mention autocomplete popover */}
         {mentionOpen && (
           <div
@@ -161,7 +254,19 @@ export function PromptComposer() {
           </div>
         )}
 
-        <InputGroup className="lila-composer-ring h-auto flex-col items-stretch rounded-2xl border-0 bg-card has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+        <InputGroup
+          className={cn(
+            "lila-composer-ring relative h-auto flex-col items-stretch rounded-2xl border-0 bg-card has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+            isDraggingFile && "ring-2 ring-info/60",
+          )}
+        >
+          {isDraggingFile && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-2 rounded-2xl bg-card/90 text-xs font-medium text-info-foreground">
+              <FolderInputIcon className="size-4" />
+              <span>松手将文件或目录路径插入输入框</span>
+            </div>
+          )}
+
           <InputGroupTextarea
             ref={textareaRef}
             rows={1}
@@ -206,20 +311,31 @@ export function PromptComposer() {
                   return;
                 }
               }
+              // Recall last sent user message with ArrowUp when input is empty
+              if (
+                e.key === "ArrowUp" &&
+                !composerText &&
+                lastUserMessage &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                setComposerText(lastUserMessage);
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (!isStreaming) {
-                  sendMessage();
-                }
+                handleSubmit();
               }
             }}
             aria-label="消息"
             aria-describedby={needsModel ? "composer-model-status" : undefined}
             aria-keyshortcuts="Enter"
             placeholder={
-              activeTopic !== "all"
-                ? `在「${activeTopicObj.name}」主题下与 Lila 对话，或输入 @ 交代成员…`
-                : "和 Lila 对话，或输入 @ 交代专业成员…"
+              isStreaming
+                ? "Lila 正在回复中，输入下一句按 Enter 自动排队，或按 Esc 停止…"
+                : activeTopic !== "all"
+                  ? `在「${activeTopicObj.name}」主题下与 Lila 对话，或输入 @ 交代成员…`
+                  : "和 Lila 对话，或输入 @ 交代专业成员…"
             }
             className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
           />
@@ -363,6 +479,19 @@ export function PromptComposer() {
             )}
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {isStreaming && hasDraft && !needsModel && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="h-7 gap-1 rounded-lg px-2 text-xs"
+                  onClick={handleSubmit}
+                  title="当前回复完成后自动发出"
+                >
+                  <ClockIcon className="size-3" />
+                  <span>排队</span>
+                </Button>
+              )}
               {isStreaming ? (
                 <Button
                   type="button"
@@ -380,7 +509,7 @@ export function PromptComposer() {
                   type="button"
                   size="icon-sm"
                   className="size-7 shrink-0 rounded-lg"
-                  onClick={sendMessage}
+                  onClick={handleSubmit}
                   disabled={!hasDraft || sending || needsModel}
                   aria-label={sending ? "正在发送消息" : "发送消息"}
                 >

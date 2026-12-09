@@ -27,6 +27,7 @@ export function App() {
   const view = useWorkspaceStore((s) => s.view);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
   const isDesktop = window.lila !== undefined;
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const coreSynced = useWorkspaceStore((s) => s.coreSynced);
@@ -39,12 +40,22 @@ export function App() {
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
-  const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const setView = useWorkspaceStore((s) => s.setView);
+  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
   const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [resizingRight, setResizingRight] = useState(false);
+  const [narrowWindow, setNarrowWindow] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 1120 : false,
+  );
   const workspaceReady = !isDesktop || (coreStatus === "connected" && coreSynced);
+
+  useEffect(() => {
+    const onResize = () => setNarrowWindow(window.innerWidth <= 1120);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // Follow OS prefers-color-scheme when themeMode === "system"
   useEffect(() => {
@@ -62,22 +73,21 @@ export function App() {
   useEffect(() => {
     if (!window.lila?.onNotificationClick) return;
     return window.lila.onNotificationClick((payload) => {
+      if (payload.targetElementId) {
+        jumpToElement(payload.targetElementId, {
+          spaceId: payload.spaceId,
+          clearTopic: true,
+        });
+        return;
+      }
       if (payload.spaceId) {
         setActiveSpace(payload.spaceId);
       }
       if (payload.view === "feed" || payload.view === "chat") {
         setView(payload.view);
       }
-      if (payload.targetElementId) {
-        setActiveTopic("all");
-        window.setTimeout(() => {
-          document
-            .getElementById(payload.targetElementId!)
-            ?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }, 120);
-      }
     });
-  }, [setActiveSpace, setActiveTopic, setView]);
+  }, [jumpToElement, setActiveSpace, setView]);
 
   // Sync with local Electron Core daemon when running inside Electron
   useEffect(() => {
@@ -225,11 +235,19 @@ export function App() {
       <TopTitlebar />
 
       <div
+        style={
+          !isSubview && !rightClosed && rightPaneWidth !== 256
+            ? {
+                gridTemplateColumns: `${leftClosed ? 0 : narrowWindow ? 52 : 188}px minmax(0, 1fr) ${rightPaneWidth}px`,
+              }
+            : undefined
+        }
         className={cn(
           "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
           leftClosed && "left-closed",
           rightClosed && "right-closed",
           isSubview && "subview",
+          resizingRight && "resizing",
         )}
       >
         <LeftNav />
@@ -243,7 +261,7 @@ export function App() {
           {view === "app-settings" && <AppSettingsView />}
         </main>
 
-        <RightPane />
+        <RightPane onResizingChange={setResizingRight} />
       </div>
 
       <TaskTraceSheet />

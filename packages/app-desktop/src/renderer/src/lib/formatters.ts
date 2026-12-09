@@ -73,3 +73,27 @@ export const EXECUTOR_DISPLAY_NAMES: Record<
   agy_acp: { label: "Antigravity CLI（本机）", shortLabel: "Antigravity CLI" },
   codex_app_server: { label: "Codex CLI（本机）", shortLabel: "Codex CLI" },
 };
+
+export function formatRelativeTime(iso: string | undefined | null, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 30) return "刚刚";
+  if (diffSec < 60) return `${diffSec} 秒前`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  return `${Math.floor(diffHour / 24)} 天前`;
+}
+
+export function formatElapsedDuration(iso: string | undefined | null, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const totalSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}

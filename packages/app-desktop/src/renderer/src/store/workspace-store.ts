@@ -106,6 +106,7 @@ export interface SpaceBot {
   taskId?: string;
   taskTitle?: string;
   taskDesc?: string;
+  taskStartedAt?: string;
   progress: number | null;
 }
 
@@ -241,6 +242,8 @@ export interface WorkspaceSpace {
   name: string;
   icon: SpaceIconKind;
   description: string;
+  hydrated?: boolean;
+  lastSyncedAt?: string;
   summaryCount?: number;
   summaries?: CoreMessageSummary[];
   tasks?: CoreTask[];
@@ -954,7 +957,8 @@ function mapCoreBotToSpaceBot(
     taskId: activeTask?.id,
     taskTitle: activeTask?.title,
     taskDesc: activeTask?.progressText ?? undefined,
-    progress: isBusy ? 55 : activeTask?.status === "completed" ? 100 : null,
+    taskStartedAt: activeTask?.createdAt,
+    progress: isBusy ? null : activeTask?.status === "completed" ? 100 : null,
   };
 }
 
@@ -964,6 +968,7 @@ function createSkeletonSpace(coreSpace: CoreSpace): WorkspaceSpace {
     name: coreSpace.name,
     icon: coreSpace.templateId === "personal" ? "user" : "space",
     description: coreSpace.description ?? "",
+    hydrated: false,
     summaryCount: 0,
     topics: [{ id: "all", name: "全部主题", dot: "muted" }],
     scopes: [],
@@ -1035,6 +1040,8 @@ function mapSnapshotToWorkspaceSpace(
     name: snapshot.space.name,
     icon: snapshot.space.templateId === "personal" ? "user" : "space",
     description: snapshot.space.description ?? "",
+    hydrated: true,
+    lastSyncedAt: snapshot.events?.[0]?.ingestedAt,
     summaryCount: snapshot.summaries?.length ?? 0,
     summaries: snapshot.summaries ?? [],
     tasks: snapshot.tasks ?? [],
@@ -1078,6 +1085,24 @@ function deriveModelProfiles(settings: ModelSettingsSnapshot): ModelProfile[] {
 }
 
 const THEME_STORAGE_KEY = "lila:theme-mode";
+const RIGHT_PANE_WIDTH_KEY = "lila:right-pane-width";
+
+function readInitialRightPaneWidth(): number {
+  if (typeof window === "undefined") return 256;
+  try {
+    const raw = window.localStorage.getItem(RIGHT_PANE_WIDTH_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed)) {
+      return Math.min(360, Math.max(228, Math.round(parsed)));
+    }
+  } catch {
+    // ignore
+  }
+  return 256;
+}
+
+const INITIAL_RIGHT_PANE_WIDTH = readInitialRightPaneWidth();
+let highlightClearTimer: number | null = null;
 
 function readInitialThemeMode(): ThemeMode {
   if (typeof window === "undefined") return "system";
@@ -1141,10 +1166,15 @@ export interface WorkspaceStore {
   activeTopic: string;
   leftClosed: boolean;
   rightClosed: boolean;
+  rightPaneWidth: number;
+  lastViewBySpace: Partial<Record<string, ViewMode>>;
+  highlightedElementId: string | null;
   sheetOpen: boolean;
+  loadingTaskDetail: boolean;
   activeDialog: ActiveDialog;
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
+  queuedMessageBySpace: Partial<Record<string, string>>;
   sendingBySpace: Partial<Record<string, boolean>>;
   resolvingPendingIds: Partial<Record<string, boolean>>;
   draftMemory: { topicId: string | null } | null;
@@ -1197,6 +1227,14 @@ export interface WorkspaceStore {
   setActiveTopic: (topicId: string) => void;
   toggleLeft: () => void;
   toggleRight: () => void;
+  setRightPaneWidth: (width: number) => void;
+  jumpToElement: (
+    elementId: string,
+    options?: { spaceId?: string; clearTopic?: boolean },
+  ) => void;
+  queueMessage: (text: string) => void;
+  clearQueuedMessage: () => void;
+  popQueuedMessageToDraft: () => void;
   setSheetOpen: (open: boolean) => void;
   openTaskSheet: (taskId?: string | null) => void;
   cancelActiveTask: () => void;
@@ -1337,10 +1375,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeTopic: "all",
   leftClosed: false,
   rightClosed: false,
+  rightPaneWidth: INITIAL_RIGHT_PANE_WIDTH,
+  lastViewBySpace: {},
+  highlightedElementId: null,
   sheetOpen: false,
+  loadingTaskDetail: false,
   activeDialog: null,
   searchTrigger: null,
   draftsBySpace: {},
+  queuedMessageBySpace: {},
   sendingBySpace: {},
   resolvingPendingIds: {},
   draftMemory: null,
@@ -1390,12 +1433,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return { dark: prefersDark };
     }),
 
-  setView: (view) => set({ view }),
+  setView: (view) =>
+    set((s) => ({
+      view,
+      ...(view !== "app-settings"
+        ? { lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view } }
+        : {}),
+    })),
   setSpaceSettingsTab: (spaceSettingsTab) => set({ spaceSettingsTab }),
   setAppSettingsTab: (appSettingsTab) => set({ appSettingsTab }),
   setFeedFilter: (feedFilter) => set({ feedFilter }),
   setActiveSpace: (activeSpaceId) => {
-    set({ activeSpaceId, activeTopic: "all", view: "chat", feedFilter: "all", draftMemory: null });
+    const state = get();
+    const rememberedView =
+      state.activeSpaceId === activeSpaceId
+        ? "chat"
+        : (state.lastViewBySpace[activeSpaceId] ?? "chat");
+    set({
+      activeSpaceId,
+      activeTopic: "all",
+      view: rememberedView,
+      feedFilter: "all",
+      draftMemory: null,
+    });
     if (get().coreStatus === "connected") {
       void get().openSpaceFromCore(activeSpaceId);
     }
@@ -1403,24 +1463,110 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setActiveTopic: (activeTopic) => set({ activeTopic }),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
   toggleRight: () => set((s) => ({ rightClosed: !s.rightClosed })),
+  setRightPaneWidth: (width) => {
+    const clamped = Math.min(360, Math.max(228, Math.round(width)));
+    set({ rightPaneWidth: clamped });
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(RIGHT_PANE_WIDTH_KEY, String(clamped));
+      } catch {
+        // ignore
+      }
+    }
+  },
+  jumpToElement: (elementId, options) => {
+    const state = get();
+    const targetSpaceId = options?.spaceId ?? state.activeSpaceId;
+    if (targetSpaceId !== state.activeSpaceId) {
+      state.setActiveSpace(targetSpaceId);
+    }
+    set((s) => ({
+      view: "chat",
+      ...(options?.clearTopic ? { activeTopic: "all" } : {}),
+      lastViewBySpace: { ...s.lastViewBySpace, [targetSpaceId]: "chat" },
+    }));
+
+    const scrollAndPulse = () => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      set({ highlightedElementId: elementId });
+      if (highlightClearTimer !== null) {
+        window.clearTimeout(highlightClearTimer);
+      }
+      highlightClearTimer = window.setTimeout(() => {
+        set((s) =>
+          s.highlightedElementId === elementId
+            ? { highlightedElementId: null }
+            : {},
+        );
+      }, 1450);
+    };
+
+    window.setTimeout(scrollAndPulse, options?.clearTopic || state.view !== "chat" ? 90 : 16);
+  },
+  queueMessage: (text) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    set((s) => ({
+      queuedMessageBySpace: {
+        ...s.queuedMessageBySpace,
+        [s.activeSpaceId]: trimmed,
+      },
+      draftsBySpace: {
+        ...s.draftsBySpace,
+        [s.activeSpaceId]: "",
+      },
+    }));
+  },
+  clearQueuedMessage: () =>
+    set((s) => {
+      const next = { ...s.queuedMessageBySpace };
+      delete next[s.activeSpaceId];
+      return { queuedMessageBySpace: next };
+    }),
+  popQueuedMessageToDraft: () =>
+    set((s) => {
+      const queued = s.queuedMessageBySpace[s.activeSpaceId];
+      if (!queued) return {};
+      const nextQueue = { ...s.queuedMessageBySpace };
+      delete nextQueue[s.activeSpaceId];
+      return {
+        queuedMessageBySpace: nextQueue,
+        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: queued },
+        composerFocusNonce: s.composerFocusNonce + 1,
+      };
+    }),
   setSheetOpen: (sheetOpen) =>
     set(() => ({
       sheetOpen,
-      ...(sheetOpen ? {} : { activeTaskId: null, activeTaskDetail: null }),
+      ...(sheetOpen
+        ? {}
+        : { activeTaskId: null, activeTaskDetail: null, loadingTaskDetail: false }),
     })),
 
   openTaskSheet: (taskId) => {
-    set({ sheetOpen: true, activeTaskId: taskId ?? null });
-    if (get().coreStatus === "connected" && taskId) {
+    const prevTaskId = get().activeTaskId;
+    const isConnected = get().coreStatus === "connected";
+    const switching = Boolean(isConnected && taskId && taskId !== prevTaskId);
+    set({
+      sheetOpen: true,
+      activeTaskId: taskId ?? null,
+      ...(switching ? { activeTaskDetail: null, loadingTaskDetail: true } : {}),
+    });
+    if (isConnected && taskId) {
       void coreClient
         .request<TaskInspectResult>({ type: "task.inspect", taskId })
         .then((detail) => {
           if (get().activeTaskId === taskId) {
-            set({ activeTaskDetail: detail });
+            set({ activeTaskDetail: detail, loadingTaskDetail: false });
           }
         })
         .catch(() => {
-          // keep drawer open
+          if (get().activeTaskId === taskId) {
+            set({ loadingTaskDetail: false });
+          }
         });
     }
   },
@@ -1651,6 +1797,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         },
         30000,
       );
+      const nowIso = new Date().toISOString();
+      set((s) => ({
+        spaces: updateActiveSpace(s.spaces, state.activeSpaceId, (sp) => ({
+          ...sp,
+          lastSyncedAt: nowIso,
+        })),
+      }));
       if (res.errors.length > 0) {
         toast.add({
           title: `同步完成（新增 ${res.ingestedCount} 条，${res.errors.length} 项报错）`,
@@ -2059,7 +2212,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }));
         return;
 
-      case "message.completed":
+      case "message.completed": {
         set((s) => ({
           spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
             const nextMsg = mapCoreMessageToThread(event.message, []);
@@ -2072,7 +2225,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             };
           }),
         }));
+        const queued = get().queuedMessageBySpace[event.spaceId];
+        if (queued && get().coreStatus === "connected") {
+          set((s) => {
+            const nextQueue = { ...s.queuedMessageBySpace };
+            delete nextQueue[event.spaceId];
+            return { queuedMessageBySpace: nextQueue };
+          });
+          const topicId =
+            get().activeSpaceId === event.spaceId && get().activeTopic !== "all"
+              ? get().activeTopic
+              : null;
+          void coreClient
+            .request({
+              type: "message.send",
+              spaceId: event.spaceId,
+              topicId,
+              content: queued,
+            })
+            .catch(() => undefined);
+        }
         return;
+      }
 
       case "message.failed":
         set((s) => ({
@@ -2313,8 +2487,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                         taskId: event.task.id,
                         taskTitle: event.task.title,
                         taskDesc: event.task.progressText ?? undefined,
+                        taskStartedAt: event.task.createdAt,
                         progress: isRunning
-                          ? 55
+                          ? null
                           : event.task.status === "completed"
                             ? 100
                             : null,
@@ -2494,6 +2669,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               const uniqueNew = incoming.filter((e) => !existingIds.has(e.id));
               return {
                 ...sp,
+                lastSyncedAt: new Date().toISOString(),
                 events: [...uniqueNew, ...sp.events].slice(0, 120),
               };
             }),

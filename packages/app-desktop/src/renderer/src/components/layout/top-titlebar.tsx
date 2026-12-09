@@ -1,4 +1,6 @@
+import { useState } from "react";
 import {
+  ArchiveIcon,
   LayoutGridIcon,
   MonitorIcon,
   MoonIcon,
@@ -7,14 +9,24 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SunIcon,
   UserIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/store/workspace-store";
+import { type WorkspaceSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function TopTitlebar() {
   const spaces = useWorkspaceStore((s) => s.spaces);
@@ -28,8 +40,12 @@ export function TopTitlebar() {
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
   const toggleRight = useWorkspaceStore((s) => s.toggleRight);
   const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
+  const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const archiveSpace = useWorkspaceStore((s) => s.archiveSpace);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
+
+  const [confirmArchive, setConfirmArchive] = useState<WorkspaceSpace | null>(null);
 
   const isElectronMac =
     typeof navigator !== "undefined" &&
@@ -50,111 +66,16 @@ export function TopTitlebar() {
         : "外观：浅色（点击切至深色）";
 
   return (
-    <header className="app-drag flex h-[42px] shrink-0 items-center gap-1.5 pr-3 pl-1.5 select-none">
-      {/* Left slot aligns with 188px left pane on desktop so Space Tabs sit flush with center pane */}
-      <div
-        className={cn(
-          "lila-left-slot flex shrink-0 items-center justify-start pl-1",
-          leftClosed && "left-closed",
-          isElectronMac && "pl-[76px]",
-        )}
-      >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  "app-no-drag size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  !leftClosed && "text-foreground",
-                )}
-                onClick={toggleLeft}
-                aria-controls="workspace-navigation"
-                aria-expanded={!leftClosed}
-                aria-label={leftClosed ? "展开左侧导航栏" : "收起左侧导航栏"}
-              />
-            }
-          >
-            <PanelLeftIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">展开 / 收起左侧栏 (⌘B)</TooltipContent>
-        </Tooltip>
-      </div>
-
-      {/* Space Tabs aligned flush with center main pane */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <div className="app-no-drag -mx-0.5 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-0.5 py-1">
-          {spaces.map((space) => {
-            const pendingCount = space.pendingItems.filter(
-              (p) => p.status === "pending",
-            ).length;
-            const active = view !== "app-settings" && activeSpaceId === space.id;
-            return (
-              <button
-                key={space.id}
-                type="button"
-                onClick={() => setActiveSpace(space.id)}
-                aria-current={active ? "true" : undefined}
-                className={cn(
-                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
-                  active
-                    ? "border-border bg-card text-card-foreground shadow-xs"
-                    : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                )}
-              >
-                {space.icon === "user" ? (
-                  <UserIcon className="size-3.5" />
-                ) : (
-                  <LayoutGridIcon className="size-3.5" />
-                )}
-                <span>{space.name}</span>
-                {pendingCount > 0 && (
-                  <StatusDot tone="warning" className="ml-0.5" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="app-no-drag size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                onClick={() => setActiveDialog("new-space")}
-                aria-label="新建空间"
-              />
-            }
-          >
-            <PlusIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">新建空间</TooltipContent>
-        </Tooltip>
-      </div>
-
-      {/* Right global actions */}
-      <div className="app-no-drag flex items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                onClick={() => setActiveDialog("cmd")}
-                aria-label="搜索历史与命令"
-              />
-            }
-          >
-            <SearchIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">搜索与命令 (⌘K)</TooltipContent>
-        </Tooltip>
-
-        {view === "chat" && (
+    <>
+      <header className="app-drag flex h-[42px] shrink-0 items-center gap-1.5 pr-3 pl-1.5 select-none">
+        {/* Left slot aligns with 188px left pane on desktop so Space Tabs sit flush with center pane */}
+        <div
+          className={cn(
+            "lila-left-slot flex shrink-0 items-center justify-start pl-1",
+            leftClosed && "left-closed",
+            isElectronMac && "pl-[76px]",
+          )}
+        >
           <Tooltip>
             <TooltipTrigger
               render={
@@ -162,66 +83,223 @@ export function TopTitlebar() {
                   variant="ghost"
                   size="icon-sm"
                   className={cn(
-                    "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                    !rightClosed && "text-foreground",
+                    "app-no-drag size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    !leftClosed && "text-foreground",
                   )}
-                  onClick={toggleRight}
-                  aria-expanded={!rightClosed}
-                  aria-label={rightClosed ? "展开右侧状态栏" : "收起右侧状态栏"}
+                  onClick={toggleLeft}
+                  aria-controls="workspace-navigation"
+                  aria-expanded={!leftClosed}
+                  aria-label={leftClosed ? "展开左侧导航栏" : "收起左侧导航栏"}
                 />
               }
             >
-              <PanelRightIcon className="size-3.5" />
+              <PanelLeftIcon className="size-3.5" />
             </TooltipTrigger>
-            <TooltipContent side="bottom">展开 / 收起右侧栏</TooltipContent>
+            <TooltipContent side="bottom">
+              <span>{leftClosed ? "展开左侧栏" : "收起左侧栏"}</span>
+              <Kbd>⌘B</Kbd>
+            </TooltipContent>
           </Tooltip>
-        )}
+        </div>
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                onClick={cycleTheme}
-                aria-label="切换浅色、深色或跟随系统"
-              />
-            }
-          >
-            {themeMode === "system" ? (
-              <MonitorIcon className="size-3.5" />
-            ) : dark ? (
-              <SunIcon className="size-3.5" />
-            ) : (
-              <MoonIcon className="size-3.5" />
+        {/* Space Tabs aligned flush with center main pane */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div
+            className={cn(
+              "app-no-drag -mx-1 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-2 py-1",
+              spaces.length > 3 && "lila-tab-strip",
             )}
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-                  view === "app-settings" &&
-                    "bg-card text-card-foreground shadow-2xs ring-1 ring-border",
-                )}
-                onClick={() => openAppSettings()}
-                aria-label="应用设置"
-                aria-current={view === "app-settings" ? "page" : undefined}
-              />
-            }
           >
-            <SettingsIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">应用设置 (⌘,)</TooltipContent>
-        </Tooltip>
-      </div>
-    </header>
+            {spaces.map((space, idx) => {
+              const pendingCount = space.pendingItems.filter(
+                (p) => p.status === "pending",
+              ).length;
+              const active = view !== "app-settings" && activeSpaceId === space.id;
+              return (
+                <ContextMenu key={space.id}>
+                  <ContextMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => setActiveSpace(space.id)}
+                        aria-current={active ? "true" : undefined}
+                        title={
+                          idx < 9 ? `${space.name}（⌘${idx + 1}）` : space.name
+                        }
+                        className={cn(
+                          "inline-flex h-7 max-w-[148px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-[12.5px] font-medium transition-colors active:scale-[0.98]",
+                          active
+                            ? "border-border bg-card text-card-foreground shadow-xs"
+                            : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    {space.icon === "user" ? (
+                      <UserIcon className="size-3.5 shrink-0" />
+                    ) : (
+                      <LayoutGridIcon className="size-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">{space.name}</span>
+                    {pendingCount > 0 && (
+                      <StatusDot tone="warning" className="ml-0.5 shrink-0" />
+                    )}
+                  </ContextMenuTrigger>
+                  <ContextMenuContent className="w-40">
+                    <ContextMenuItem
+                      onClick={() => {
+                        setActiveSpace(space.id);
+                        openSpaceSettings("general");
+                      }}
+                      className="gap-2 text-xs"
+                    >
+                      <SlidersHorizontalIcon className="size-3.5" />
+                      <span>空间设置与重命名</span>
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem
+                      disabled={spaces.length <= 1}
+                      onClick={() => setConfirmArchive(space)}
+                      className="gap-2 text-xs text-destructive-foreground focus:text-destructive-foreground"
+                    >
+                      <ArchiveIcon className="size-3.5" />
+                      <span>归档此空间</span>
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+              );
+            })}
+          </div>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="app-no-drag size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                  onClick={() => setActiveDialog("new-space")}
+                  aria-label="新建空间"
+                />
+              }
+            >
+              <PlusIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">新建空间</TooltipContent>
+          </Tooltip>
+        </div>
+
+        {/* Right global actions */}
+        <div className="app-no-drag flex items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                  onClick={() => setActiveDialog("cmd")}
+                  aria-label="搜索历史与命令"
+                />
+              }
+            >
+              <SearchIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              <span>搜索与命令</span>
+              <Kbd>⌘K</Kbd>
+            </TooltipContent>
+          </Tooltip>
+
+          {view === "chat" && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className={cn(
+                      "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                      !rightClosed && "text-foreground",
+                    )}
+                    onClick={toggleRight}
+                    aria-expanded={!rightClosed}
+                    aria-label={rightClosed ? "展开右侧状态栏" : "收起右侧状态栏"}
+                  />
+                }
+              >
+                <PanelRightIcon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {rightClosed ? "展开右侧栏" : "收起右侧栏"}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                  onClick={cycleTheme}
+                  aria-label="切换浅色、深色或跟随系统"
+                />
+              }
+            >
+              {themeMode === "system" ? (
+                <MonitorIcon className="size-3.5" />
+              ) : dark ? (
+                <SunIcon className="size-3.5" />
+              ) : (
+                <MoonIcon className="size-3.5" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className={cn(
+                    "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                    view === "app-settings" &&
+                      "bg-card text-card-foreground shadow-2xs ring-1 ring-border",
+                  )}
+                  onClick={() => openAppSettings()}
+                  aria-label="应用设置"
+                  aria-current={view === "app-settings" ? "page" : undefined}
+                />
+              }
+            >
+              <SettingsIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              <span>应用设置</span>
+              <Kbd>⌘,</Kbd>
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </header>
+
+      <ConfirmDialog
+        open={confirmArchive !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmArchive(null);
+        }}
+        title={confirmArchive ? `归档「${confirmArchive.name}」空间？` : "归档空间？"}
+        description="归档后该空间将从顶部标签栏移除并停止主动展示，本地数据会继续保留。"
+        confirmLabel="确认归档"
+        onConfirm={() => {
+          if (confirmArchive) {
+            void archiveSpace(confirmArchive.id);
+          }
+        }}
+      />
+    </>
   );
 }

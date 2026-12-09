@@ -4,7 +4,9 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   CopyIcon,
   KeyRoundIcon,
   PlugIcon,
@@ -31,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Message,
@@ -79,7 +82,11 @@ const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 export function ChatView() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
+  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const highlightedElementId = useWorkspaceStore((s) => s.highlightedElementId);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
+  const toggleRight = useWorkspaceStore((s) => s.toggleRight);
+  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
   const setView = useWorkspaceStore((s) => s.setView);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
@@ -96,6 +103,10 @@ export function ChatView() {
   const leadProvider = useWorkspaceStore(selectLeadProvider);
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
+
+  const pendingList = space.pendingItems.filter((p) => p.status === "pending");
+  const isHydrating = space.hydrated === false;
 
   const contactNames = useMemo(
     () => extractWhatsAppContactNames(connectorAccounts),
@@ -211,12 +222,65 @@ export function ChatView() {
         </div>
       </div>
 
+      {/* Sticky pending banner when right pane is collapsed */}
+      {rightClosed && pendingList.length > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-2 bg-warning/10 px-5 py-1.5 text-xs text-warning-foreground shadow-[inset_0_-1px_0_var(--border)]">
+          <button
+            type="button"
+            onClick={() => {
+              const first = pendingList[0]!;
+              jumpToElement(`card-${first.id}`, {
+                clearTopic: activeTopic !== "all" && first.topic !== activeTopic,
+              });
+            }}
+            className="flex min-w-0 items-center gap-2 text-left hover:underline"
+          >
+            <StatusDot tone="warning" pulse />
+            <span className="truncate font-medium">
+              有 {pendingList.length} 项待我拍板：{pendingList[0]!.shortTitle}
+            </span>
+          </button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-6 shrink-0 px-2 text-xs text-warning-foreground hover:bg-warning/15 hover:text-warning-foreground"
+            onClick={toggleRight}
+          >
+            展开右侧栏
+          </Button>
+        </div>
+      )}
+
       {/* Conversation Thread powered by shadcn MessageScroller */}
       <MessageScrollerProvider autoScroll>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport className="px-6 py-5">
             <MessageScrollerContent className="mx-auto max-w-[700px] gap-[22px]">
-              {visibleMessages.length === 0 ? (
+              {isHydrating ? (
+                <MessageScrollerItem messageId="hydrating-skeleton">
+                  <div className="flex flex-col gap-5 py-6">
+                    <div className="flex items-start gap-2.5">
+                      <Skeleton className="size-[22px] shrink-0 rounded-full" />
+                      <div className="flex flex-1 flex-col gap-2">
+                        <Skeleton className="h-3.5 w-28" />
+                        <Skeleton className="h-4 w-full max-w-[460px]" />
+                        <Skeleton className="h-4 w-3/4 max-w-[360px]" />
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <Skeleton className="h-10 w-56 rounded-2xl" />
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Skeleton className="size-[22px] shrink-0 rounded-full" />
+                      <div className="flex flex-1 flex-col gap-2">
+                        <Skeleton className="h-3.5 w-24" />
+                        <Skeleton className="h-16 w-full max-w-[520px] rounded-xl" />
+                      </div>
+                    </div>
+                  </div>
+                </MessageScrollerItem>
+              ) : visibleMessages.length === 0 ? (
                 <MessageScrollerItem messageId="empty-space">
                   {isFiltered ? (
                     <div className="my-12 flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-8 text-center">
@@ -356,7 +420,14 @@ export function ChatView() {
 
                   return (
                     <MessageScrollerItem key={msg.id} messageId={msg.id}>
-                      <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
+                      <div
+                        id={`msg-${msg.id}`}
+                        className={cn(
+                          "flex flex-col gap-2 rounded-2xl",
+                          highlightedElementId === `msg-${msg.id}` &&
+                            "lila-arrive-highlight",
+                        )}
+                      >
                         <MessageHeader className="justify-between gap-2 px-0">
                           <span className="flex items-center gap-2">
                             <Avatar size="sm" className="size-[22px]">
@@ -396,6 +467,9 @@ export function ChatView() {
 
                 if (msg.kind === "user") {
                   const msgTopicObj = space.topics.find((t) => t.id === msg.topic);
+                  const lineCount = msg.content.split("\n").length;
+                  const isLongUserMsg = lineCount > 12 || msg.content.length > 600;
+                  const isExpanded = Boolean(expandedUserMsgs[msg.id]);
                   return (
                     <MessageScrollerItem
                       key={msg.id}
@@ -410,7 +484,38 @@ export function ChatView() {
                             className="max-w-[72%]"
                           >
                             <BubbleContent className="select-text rounded-[14px_14px_4px_14px] px-3.5 py-2.5 text-sm leading-[1.65]">
-                              {msg.content}
+                              <div
+                                className={cn(
+                                  "whitespace-pre-wrap break-words",
+                                  isLongUserMsg && !isExpanded && "line-clamp-[10]",
+                                )}
+                              >
+                                {msg.content}
+                              </div>
+                              {isLongUserMsg && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedUserMsgs((prev) => ({
+                                      ...prev,
+                                      [msg.id]: !isExpanded,
+                                    }))
+                                  }
+                                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      <ChevronUpIcon className="size-3" />
+                                      <span>收起内容</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDownIcon className="size-3" />
+                                      <span>展开全部（共 {lineCount} 行）</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
                             </BubbleContent>
                           </Bubble>
                           <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-[11px] font-normal text-muted-foreground/75 tabular-nums">
@@ -692,6 +797,7 @@ export function ChatView() {
                         <ActionCard
                           item={pendingItem}
                           submitting={Boolean(resolvingPendingIds[pendingItem.id])}
+                          highlighted={highlightedElementId === `card-${pendingItem.id}`}
                           onDraftChange={(val) =>
                             updatePendingDraft(pendingItem.id, val)
                           }

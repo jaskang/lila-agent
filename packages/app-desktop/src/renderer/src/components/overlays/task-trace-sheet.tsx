@@ -15,6 +15,7 @@ import {
   CodeBlockTitle,
 } from "@/components/ui/code-block";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Sheet,
   SheetContent,
@@ -66,6 +67,7 @@ export function TaskTraceSheet() {
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const demoSteps = useWorkspaceStore((s) => s.drawerSteps);
   const activeTaskDetail = useWorkspaceStore((s) => s.activeTaskDetail);
+  const loadingTaskDetail = useWorkspaceStore((s) => s.loadingTaskDetail);
   const setSheetOpen = useWorkspaceStore((s) => s.setSheetOpen);
   const addSteerStep = useWorkspaceStore((s) => s.addSteerStep);
   const cancelActiveTask = useWorkspaceStore((s) => s.cancelActiveTask);
@@ -203,98 +205,110 @@ export function TaskTraceSheet() {
         </SheetHeader>
 
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
-          {/* Execution Steps */}
-          <div className="flex flex-col gap-2.5">
-            <div className="text-xs font-semibold text-muted-foreground">
-              执行轨迹
+          {loadingTaskDetail ? (
+            <div className="flex flex-col gap-3 py-2">
+              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="h-4 w-4/5" />
+              <Skeleton className="h-4 w-3/5" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="mt-3 h-28 w-full rounded-xl" />
             </div>
-            <div className="flex flex-col gap-2">
-              {displaySteps.length === 0 ? (
-                <div className="text-xs text-muted-foreground/75">
-                  正在初始化隔离执行环境…
+          ) : (
+            <>
+              {/* Execution Steps */}
+              <div className="flex flex-col gap-2.5">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  执行轨迹
                 </div>
-              ) : (
-                displaySteps.map((step, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-start gap-2.5 text-[13px] leading-[1.55]"
-                  >
-                    <StatusDot
-                      tone={step.done ? "success" : "warning"}
-                      className="mt-[7px]"
-                    />
-                    <span
-                      className={cn(
-                        "select-text break-words",
-                        step.done
-                          ? "font-normal text-muted-foreground"
-                          : "font-medium text-foreground",
-                      )}
-                    >
-                      {step.text}
-                    </span>
+                <div className="flex flex-col gap-2">
+                  {displaySteps.length === 0 ? (
+                    <div className="text-xs text-muted-foreground/75">
+                      正在初始化隔离执行环境…
+                    </div>
+                  ) : (
+                    displaySteps.map((step, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-start gap-2.5 text-[13px] leading-[1.55]"
+                      >
+                        <StatusDot
+                          tone={step.done ? "success" : "warning"}
+                          className="mt-[7px]"
+                        />
+                        <span
+                          className={cn(
+                            "select-text break-words",
+                            step.done
+                              ? "font-normal text-muted-foreground"
+                              : "font-medium text-foreground",
+                          )}
+                        >
+                          {step.text}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {task?.resultSummary && (
+                <div className="flex flex-col gap-1.5 rounded-xl bg-surface p-3.5">
+                  <div className="text-xs font-semibold text-muted-foreground">
+                    执行总结
                   </div>
-                ))
+                  <MarkdownContent
+                    content={task.resultSummary}
+                    className="text-[13px] leading-relaxed"
+                  />
+                </div>
               )}
-            </div>
-          </div>
 
-          {task?.resultSummary && (
-            <div className="flex flex-col gap-1.5 rounded-xl bg-surface p-3.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                执行总结
-              </div>
-              <MarkdownContent
-                content={task.resultSummary}
-                className="text-[13px] leading-relaxed"
-              />
-            </div>
-          )}
+              {task?.errorText && (
+                <div className="select-text rounded-xl bg-destructive/10 p-3.5 text-xs text-destructive-foreground">
+                  {task.errorText}
+                </div>
+              )}
 
-          {task?.errorText && (
-            <div className="select-text rounded-xl bg-destructive/10 p-3.5 text-xs text-destructive-foreground">
-              {task.errorText}
-            </div>
-          )}
-
-          {/* Code Diff powered by shadcn CodeBlock */}
-          {diffLines.length > 0 && (
-            <div className="flex flex-col gap-2.5">
-              <div className="text-xs font-semibold text-muted-foreground">
-                代码变更
-              </div>
-              <CodeBlock size="sm" className="rounded-lg bg-background">
-                <CodeBlockHeader className="bg-surface px-3 py-2">
-                  <CodeBlockTitle className="font-mono text-[11.5px] font-normal text-muted-foreground">
-                    {diffArtifact?.title ?? "src/auth/token-refresh.ts"}
-                  </CodeBlockTitle>
-                  <span className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
-                    <span className="text-success-foreground">
-                      +
-                      {typeof diffArtifact?.meta.diffAdd === "number"
-                        ? diffArtifact.meta.diffAdd
-                        : 4}
-                    </span>
-                    <span className="text-destructive-foreground">
-                      -
-                      {typeof diffArtifact?.meta.diffDel === "number"
-                        ? diffArtifact.meta.diffDel
-                        : 2}
-                    </span>
-                  </span>
-                  <CodeBlockActions className="static m-0 opacity-100">
-                    <CodeBlockCopyButton value={diffCopyText} />
-                  </CodeBlockActions>
-                </CodeBlockHeader>
-                <CodeBlockContent className="py-2 text-xs leading-relaxed">
-                  {diffLines.map((line, idx) => (
-                    <CodeBlockLine key={idx} variant={line.variant ?? "default"}>
-                      {line.text}
-                    </CodeBlockLine>
-                  ))}
-                </CodeBlockContent>
-              </CodeBlock>
-            </div>
+              {/* Code Diff powered by shadcn CodeBlock */}
+              {diffLines.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="text-xs font-semibold text-muted-foreground">
+                    代码变更
+                  </div>
+                  <CodeBlock size="sm" className="rounded-lg bg-background">
+                    <CodeBlockHeader className="bg-surface px-3 py-2">
+                      <CodeBlockTitle className="font-mono text-[11.5px] font-normal text-muted-foreground">
+                        {diffArtifact?.title ?? "src/auth/token-refresh.ts"}
+                      </CodeBlockTitle>
+                      <span className="ml-auto inline-flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
+                        <span className="text-success-foreground">
+                          +
+                          {typeof diffArtifact?.meta.diffAdd === "number"
+                            ? diffArtifact.meta.diffAdd
+                            : 4}
+                        </span>
+                        <span className="text-destructive-foreground">
+                          -
+                          {typeof diffArtifact?.meta.diffDel === "number"
+                            ? diffArtifact.meta.diffDel
+                            : 2}
+                        </span>
+                      </span>
+                      <CodeBlockActions className="static m-0 opacity-100">
+                        <CodeBlockCopyButton value={diffCopyText} />
+                      </CodeBlockActions>
+                    </CodeBlockHeader>
+                    <CodeBlockContent className="py-2 text-xs leading-relaxed">
+                      {diffLines.map((line, idx) => (
+                        <CodeBlockLine key={idx} variant={line.variant ?? "default"}>
+                          {line.text}
+                        </CodeBlockLine>
+                      ))}
+                    </CodeBlockContent>
+                  </CodeBlock>
+                </div>
+              )}
+            </>
           )}
         </div>
 

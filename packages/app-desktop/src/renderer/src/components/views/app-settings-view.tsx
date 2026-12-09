@@ -23,6 +23,7 @@ import {
   ConnectorAuthDialog,
   type AuthDialogConnectorId,
 } from "@/components/overlays/connector-auth-dialog";
+import { PasswordInput } from "@/components/overlays/password-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -996,9 +997,8 @@ export function AppSettingsView() {
               <Label htmlFor="provider-api-key" className="text-xs">
                 API Key
               </Label>
-              <Input
+              <PasswordInput
                 id="provider-api-key"
-                type="password"
                 autoComplete="off"
                 value={form.apiKey}
                 onChange={(e) =>

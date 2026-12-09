@@ -10,6 +10,7 @@ import type { PendingItem, Tone } from "@/store/workspace-store";
 interface ActionCardProps {
   item: PendingItem;
   submitting?: boolean;
+  highlighted?: boolean;
   onDraftChange: (draft: string) => void;
   onPrTitleChange: (title: string) => void;
   onOpenDiff: () => void;
@@ -22,6 +23,7 @@ interface ActionCardProps {
 export function ActionCard({
   item,
   submitting = false,
+  highlighted = false,
   onDraftChange,
   onPrTitleChange,
   onOpenDiff,
@@ -72,6 +74,7 @@ export function ActionCard({
       className={cn(
         "flex flex-col rounded-2xl bg-surface p-1.5 transition-opacity duration-150",
         resolved && "opacity-65",
+        highlighted && "lila-arrive-highlight",
       )}
     >
       {/* Compact Header */}

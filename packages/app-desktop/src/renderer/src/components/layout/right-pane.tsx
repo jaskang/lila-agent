@@ -1,23 +1,60 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, HistoryIcon, PlusIcon } from "lucide-react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { TASK_STATUS_META } from "@/lib/formatters";
+import { formatElapsedDuration, TASK_STATUS_META } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
-export function RightPane() {
+export function RightPane({
+  onResizingChange,
+}: {
+  onResizingChange?: (resizing: boolean) => void;
+}) {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
-  const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
+  const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
+  const setRightPaneWidth = useWorkspaceStore((s) => s.setRightPaneWidth);
+  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
 
   const [showTaskHistory, setShowTaskHistory] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasRunningBot = space.bots.some(
+    (b) => b.busy && b.tone === "info" && Boolean(b.taskStartedAt),
+  );
+
+  useEffect(() => {
+    if (!hasRunningBot) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningBot]);
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = rightPaneWidth;
+    onResizingChange?.(true);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = startX - moveEvent.clientX;
+      setRightPaneWidth(startWidth + delta);
+    };
+    const onUp = () => {
+      onResizingChange?.(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const topicNameById = new Map(space.topics.map((t) => [t.id, t.name]));
 
@@ -38,29 +75,21 @@ export function RightPane() {
 
   const allTasks = space.tasks ?? [];
 
-  const jumpToPending = (itemId: string, itemTopic: string) => {
-    if (activeTopic !== "all" && itemTopic !== activeTopic) {
-      setActiveTopic("all");
-      window.setTimeout(() => {
-        document
-          .getElementById(`card-${itemId}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 60);
-      return;
-    }
-    document
-      .getElementById(`card-${itemId}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
-
-  const jumpToElement = (elementId: string) => {
-    document
-      .getElementById(elementId)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
-
   return (
-    <aside className="lila-pane lila-right-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
+    <aside className="lila-pane lila-right-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden">
+      {/* Subtle drag handle on the left edge to resize right pane (double-click resets to 256px) */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右侧栏宽度（双击恢复默认）"
+        title="拖拽调整宽度（双击恢复默认）"
+        onPointerDown={startResize}
+        onDoubleClick={() => setRightPaneWidth(256)}
+        className="group/handle absolute inset-y-2 left-0 z-20 w-1.5 cursor-col-resize"
+      >
+        <span className="absolute inset-y-0 left-0.5 w-0.5 rounded-full bg-transparent transition-colors group-hover/handle:bg-ring/50" />
+      </div>
+
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-3 pb-5">
         {/* Space Team (always expanded, integrated with active background tasks) */}
         <section className="flex flex-col gap-1">
@@ -88,6 +117,11 @@ export function RightPane() {
             {space.bots.map((bot) => {
               const hasTask = Boolean(bot.taskTitle);
               const isLead = bot.isLead ?? bot.id.startsWith("lead");
+              const isRunning = bot.busy && bot.tone === "info";
+              const elapsed =
+                isRunning && bot.taskStartedAt
+                  ? formatElapsedDuration(bot.taskStartedAt, nowMs)
+                  : "";
               return (
                 <button
                   key={bot.id}
@@ -125,11 +159,14 @@ export function RightPane() {
                         {bot.name}
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground tabular-nums">
                       {bot.tone !== "muted" && (
-                        <StatusDot tone={bot.tone} pulse={bot.tone === "warning"} />
+                        <StatusDot
+                          tone={bot.tone}
+                          pulse={bot.tone === "warning" || isRunning}
+                        />
                       )}
-                      <span>{bot.status}</span>
+                      <span>{elapsed || bot.status}</span>
                     </span>
                   </div>
 
@@ -141,12 +178,14 @@ export function RightPane() {
                         </span>
                         <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
                       </div>
-                      {bot.tone === "info" && bot.progress !== null && (
+                      {isRunning && bot.taskDesc && (
+                        <span className="truncate text-[11px] text-muted-foreground/75">
+                          {bot.taskDesc}
+                        </span>
+                      )}
+                      {isRunning && (
                         <span className="mt-0.5 block h-[3px] w-full overflow-hidden rounded-full bg-foreground/8">
-                          <span
-                            className="block h-full rounded-full bg-info"
-                            style={{ width: `${bot.progress}%` }}
-                          />
+                          <span className="lila-indeterminate-bar block h-full rounded-full bg-info" />
                         </span>
                       )}
                     </div>
@@ -241,7 +280,11 @@ export function RightPane() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => jumpToPending(item.id, item.topic)}
+                    onClick={() =>
+                      jumpToElement(`card-${item.id}`, {
+                        clearTopic: otherTopic,
+                      })
+                    }
                     className="group flex w-full flex-col gap-0.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55 active:scale-[0.99]"
                   >
                     <div className="flex w-full items-start justify-between gap-2">

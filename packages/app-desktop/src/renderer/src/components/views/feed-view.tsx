@@ -1,5 +1,5 @@
 import { ExternalLinkIcon, RefreshCwIcon, SearchIcon, SparklesIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import {
   extractWhatsAppContactNames,
   resolveContactIdsInText,
 } from "@/lib/contact-display";
+import { formatRelativeTime } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -32,6 +33,15 @@ export function FeedView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [topicFilter, setTopicFilter] = useState("all");
   const [onlyUndigested, setOnlyUndigested] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!space.lastSyncedAt) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [space.lastSyncedAt]);
+
+  const lastSyncedLabel = formatRelativeTime(space.lastSyncedAt, nowMs);
 
   const sources = ["all", ...Array.from(new Set(space.events.map((e) => e.source)))];
   const undigestedCount = space.events.filter((e) => !e.digested).length;
@@ -85,6 +95,11 @@ export function FeedView() {
           >
             默认静默入库
           </Badge>
+          {lastSyncedLabel && (
+            <span className="text-[11px] text-muted-foreground/75 tabular-nums">
+              上次同步：{lastSyncedLabel}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           {coreStatus === "connected" && (

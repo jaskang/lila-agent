@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import {
   Command,
   CommandDialog,
@@ -98,11 +99,16 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
         .every((word) => `切换空间 ${sp.name}`.toLowerCase().includes(word)),
     );
 
-  const commands = [
+  const commands: Array<{
+    label: string;
+    icon: typeof BookOpenIcon;
+    shortcut?: string;
+    run: () => void;
+  }> = [
     { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
     { label: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
     { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
-    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, run: () => openAppSettings("models") },
+    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, shortcut: "⌘,", run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
     ...(taskId
       ? [{ label: "查看任务轨迹", icon: TerminalIcon, run: () => openTaskSheet(taskId) }]
@@ -282,24 +288,30 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
             )}
             {otherSpaces.length > 0 && (
               <CommandGroup heading="切换空间">
-                {otherSpaces.map((sp) => (
-                  <CommandItem
-                    key={sp.id}
-                    value={`space-${sp.id}`}
-                    onSelect={() => {
-                      close();
-                      setActiveSpace(sp.id);
-                    }}
-                  >
-                    <LayoutGridIcon />
-                    <span>切换到「{sp.name}」空间</span>
-                  </CommandItem>
-                ))}
+                {otherSpaces.map((sp) => {
+                  const spaceIndex = spaces.findIndex((x) => x.id === sp.id);
+                  return (
+                    <CommandItem
+                      key={sp.id}
+                      value={`space-${sp.id}`}
+                      onSelect={() => {
+                        close();
+                        setActiveSpace(sp.id);
+                      }}
+                    >
+                      <LayoutGridIcon />
+                      <span className="flex-1 truncate">切换到「{sp.name}」空间</span>
+                      {spaceIndex >= 0 && spaceIndex < 9 && (
+                        <Kbd>⌘{spaceIndex + 1}</Kbd>
+                      )}
+                    </CommandItem>
+                  );
+                })}
               </CommandGroup>
             )}
             {commands.length > 0 && (
               <CommandGroup heading="快捷跳转">
-                {commands.map(({ label, icon: Icon, run }) => (
+                {commands.map(({ label, icon: Icon, shortcut, run }) => (
                   <CommandItem
                     key={label}
                     value={label}
@@ -309,10 +321,31 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     }}
                   >
                     <Icon />
-                    <span>{label}</span>
+                    <span className="flex-1 truncate">{label}</span>
+                    {shortcut && <Kbd>{shortcut}</Kbd>}
                   </CommandItem>
                 ))}
               </CommandGroup>
+            )}
+            {!query && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>⌘B</Kbd>
+                  <span>收起左栏</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>⌘,</Kbd>
+                  <span>应用设置</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>⌘1–9</Kbd>
+                  <span>切换空间</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>Esc</Kbd>
+                  <span>停止生成</span>
+                </span>
+              </div>
             )}
           </CommandList>
         </Command>

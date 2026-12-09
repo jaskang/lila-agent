@@ -5,14 +5,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { App } from "./App";
 import "./index.css";
 
-window.lila?.setThemeSource?.(
-  document.documentElement.classList.contains("dark") ? "dark" : "light",
-);
-
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <TooltipProvider>
-      <Toaster>
+    <TooltipProvider delay={400}>
+      <Toaster timeout={3200}>
         <App />
       </Toaster>
     </TooltipProvider>

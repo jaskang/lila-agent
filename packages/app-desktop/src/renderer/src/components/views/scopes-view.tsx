@@ -1,6 +1,6 @@
 import type { ScopeDescriptor } from "@lila/protocol";
 import { FolderPlusIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { formatRelativeTime } from "@/lib/formatters";
 import { type SpaceScope, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function ScopesView() {
@@ -46,6 +47,15 @@ export function ScopesView() {
   const [editKeywords, setEditKeywords] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmRemoveScope, setConfirmRemoveScope] = useState<SpaceScope | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!space.lastSyncedAt) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [space.lastSyncedAt]);
+
+  const lastSyncedLabel = formatRelativeTime(space.lastSyncedAt, nowMs);
 
   const topicNameById = new Map(space.topics.map((t) => [t.id, t.name]));
   const connectedAccounts = connectorAccounts.filter((account) => account.authState === "connected");
@@ -136,6 +146,11 @@ export function ScopesView() {
           >
             仅作用于当前空间
           </Badge>
+          {lastSyncedLabel && (
+            <span className="text-[11px] text-muted-foreground/75 tabular-nums">
+              上次同步：{lastSyncedLabel}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           {coreStatus === "connected" && (

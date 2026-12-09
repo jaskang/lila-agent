@@ -8,6 +8,7 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PasswordInput } from "@/components/overlays/password-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -172,8 +173,39 @@ export function ConnectorAuthDialog({
     return "验证并保存";
   };
 
+  const canSubmit = (() => {
+    if (!connectorId) return false;
+    if (connectorId === "github") {
+      return githubMode !== "pat" || authToken.trim().length > 0;
+    }
+    if (connectorId === "asana") {
+      return asanaMode !== "pat" || authToken.trim().length > 0;
+    }
+    if (connectorId === "mcp-bridge") {
+      if (mcpMode === "stdio") {
+        return mcpCommand.trim().length > 0;
+      }
+      return mcpUrl.trim().length > 0;
+    }
+    if (connectorId === "email") {
+      if (effectiveEmailMode === "password") {
+        const hasBasic = emailUser.trim().length > 0 && emailPass.trim().length > 0;
+        if (emailPreset === "custom") {
+          return (
+            hasBasic &&
+            emailImapHost.trim().length > 0 &&
+            emailSmtpHost.trim().length > 0
+          );
+        }
+        return hasBasic;
+      }
+      return true;
+    }
+    return true;
+  })();
+
   const handleSubmit = async () => {
-    if (!connectorId) return;
+    if (!connectorId || !canSubmit || submitting) return;
     setSubmitting(true);
     let ok = false;
 
@@ -309,7 +341,13 @@ export function ConnectorAuthDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3.5 py-1">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSubmit();
+          }}
+          className="flex flex-col gap-3.5 py-1"
+        >
           {connectorId === "github" && (
             <>
               <Tabs
@@ -372,9 +410,8 @@ export function ConnectorAuthDialog({
                     <Label htmlFor="gh-pat" className="text-xs">
                       Personal Access Token (repo / read:user)
                     </Label>
-                    <Input
+                    <PasswordInput
                       id="gh-pat"
-                      type="password"
                       value={authToken}
                       onChange={(e) => setAuthToken(e.target.value)}
                       placeholder="ghp_... 或 github_pat_..."
@@ -432,9 +469,8 @@ export function ConnectorAuthDialog({
                     <Label htmlFor="asana-client-secret" className="text-xs">
                       Client Secret（原生应用勾选 PKCE 时可留空）
                     </Label>
-                    <Input
+                    <PasswordInput
                       id="asana-client-secret"
-                      type="password"
                       value={oauthClientSecret}
                       onChange={(e) => setOauthClientSecret(e.target.value)}
                       placeholder="在 Asana 控制台勾选「原生或命令行应用程序」即可留空"
@@ -481,9 +517,8 @@ export function ConnectorAuthDialog({
                   <Label htmlFor="asana-pat" className="text-xs">
                     Asana Personal Access Token
                   </Label>
-                  <Input
+                  <PasswordInput
                     id="asana-pat"
-                    type="password"
                     value={authToken}
                     onChange={(e) => setAuthToken(e.target.value)}
                     placeholder="2/1234567890..."
@@ -602,9 +637,8 @@ export function ConnectorAuthDialog({
                       <Label htmlFor="mcp-token" className="text-xs">
                         Bearer Token（可选，无鉴权可留空）
                       </Label>
-                      <Input
+                      <PasswordInput
                         id="mcp-token"
-                        type="password"
                         value={mcpBearerToken}
                         onChange={(e) => setMcpBearerToken(e.target.value)}
                         placeholder="自动作为 Authorization: Bearer ... 发送"
@@ -730,9 +764,8 @@ export function ConnectorAuthDialog({
                     <Label htmlFor="email-pass" className="text-xs">
                       应用专用密码 / 授权码
                     </Label>
-                    <Input
+                    <PasswordInput
                       id="email-pass"
-                      type="password"
                       value={emailPass}
                       onChange={(e) => setEmailPass(e.target.value)}
                       placeholder="应用专用密码"
@@ -841,9 +874,7 @@ export function ConnectorAuthDialog({
                 )}
               </div>
             ))}
-        </div>
-
-        <DialogFooter>
+        <DialogFooter className="pt-1">
           <Button
             type="button"
             variant="ghost"
@@ -853,10 +884,9 @@ export function ConnectorAuthDialog({
             {submitting ? "取消授权" : "取消"}
           </Button>
           <Button
-            type="button"
+            type="submit"
             size="sm"
-            disabled={submitting}
-            onClick={() => void handleSubmit()}
+            disabled={submitting || !canSubmit}
           >
             {submitting ? (
               <>
@@ -868,6 +898,7 @@ export function ConnectorAuthDialog({
             )}
           </Button>
         </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
