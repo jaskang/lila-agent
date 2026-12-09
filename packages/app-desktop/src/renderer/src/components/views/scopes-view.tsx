@@ -1,7 +1,8 @@
 import type { ScopeDescriptor } from "@lila/protocol";
-import { FolderPlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { FolderPlusIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import {
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+import { type SpaceScope, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function ScopesView() {
   const space = useActiveSpace();
@@ -19,6 +20,7 @@ export function ScopesView() {
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const toggleScope = useWorkspaceStore((s) => s.toggleScope);
   const removeScope = useWorkspaceStore((s) => s.removeScope);
+  const updateSpaceScope = useWorkspaceStore((s) => s.updateSpaceScope);
   const bindLocalWorkspace = useWorkspaceStore((s) => s.bindLocalWorkspace);
   const listConnectorAccountScopes = useWorkspaceStore(
     (s) => s.listConnectorAccountScopes,
@@ -38,6 +40,14 @@ export function ScopesView() {
   const scopeRequest = useRef(0);
   const [urgentKeywords, setUrgentKeywords] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("all");
+
+  const [editingScopeId, setEditingScopeId] = useState<string | null>(null);
+  const [editTopicId, setEditTopicId] = useState("all");
+  const [editKeywords, setEditKeywords] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmRemoveScope, setConfirmRemoveScope] = useState<SpaceScope | null>(null);
+
+  const topicNameById = new Map(space.topics.map((t) => [t.id, t.name]));
   const connectedAccounts = connectorAccounts.filter((account) => account.authState === "connected");
   const selectedAccount = connectedAccounts.find((account) => account.id === selectedAccountId);
   const canSync = space.scopes.some(
@@ -86,6 +96,27 @@ export function ScopesView() {
     setSyncing(true);
     await syncActiveSpaceNow();
     setSyncing(false);
+  };
+
+  const startEditScope = (sc: SpaceScope) => {
+    setEditingScopeId(sc.id);
+    setEditTopicId(sc.topicId ?? "all");
+    setEditKeywords((sc.urgentKeywords ?? []).join(", "));
+  };
+
+  const commitEditScope = async (scopeId: string) => {
+    setSavingEdit(true);
+    const ok = await updateSpaceScope(scopeId, {
+      topicId: editTopicId === "all" ? null : editTopicId,
+      urgentKeywords: editKeywords
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    });
+    setSavingEdit(false);
+    if (ok) {
+      setEditingScopeId(null);
+    }
   };
 
   const boundExternalIds = new Set(
@@ -313,46 +344,155 @@ export function ScopesView() {
                 暂未绑定本地工作区或外部数据源。
               </div>
             ) : (
-              space.scopes.map((sc) => (
-                <div
-                  key={sc.id}
-                  className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
-                      <ChannelGlyph icon={sc.icon} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[13.5px] font-medium text-foreground">
-                        {sc.name}
+              space.scopes.map((sc) => {
+                const topicLabel =
+                  sc.topicId && sc.topicId !== "all"
+                    ? topicNameById.get(sc.topicId)
+                    : null;
+                const isEditing = editingScopeId === sc.id;
+                const isLocal = sc.icon === "folder";
+
+                return (
+                  <div
+                    key={sc.id}
+                    className="flex flex-col gap-2.5 rounded-xl bg-surface px-4 py-3"
+                  >
+                    <div className="flex items-center justify-between gap-3.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
+                          <ChannelGlyph icon={sc.icon} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[13.5px] font-medium text-foreground">
+                              {sc.name}
+                            </span>
+                            {topicLabel && (
+                              <Badge
+                                variant="secondary"
+                                className="h-5 rounded-md bg-background px-1.5 text-[10.5px] font-medium text-muted-foreground ring-1 ring-border"
+                              >
+                                {topicLabel}
+                              </Badge>
+                            )}
+                            {sc.urgentKeywords && sc.urgentKeywords.length > 0 && (
+                              <Badge
+                                variant="secondary"
+                                className="h-5 rounded-md bg-warning/15 px-1.5 text-[10.5px] font-medium text-warning-foreground"
+                              >
+                                高优词：{sc.urgentKeywords.join("、")}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {sc.detail}
+                          </div>
+                        </div>
                       </div>
-                      <div className="truncate font-mono text-xs text-muted-foreground">
-                        {sc.detail}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`编辑 ${sc.name} 配置`}
+                          title="编辑归属主题与提醒关键词"
+                          className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                          onClick={() =>
+                            isEditing ? setEditingScopeId(null) : startEditScope(sc)
+                          }
+                        >
+                          <PencilIcon className="size-3.5" />
+                        </Button>
+                        <Switch
+                          checked={sc.enabled}
+                          onCheckedChange={() => toggleScope(sc.id)}
+                          aria-label={`开关 ${sc.name}`}
+                        />
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`解绑 ${sc.name}`}
+                          className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                          onClick={() => setConfirmRemoveScope(sc)}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                        </Button>
                       </div>
                     </div>
+
+                    {isEditing && (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 pl-[42px]">
+                        {space.topics.length > 1 && (
+                          <NativeSelect
+                            size="sm"
+                            aria-label="归属主题"
+                            value={editTopicId}
+                            onChange={(e) => setEditTopicId(e.target.value)}
+                            className="w-[140px] bg-background text-xs"
+                          >
+                            <NativeSelectOption value="all">
+                              归属：通用
+                            </NativeSelectOption>
+                            {space.topics
+                              .filter((t) => t.id !== "all")
+                              .map((t) => (
+                                <NativeSelectOption key={t.id} value={t.id}>
+                                  {t.name}
+                                </NativeSelectOption>
+                              ))}
+                          </NativeSelect>
+                        )}
+                        {!isLocal && (
+                          <Input
+                            value={editKeywords}
+                            onChange={(e) => setEditKeywords(e.target.value)}
+                            placeholder="高优穿透关键词（逗号分隔，留空则仅静默入库）"
+                            className="h-7 min-w-[200px] flex-1 rounded-lg bg-background text-xs"
+                          />
+                        )}
+                        <div className="ml-auto flex items-center gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            className="h-7 rounded-lg px-2 text-xs"
+                            onClick={() => setEditingScopeId(null)}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            size="xs"
+                            disabled={savingEdit}
+                            className="h-7 rounded-lg px-2.5 text-xs"
+                            onClick={() => void commitEditScope(sc.id)}
+                          >
+                            {savingEdit ? "保存中…" : "保存"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Switch
-                      checked={sc.enabled}
-                      onCheckedChange={() => toggleScope(sc.id)}
-                      aria-label={`开关 ${sc.name}`}
-                    />
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={`解绑 ${sc.name}`}
-                      className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                      onClick={() => removeScope(sc.id)}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRemoveScope !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRemoveScope(null);
+        }}
+        title="解绑此数据源？"
+        description={
+          confirmRemoveScope
+            ? `将从「${space.name}」空间解绑「${confirmRemoveScope.name}」。已同步的历史动态会保留，后续将不再采集。`
+            : ""
+        }
+        confirmLabel="确认解绑"
+        onConfirm={() => {
+          if (confirmRemoveScope) removeScope(confirmRemoveScope.id);
+        }}
+      />
     </div>
   );
 }

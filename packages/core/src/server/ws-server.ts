@@ -454,6 +454,31 @@ export class CoreWsServer {
         return;
       }
 
+      case "space.archive": {
+        const archived = this.spaces.archiveSpace(cmd.spaceId);
+        if (!archived) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { spaceId: cmd.spaceId, archived: true },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "space.archived",
+          spaceId: cmd.spaceId,
+        });
+        return;
+      }
+
       case "space.open": {
         const snapshot = this.spaces.openSnapshot(cmd.spaceId);
         if (!snapshot) {
@@ -487,11 +512,15 @@ export class CoreWsServer {
         const limit = cmd.limit ?? 20;
         const messages = this.spaces.searchMessages(cmd.spaceId, cmd.query, limit);
         const memories = this.spaces.searchMemories(cmd.spaceId, cmd.query, limit);
+        const events =
+          this.plugins?.searchEvents(cmd.spaceId, cmd.query, {
+            limit: Math.min(limit, 12),
+          }) ?? [];
         this.send(ws, {
           kind: "response",
           reqId: cmd.reqId,
           ok: true,
-          data: { messages, memories },
+          data: { messages, memories, events },
         });
         return;
       }
@@ -636,6 +665,61 @@ export class CoreWsServer {
           reqId: cmd.reqId,
           ok: true,
           data: result,
+        });
+        return;
+      }
+
+      case "message.abort": {
+        const aborted = this.leadChat.abortTurn(cmd.spaceId, cmd.messageId);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { aborted },
+        });
+        return;
+      }
+
+      case "message.retry": {
+        const message = this.leadChat.retryAssistantMessage(
+          cmd.spaceId,
+          cmd.messageId,
+        );
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { message },
+        });
+        return;
+      }
+
+      case "message.update_topic": {
+        const updated = this.spaces.updateMessageTopic(
+          cmd.spaceId,
+          cmd.messageId,
+          cmd.topicId,
+        );
+        if (!updated) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Message not found: ${cmd.messageId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { message: updated },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "message.updated",
+          spaceId: cmd.spaceId,
+          message: updated,
         });
         return;
       }
@@ -1209,6 +1293,36 @@ export class CoreWsServer {
         return;
       }
 
+      case "space.scope.update": {
+        const scope = this.spaces.updateScope(cmd.spaceId, cmd.scopeId, {
+          topicId: cmd.topicId,
+          urgentKeywords: cmd.urgentKeywords,
+          urgentAuthors: cmd.urgentAuthors,
+        });
+        if (!scope) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Scope not found: ${cmd.scopeId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { scope },
+        });
+        this.broadcast({
+          kind: "event",
+          type: "scope.updated",
+          spaceId: cmd.spaceId,
+          scope,
+        });
+        return;
+      }
+
       case "space.sync.now": {
         if (!this.pluginHost) {
           this.send(ws, {
@@ -1239,6 +1353,10 @@ export class CoreWsServer {
           });
           return;
         }
+        this.scheduleService?.validateCronExpr(
+          cmd.cronExpr,
+          cmd.timezone ?? "Asia/Shanghai",
+        );
         const schedule = this.plugins.upsertSchedule({
           spaceId: cmd.spaceId,
           id: cmd.id,

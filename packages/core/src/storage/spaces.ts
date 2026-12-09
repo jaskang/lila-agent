@@ -135,6 +135,7 @@ interface ScopeRow {
   scope_name: string;
   scope_type: string;
   permissions_json: string;
+  urgent_rules_json: string;
 }
 
 interface ArtifactRow {
@@ -361,6 +362,10 @@ function mapMemoryRow(row: MemoryRow): SpaceMemory {
 
 function mapScopeRow(row: ScopeRow): SpaceScope {
   const perms = safeParseJson<{ enabled?: boolean }>(row.permissions_json, {});
+  const urgent = safeParseJson<{ keywords?: string[]; authors?: string[] }>(
+    row.urgent_rules_json,
+    {},
+  );
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -371,6 +376,8 @@ function mapScopeRow(row: ScopeRow): SpaceScope {
     scopeName: row.scope_name,
     scopeType: row.scope_type,
     enabled: perms.enabled !== false,
+    ...(urgent.keywords?.length ? { urgentKeywords: urgent.keywords } : {}),
+    ...(urgent.authors?.length ? { urgentAuthors: urgent.authors } : {}),
   };
 }
 
@@ -505,6 +512,20 @@ export class SpaceRepository {
       .run(nextName, nextDescription, spaceId);
 
     return this.get(spaceId);
+  }
+
+  archiveSpace(spaceId: string): boolean {
+    const active = this.list();
+    if (!active.some((s) => s.id === spaceId)) {
+      return false;
+    }
+    if (active.length <= 1) {
+      throw new Error("至少需要保留一个活跃空间，无法归档最后一个空间。");
+    }
+    const res = this.db
+      .prepare("UPDATE spaces SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
+      .run(new Date().toISOString(), spaceId);
+    return Number(res.changes) > 0;
   }
 
   listTopics(spaceId: string): SpaceTopic[] {
@@ -770,7 +791,7 @@ export class SpaceRepository {
   listScopes(spaceId: string): SpaceScope[] {
     const rows = this.db
       .prepare(
-        `SELECT s.id, s.space_id, s.account_id, a.connector_id, s.topic_id, s.scope_external_id, s.scope_name, s.scope_type, s.permissions_json
+        `SELECT s.id, s.space_id, s.account_id, a.connector_id, s.topic_id, s.scope_external_id, s.scope_name, s.scope_type, s.permissions_json, s.urgent_rules_json
          FROM space_scopes s
          JOIN connector_accounts a ON a.id = s.account_id
          WHERE s.space_id = ?
@@ -860,6 +881,52 @@ export class SpaceRepository {
     this.db
       .prepare("UPDATE space_scopes SET permissions_json = ? WHERE id = ?")
       .run(JSON.stringify(perms), scopeId);
+
+    return this.listScopes(spaceId).find((s) => s.id === scopeId) ?? null;
+  }
+
+  updateScope(
+    spaceId: string,
+    scopeId: string,
+    patch: {
+      topicId?: string | null;
+      urgentKeywords?: string[];
+      urgentAuthors?: string[];
+    },
+  ): SpaceScope | null {
+    const existing = this.db
+      .prepare(
+        "SELECT topic_id, urgent_rules_json FROM space_scopes WHERE id = ? AND space_id = ?",
+      )
+      .get(scopeId, spaceId) as unknown as
+      | { topic_id: string | null; urgent_rules_json: string }
+      | undefined;
+    if (!existing) return null;
+
+    const nextTopicId =
+      patch.topicId !== undefined ? patch.topicId : existing.topic_id;
+    const prevRules = safeParseJson<{ keywords?: string[]; authors?: string[] }>(
+      existing.urgent_rules_json,
+      {},
+    );
+    const nextRules = {
+      ...(patch.urgentKeywords !== undefined
+        ? { keywords: patch.urgentKeywords.map((s) => s.trim()).filter(Boolean) }
+        : prevRules.keywords
+          ? { keywords: prevRules.keywords }
+          : {}),
+      ...(patch.urgentAuthors !== undefined
+        ? { authors: patch.urgentAuthors.map((s) => s.trim()).filter(Boolean) }
+        : prevRules.authors
+          ? { authors: prevRules.authors }
+          : {}),
+    };
+
+    this.db
+      .prepare(
+        "UPDATE space_scopes SET topic_id = ?, urgent_rules_json = ? WHERE id = ? AND space_id = ?",
+      )
+      .run(nextTopicId, JSON.stringify(nextRules), scopeId, spaceId);
 
     return this.listScopes(spaceId).find((s) => s.id === scopeId) ?? null;
   }
@@ -1213,6 +1280,30 @@ export class SpaceRepository {
       )
       .get(messageId) as unknown as MessageRow;
     return mapMessageRow(updated);
+  }
+
+  getMessage(messageId: string): SpaceMessage | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, space_id, topic_id, sender_type, sender_bot_id, kind, content, meta_json, archived_in_summary_id, created_at
+         FROM messages
+         WHERE id = ?`,
+      )
+      .get(messageId) as unknown as MessageRow | undefined;
+    return row ? mapMessageRow(row) : null;
+  }
+
+  updateMessageTopic(
+    spaceId: string,
+    messageId: string,
+    topicId: string | null,
+  ): SpaceMessage | null {
+    const existing = this.getMessage(messageId);
+    if (!existing || existing.spaceId !== spaceId) return null;
+    this.db
+      .prepare("UPDATE messages SET topic_id = ? WHERE id = ? AND space_id = ?")
+      .run(topicId, messageId, spaceId);
+    return this.getMessage(messageId);
   }
 
   listRecentMessages(spaceId: string, limit = 40): SpaceMessage[] {

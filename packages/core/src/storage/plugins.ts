@@ -293,6 +293,12 @@ export class PluginRepository {
         scopeName: input.scopeName.trim(),
         scopeType: input.scopeType,
         enabled: true,
+        ...(input.urgentRules?.keywords?.length
+          ? { urgentKeywords: input.urgentRules.keywords }
+          : {}),
+        ...(input.urgentRules?.authors?.length
+          ? { urgentAuthors: input.urgentRules.authors }
+          : {}),
       };
     }
 
@@ -324,6 +330,12 @@ export class PluginRepository {
       scopeName: input.scopeName.trim(),
       scopeType: input.scopeType,
       enabled: true,
+      ...(input.urgentRules?.keywords?.length
+        ? { urgentKeywords: input.urgentRules.keywords }
+        : {}),
+      ...(input.urgentRules?.authors?.length
+        ? { urgentAuthors: input.urgentRules.authors }
+        : {}),
     };
   }
 

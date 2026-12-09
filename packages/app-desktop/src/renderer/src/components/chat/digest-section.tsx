@@ -1,24 +1,31 @@
 import { ChannelGlyph } from "@/components/icons/brand-icons";
+import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { DigestSection as DigestSectionModel, DigestSource } from "@/store/workspace-store";
 
 interface DigestSectionProps {
+  summary?: string;
   sources: DigestSource[];
   sections: DigestSectionModel[];
   archivedCount: number;
+  totalCount?: number;
   onAskTopic: (prompt: string) => void;
 }
 
 export function DigestSection({
+  summary,
   sources,
   sections,
   archivedCount,
+  totalCount,
   onAskTopic,
 }: DigestSectionProps) {
+  const renderedItemCount = sections.reduce((sum, sec) => sum + sec.items.length, 0);
+
   return (
-    <div className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 pt-0.5">
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <div className="text-sm font-semibold tracking-tight text-foreground">
           今日跨系统事务简报
         </div>
@@ -35,6 +42,15 @@ export function DigestSection({
           ))}
         </div>
       </div>
+
+      {summary && (
+        <div className="rounded-xl bg-surface/65 px-3.5 py-2.5 ring-1 ring-border">
+          <MarkdownContent
+            content={summary}
+            className="text-[13.5px] leading-[1.65]"
+          />
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         {sections.map((sec) => (
@@ -94,8 +110,10 @@ export function DigestSection({
         ))}
       </div>
 
-      <div className="pt-2 text-[11.5px] text-muted-foreground/75">
-        另有 {archivedCount} 条非紧急动态已归档
+      <div className="text-[11.5px] text-muted-foreground/75 tabular-nums">
+        {totalCount !== undefined
+          ? `本次共汇总 ${totalCount} 条新增动态（含 ${archivedCount} 条非紧急动态已归档）`
+          : `已列出 ${renderedItemCount} 条要点，另有 ${archivedCount} 条非紧急动态已归档`}
       </div>
     </div>
   );

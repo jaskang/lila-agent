@@ -1,4 +1,5 @@
 import type {
+  ConnectorAccountView,
   ModelProfileBinding,
   ModelProfileKey,
   ModelProviderKind,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import {
   ConnectorAuthDialog,
   type AuthDialogConnectorId,
@@ -40,8 +42,9 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import {
-  useWorkspaceStore,
   type AppSettingsTab,
+  type ThemeMode,
+  useWorkspaceStore,
 } from "@/store/workspace-store";
 
 const PROVIDER_KIND_OPTIONS: Array<{
@@ -213,7 +216,7 @@ function ModelProfileRow({
 
 export function AppSettingsView() {
   const tab = useWorkspaceStore((s) => s.appSettingsTab);
-  const dark = useWorkspaceStore((s) => s.dark);
+  const themeMode = useWorkspaceStore((s) => s.themeMode);
   const connectors = useWorkspaceStore((s) => s.connectors);
   const modelProfiles = useWorkspaceStore((s) => s.modelProfiles);
   const modelSettings = useWorkspaceStore((s) => s.modelSettings);
@@ -222,7 +225,7 @@ export function AppSettingsView() {
   const coreUrl = useWorkspaceStore((s) => s.coreUrl);
   const setTab = useWorkspaceStore((s) => s.setAppSettingsTab);
   const setView = useWorkspaceStore((s) => s.setView);
-  const setDark = useWorkspaceStore((s) => s.setDark);
+  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const upsertModelProvider = useWorkspaceStore((s) => s.upsertModelProvider);
   const deleteModelProvider = useWorkspaceStore((s) => s.deleteModelProvider);
@@ -234,6 +237,11 @@ export function AppSettingsView() {
 
   const [authDialogConnector, setAuthDialogConnector] =
     useState<AuthDialogConnectorId | null>(null);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] =
+    useState<ConnectorAccountView | null>(null);
+  const [confirmDeleteProvider, setConfirmDeleteProvider] =
+    useState<ModelProviderView | null>(null);
+  const [justConfiguredModel, setJustConfiguredModel] = useState(false);
 
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [form, setForm] = useState<ProviderFormState>({
@@ -293,7 +301,12 @@ export function AppSettingsView() {
       id: "appearance",
       label: "外观与通用",
       icon: SlidersHorizontalIcon,
-      meta: dark ? "深色" : "浅色",
+      meta:
+        themeMode === "system"
+          ? "跟随系统"
+          : themeMode === "dark"
+            ? "深色"
+            : "浅色",
     },
   ];
 
@@ -342,6 +355,7 @@ export function AppSettingsView() {
 
   const handleSaveProvider = async () => {
     if (!form.name.trim()) return;
+    const hadNoSecret = !form.hasExistingSecret && Boolean(form.apiKey.trim());
     setSavingProvider(true);
     const ok = await upsertModelProvider({
       id: form.id,
@@ -353,6 +367,9 @@ export function AppSettingsView() {
     setSavingProvider(false);
     if (ok) {
       setProviderDialogOpen(false);
+      if (hadNoSecret) {
+        setJustConfiguredModel(true);
+      }
     }
   };
 
@@ -378,8 +395,15 @@ export function AppSettingsView() {
     setTestingProviderId(null);
   };
 
+  const themeOptions: Array<{ mode: ThemeMode; label: string }> = [
+    { mode: "system", label: "跟随系统" },
+    { mode: "light", label: "浅色" },
+    { mode: "dark", label: "深色" },
+  ];
+
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-semibold tracking-tight">
@@ -402,500 +426,500 @@ export function AppSettingsView() {
         </Button>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)]">
-        <nav className="flex flex-col gap-0.5 px-2.5 py-3.5 shadow-[inset_-1px_0_0_var(--border)]">
-          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground/75">
-            全局应用配置
-          </div>
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors",
-                  active
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="truncate">{t.label}</span>
-                </span>
-                <span className="max-w-[76px] truncate text-[11.5px] text-muted-foreground/75">
-                  {t.meta}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+      {/* Horizontal Sub-Navigation Tabs (no nested double sidebar) */}
+      <div className="flex shrink-0 items-center gap-1 px-5 py-2 shadow-[inset_0_-1px_0_var(--border)]">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] transition-colors",
+                active
+                  ? "bg-accent font-medium text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5 shrink-0" />
+              <span>{t.label}</span>
+              <span className="max-w-[84px] truncate text-[11px] text-muted-foreground/75">
+                {t.meta}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="overflow-y-auto px-8 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-5">
-            {tab === "accounts" && (
-              <>
-                <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <h2 className="text-base font-semibold tracking-tight">
-                    外部连接账号（全局授权）
-                  </h2>
-                  <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    在这里连接账号，然后到各空间的「数据源」选择要关注的资源。
-                  </p>
-                </div>
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-5">
+          {tab === "accounts" && (
+            <>
+              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <h2 className="text-base font-semibold tracking-tight">
+                  外部连接账号（全局授权）
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  在这里完成一次账号连接，之后再到各空间的「数据源」勾选要关注的资源范围。
+                </p>
+              </div>
 
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-3">
-                  {connectors.map((c) => {
-                    const liveAccounts = isCoreConnected
-                      ? connectorAccounts.filter((a) => a.connectorId === c.id)
-                      : [];
-                    const isPollSupported =
-                      c.id === "github" ||
-                      c.id === "asana" ||
-                      c.id === "email" ||
-                      c.id === "mcp-bridge";
-                    const isWhatsApp = c.id === "whatsapp";
-                    const waAccount = isWhatsApp ? liveAccounts[0] : undefined;
-                    const liveConnected = isWhatsApp
-                      ? waAccount?.authState === "connected"
-                      : liveAccounts.length > 0;
-                    const displayStatus = isCoreConnected
-                      ? c.id === "local"
-                        ? "OS 沙箱保护"
-                        : isWhatsApp
-                          ? waAccount?.authState === "connected"
-                            ? "长连接在线"
-                            : waAccount?.authState === "reauth_required"
-                              ? "需重新扫码"
-                              : waAccount?.authState === "error"
-                                ? "连接异常"
-                                : "未连接"
-                          : isPollSupported
-                            ? liveConnected
-                              ? `已授权 ${liveAccounts.length} 个`
-                              : "未授权"
-                            : "M5 规划中"
-                      : c.statusLabel;
-                    const displayTone = isCoreConnected
-                      ? c.id === "local"
-                        ? "muted"
-                        : liveConnected
-                          ? "success"
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-3">
+                {connectors.map((c) => {
+                  const liveAccounts = isCoreConnected
+                    ? connectorAccounts.filter((a) => a.connectorId === c.id)
+                    : [];
+                  const isPollSupported =
+                    c.id === "github" ||
+                    c.id === "asana" ||
+                    c.id === "email" ||
+                    c.id === "mcp-bridge";
+                  const isWhatsApp = c.id === "whatsapp";
+                  const waAccount = isWhatsApp ? liveAccounts[0] : undefined;
+                  const liveConnected = isWhatsApp
+                    ? waAccount?.authState === "connected"
+                    : liveAccounts.length > 0;
+                  const displayStatus = isCoreConnected
+                    ? c.id === "local"
+                      ? "OS 沙箱保护"
+                      : isWhatsApp
+                        ? waAccount?.authState === "connected"
+                          ? "长连接在线"
                           : waAccount?.authState === "reauth_required"
-                            ? "info"
-                            : "muted"
-                      : c.tone;
+                            ? "需重新扫码"
+                            : waAccount?.authState === "error"
+                              ? "连接异常"
+                              : "未连接"
+                        : isPollSupported
+                          ? liveConnected
+                            ? `已授权 ${liveAccounts.length} 个`
+                            : "未授权"
+                          : "规划中"
+                    : c.statusLabel;
+                  const displayTone = isCoreConnected
+                    ? c.id === "local"
+                      ? "muted"
+                      : liveConnected
+                        ? "success"
+                        : waAccount?.authState === "reauth_required"
+                          ? "info"
+                          : "muted"
+                    : c.tone;
 
-                    return (
-                      <div
-                        key={c.id}
-                        className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface p-4"
-                      >
-                        <div className="flex flex-col gap-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                              <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
-                                <ChannelGlyph icon={c.icon} />
-                              </span>
-                              <div>
-                                <div className="text-[13.5px] font-semibold text-foreground">
-                                  {c.name}
-                                </div>
-                                <div className="text-[11.5px] text-muted-foreground">
-                                  {c.mode}
-                                </div>
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex flex-col justify-between gap-3.5 rounded-xl bg-surface p-4"
+                    >
+                      <div className="flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <span className="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md bg-background text-foreground ring-1 ring-border">
+                              <ChannelGlyph icon={c.icon} />
+                            </span>
+                            <div>
+                              <div className="text-[13.5px] font-semibold text-foreground">
+                                {c.name}
+                              </div>
+                              <div className="text-[11.5px] text-muted-foreground">
+                                {c.mode}
                               </div>
                             </div>
-                            <Badge
-                              variant="secondary"
-                              className={cn(
-                                "h-5 rounded-md px-2 text-[11px] font-medium",
-                                displayTone === "success"
-                                  ? "bg-success/10 text-success-foreground"
-                                  : displayTone === "info"
-                                    ? "bg-info/10 text-info-foreground"
-                                    : "bg-background text-muted-foreground ring-1 ring-border",
-                              )}
-                            >
-                              {displayStatus}
-                            </Badge>
                           </div>
-
-                          {isCoreConnected && liveAccounts.length > 0 ? (
-                            <div className="flex flex-col gap-1">
-                              {liveAccounts.map((acc) => (
-                                <div
-                                  key={acc.id}
-                                  className="flex items-center justify-between gap-2 rounded-md bg-background px-2.5 py-1 text-xs ring-1 ring-border"
-                                >
-                                  <span className="truncate text-foreground">
-                                    {acc.displayName}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    aria-label={`移除 ${acc.displayName}`}
-                                    onClick={() =>
-                                      void deleteConnectorAccount(acc.id)
-                                    }
-                                    className="text-muted-foreground hover:text-destructive-foreground"
-                                  >
-                                    <Trash2Icon className="size-3" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">
-                              {isCoreConnected
-                                ? c.id === "local"
-                                  ? "在各空间「数据源」中直接绑定本地代码目录"
-                                  : c.id === "whatsapp"
-                                    ? "尚未扫码连接，点击右侧按钮绑定个人号"
-                                    : "尚未授权账号，点击右侧按钮连接"
-                                : c.scopes}
-                            </p>
-                          )}
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "h-5 rounded-md px-2 text-[11px] font-medium",
+                              displayTone === "success"
+                                ? "bg-success/10 text-success-foreground"
+                                : displayTone === "info"
+                                  ? "bg-info/10 text-info-foreground"
+                                  : "bg-background text-muted-foreground ring-1 ring-border",
+                            )}
+                          >
+                            {displayStatus}
+                          </Badge>
                         </div>
 
-                        <div className="flex items-center justify-end">
-                          {c.id === "whatsapp" ? (
+                        {isCoreConnected && liveAccounts.length > 0 ? (
+                          <div className="flex flex-col gap-1">
+                            {liveAccounts.map((acc) => (
+                              <div
+                                key={acc.id}
+                                className="flex items-center justify-between gap-2 rounded-md bg-background px-2.5 py-1 text-xs ring-1 ring-border"
+                              >
+                                <span className="truncate text-foreground">
+                                  {acc.displayName}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`移除 ${acc.displayName}`}
+                                  onClick={() => setConfirmDeleteAccount(acc)}
+                                  className="text-muted-foreground hover:text-destructive-foreground"
+                                >
+                                  <Trash2Icon className="size-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            {isCoreConnected
+                              ? c.id === "local"
+                                ? "在各空间「数据源」中直接绑定本地代码目录"
+                                : c.id === "whatsapp"
+                                  ? "尚未扫码连接，点击右侧按钮绑定个人号"
+                                  : "尚未授权账号，点击右侧按钮连接"
+                              : c.scopes}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-end">
+                        {c.id === "whatsapp" ? (
+                          <Button
+                            size="xs"
+                            className="h-[26px] rounded-lg px-2.5 text-xs"
+                            onClick={() => setActiveDialog("qr")}
+                          >
+                            {waAccount ? "扫码重连" : "扫码连接"}
+                          </Button>
+                        ) : isCoreConnected && isPollSupported ? (
+                          <div className="flex items-center gap-1.5">
+                            {liveConnected && (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                className="h-[26px] rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                                onClick={() => setView("scopes")}
+                              >
+                                分配范围
+                              </Button>
+                            )}
                             <Button
+                              variant={liveConnected ? "outline" : "default"}
                               size="xs"
                               className="h-[26px] rounded-lg px-2.5 text-xs"
-                              onClick={() => setActiveDialog("qr")}
+                              onClick={() =>
+                                openConnectorAuth(
+                                  c.id as
+                                    | "github"
+                                    | "asana"
+                                    | "email"
+                                    | "mcp-bridge",
+                                )
+                              }
                             >
-                              {waAccount ? "扫码重连" : "扫码连接"}
+                              {liveConnected ? "新增账号" : "授权连接"}
                             </Button>
-                          ) : isCoreConnected && isPollSupported ? (
-                            <div className="flex items-center gap-1.5">
-                              {liveConnected && (
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  className="h-[26px] rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
-                                  onClick={() => setView("scopes")}
+                          </div>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            className="h-[26px] rounded-lg px-2.5 text-xs"
+                            onClick={() => setView("scopes")}
+                          >
+                            按空间分配范围
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {tab === "models" && (
+            <>
+              <div className="flex items-end justify-between gap-3 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    模型与路由
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                    为日常对话、深度分析和后台任务选择服务商与模型。
+                  </p>
+                </div>
+                {isCoreConnected && (
+                  <Button
+                    size="xs"
+                    className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
+                    onClick={openCreateProvider}
+                  >
+                    <PlusIcon className="size-3.5" />
+                    <span>新增服务商</span>
+                  </Button>
+                )}
+              </div>
+
+              {justConfiguredModel && (
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-success/10 px-4 py-2.5 text-xs text-success-foreground">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2Icon className="size-4 shrink-0" />
+                    <span>模型凭据已加密保存，现在可以回到空间直接与 Lila 对话。</span>
+                  </div>
+                  <Button
+                    size="xs"
+                    className="h-7 shrink-0 rounded-lg px-2.5 text-xs"
+                    onClick={() => {
+                      setJustConfiguredModel(false);
+                      setView("chat");
+                    }}
+                  >
+                    返回开始对话
+                  </Button>
+                </div>
+              )}
+
+              {isCoreConnected && modelSettings ? (
+                <>
+                  <div className="flex flex-col gap-2.5">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      模型服务商与凭据
+                    </div>
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
+                      {modelSettings.providers.map((provider) => {
+                        const testResult = providerTestResults[provider.id];
+                        const isTesting = testingProviderId === provider.id;
+                        return (
+                          <div
+                            key={provider.id}
+                            className="flex flex-col justify-between gap-3 rounded-xl bg-surface p-4"
+                          >
+                            <div className="flex flex-col gap-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13.5px] font-semibold text-foreground">
+                                    {provider.name}
+                                  </div>
+                                  <div className="truncate font-mono text-[11.5px] text-muted-foreground">
+                                    {provider.baseUrl || provider.kind}
+                                  </div>
+                                </div>
+                                <Badge
+                                  variant="secondary"
+                                  className={cn(
+                                    "h-5 shrink-0 rounded-md px-2 text-[11px] font-medium",
+                                    provider.hasSecret
+                                      ? "bg-success/10 text-success-foreground"
+                                      : "bg-warning/10 text-warning-foreground",
+                                  )}
                                 >
-                                  分配范围
+                                  {secretBadgeLabel(provider)}
+                                </Badge>
+                              </div>
+
+                              {testResult && (
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px]",
+                                    testResult.ok
+                                      ? "bg-success/10 text-success-foreground"
+                                      : "bg-destructive/10 text-destructive-foreground",
+                                  )}
+                                >
+                                  {testResult.ok ? (
+                                    <>
+                                      <CheckCircle2Icon className="size-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        连通正常 · {testResult.modelId} (
+                                        {testResult.latencyMs}ms)
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <XCircleIcon className="size-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        {testResult.error}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  size="xs"
+                                  variant={provider.hasSecret ? "outline" : "default"}
+                                  className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+                                  onClick={() => openEditProvider(provider)}
+                                >
+                                  <KeyRoundIcon className="size-3" />
+                                  <span>
+                                    {provider.hasSecret ? "编辑配置" : "填写 API Key"}
+                                  </span>
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={isTesting}
+                                  className="h-[26px] gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                                  onClick={() =>
+                                    void handleTestCardProvider(provider)
+                                  }
+                                >
+                                  {isTesting ? (
+                                    <Spinner className="size-3" />
+                                  ) : null}
+                                  <span>测试连接</span>
+                                </Button>
+                              </div>
+
+                              {modelSettings.providers.length > 1 && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label={`删除 ${provider.name}`}
+                                  className="size-[26px] rounded-lg text-muted-foreground hover:text-destructive-foreground"
+                                  onClick={() => setConfirmDeleteProvider(provider)}
+                                >
+                                  <Trash2Icon className="size-3.5" />
                                 </Button>
                               )}
-                              <Button
-                                variant={liveConnected ? "outline" : "default"}
-                                size="xs"
-                                className="h-[26px] rounded-lg px-2.5 text-xs"
-                                onClick={() =>
-                                  openConnectorAuth(
-                                    c.id as
-                                      | "github"
-                                      | "asana"
-                                      | "email"
-                                      | "mcp-bridge",
-                                  )
-                                }
-                              >
-                                {liveConnected ? "新增账号" : "授权连接"}
-                              </Button>
                             </div>
-                          ) : (
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              className="h-[26px] rounded-lg px-2.5 text-xs"
-                              onClick={() => setView("scopes")}
-                            >
-                              按空间分配范围
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-
-            {tab === "models" && (
-              <>
-                <div className="flex items-end justify-between gap-3 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <div>
-                    <h2 className="text-base font-semibold tracking-tight">
-                      模型与路由
-                    </h2>
-                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                      为日常对话、深度分析和后台任务选择服务商与模型。
-                    </p>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {isCoreConnected && (
-                    <Button
-                      size="xs"
-                      className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
-                      onClick={openCreateProvider}
-                    >
-                      <PlusIcon className="size-3.5" />
-                      <span>新增服务商</span>
-                    </Button>
-                  )}
-                </div>
 
-                {isCoreConnected && modelSettings ? (
-                  <>
-                    <div className="flex flex-col gap-2.5">
-                      <div className="text-xs font-medium text-muted-foreground">
-                        模型服务商与凭据
-                      </div>
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
-                        {modelSettings.providers.map((provider) => {
-                          const testResult = providerTestResults[provider.id];
-                          const isTesting = testingProviderId === provider.id;
-                          return (
-                            <div
-                              key={provider.id}
-                              className="flex flex-col justify-between gap-3 rounded-xl bg-surface p-4"
-                            >
-                              <div className="flex flex-col gap-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="truncate text-[13.5px] font-semibold text-foreground">
-                                      {provider.name}
-                                    </div>
-                                    <div className="truncate font-mono text-[11.5px] text-muted-foreground">
-                                      {provider.baseUrl || provider.kind}
-                                    </div>
-                                  </div>
-                                  <Badge
-                                    variant="secondary"
-                                    className={cn(
-                                      "h-5 shrink-0 rounded-md px-2 text-[11px] font-medium",
-                                      provider.hasSecret
-                                        ? "bg-success/10 text-success-foreground"
-                                        : "bg-warning/10 text-warning-foreground",
-                                    )}
-                                  >
-                                    {secretBadgeLabel(provider)}
-                                  </Badge>
-                                </div>
-
-                                {testResult && (
-                                  <div
-                                    className={cn(
-                                      "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px]",
-                                      testResult.ok
-                                        ? "bg-success/10 text-success-foreground"
-                                        : "bg-destructive/10 text-destructive-foreground",
-                                    )}
-                                  >
-                                    {testResult.ok ? (
-                                      <>
-                                        <CheckCircle2Icon className="size-3.5 shrink-0" />
-                                        <span className="truncate">
-                                          连通正常 · {testResult.modelId} (
-                                          {testResult.latencyMs}ms)
-                                        </span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <XCircleIcon className="size-3.5 shrink-0" />
-                                        <span className="truncate">
-                                          {testResult.error}
-                                        </span>
-                                      </>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5">
-                                  <Button
-                                    size="xs"
-                                    variant={provider.hasSecret ? "outline" : "default"}
-                                    className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
-                                    onClick={() => openEditProvider(provider)}
-                                  >
-                                    <KeyRoundIcon className="size-3" />
-                                    <span>
-                                      {provider.hasSecret ? "编辑配置" : "填写 API Key"}
-                                    </span>
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    disabled={isTesting}
-                                    className="h-[26px] gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
-                                    onClick={() =>
-                                      void handleTestCardProvider(provider)
-                                    }
-                                  >
-                                    {isTesting ? (
-                                      <Spinner className="size-3" />
-                                    ) : null}
-                                    <span>测试连接</span>
-                                  </Button>
-                                </div>
-
-                                {modelSettings.providers.length > 1 && (
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost"
-                                    aria-label={`删除 ${provider.name}`}
-                                    className="size-[26px] rounded-lg text-muted-foreground hover:text-destructive-foreground"
-                                    onClick={() =>
-                                      void deleteModelProvider(provider.id)
-                                    }
-                                  >
-                                    <Trash2Icon className="size-3.5" />
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      <div className="text-xs font-medium text-muted-foreground">
-                        场景路由档位（Model Profiles）
-                      </div>
-                      {modelSettings.profiles.map((binding) => (
-                        <ModelProfileRow
-                          key={`${binding.profile}-${binding.providerId}-${binding.modelId}`}
-                          binding={binding}
-                          providers={modelSettings.providers}
-                          disabled={!isCoreConnected}
-                          onSave={async (providerId, modelId) => {
-                            await updateModelProfile({
-                              profile: binding.profile,
-                              providerId,
-                              modelId,
-                            });
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </>
-                ) : (
                   <div className="flex flex-col gap-2">
-                    <div className="rounded-xl bg-info/10 px-4 py-2.5 text-xs text-info-foreground">
-                      当前为浏览器预览模式，启动桌面应用连接本地 Core 后可真实保存 API Key 并测试模型连通性。
+                    <div className="text-xs font-medium text-muted-foreground">
+                      场景路由档位
                     </div>
-                    {modelProfiles.map((p) => (
-                      <div
-                        key={p.label}
-                        className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
-                      >
-                        <div>
-                          <div className="text-[13.5px] font-medium text-foreground">
-                            {p.label}
-                          </div>
-                          <div className="mt-0.5 text-xs text-muted-foreground">
-                            {p.desc}
-                          </div>
-                        </div>
-                        <Badge
-                          variant="secondary"
-                          className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
-                        >
-                          {p.model}
-                        </Badge>
-                      </div>
+                    {modelSettings.profiles.map((binding) => (
+                      <ModelProfileRow
+                        key={`${binding.profile}-${binding.providerId}-${binding.modelId}`}
+                        binding={binding}
+                        providers={modelSettings.providers}
+                        disabled={!isCoreConnected}
+                        onSave={async (providerId, modelId) => {
+                          await updateModelProfile({
+                            profile: binding.profile,
+                            providerId,
+                            modelId,
+                          });
+                        }}
+                      />
                     ))}
                   </div>
-                )}
-              </>
-            )}
-
-            {tab === "appearance" && (
-              <>
-                <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <h2 className="text-base font-semibold tracking-tight">
-                    外观、主题与常驻 Core
-                  </h2>
-                  <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    严格基于 shadcn/ui 标准主题与已批准语义扩展色（对齐 DESIGN.md），本地单机 SQLite + FTS5 持久化。
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-foreground">
-                        外观主题
-                      </div>
-                      <div className="text-[12.5px] text-muted-foreground">
-                        shadcn/ui 标准浅色 / 深色双模式主题
-                      </div>
-                    </div>
-                    <div className="inline-flex items-center gap-1 rounded-lg bg-background p-0.5 ring-1 ring-border">
-                      <button
-                        type="button"
-                        onClick={() => setDark(false)}
-                        className={cn(
-                          "h-[26px] rounded-md px-3 text-xs font-medium transition-colors",
-                          !dark
-                            ? "bg-accent text-accent-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        浅色
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDark(true)}
-                        className={cn(
-                          "h-[26px] rounded-md px-3 text-xs font-medium transition-colors",
-                          dark
-                            ? "bg-accent text-accent-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        深色
-                      </button>
-                    </div>
+                </>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="rounded-xl bg-info/10 px-4 py-2.5 text-xs text-info-foreground">
+                    当前为浏览器预览模式，启动桌面应用连接本地 Core 后可真实保存 API Key 并测试模型连通性。
                   </div>
+                  {modelProfiles.map((p) => (
+                    <div
+                      key={p.label}
+                      className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
+                    >
+                      <div>
+                        <div className="text-[13.5px] font-medium text-foreground">
+                          {p.label}
+                        </div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">
+                          {p.desc}
+                        </div>
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
+                      >
+                        {p.model}
+                      </Badge>
+                    </div>
+                  ))}
                 </div>
+              )}
+            </>
+          )}
 
-                <div className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3">
+          {tab === "appearance" && (
+            <>
+              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <h2 className="text-base font-semibold tracking-tight">
+                  外观与本地服务
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  个性化界面显示模式，并查看本地后台服务的运行状态。所有数据仅保存在你的本机。
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
-                      <StatusDot
-                        tone={
-                          coreStatus === "connected"
-                            ? "success"
-                            : coreStatus === "connecting"
-                              ? "warning"
-                              : "info"
-                        }
-                      />
-                      本地常驻 Core 进程
+                    <div className="text-sm font-semibold text-foreground">
+                      外观主题
                     </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      <span className="select-text font-mono">{coreUrl}</span> · 关闭桌面窗口后继续保活 WhatsApp 与定时汇报
+                    <div className="text-[12.5px] text-muted-foreground">
+                      选择固定浅色、深色，或自动跟随操作系统外观
                     </div>
                   </div>
-                  <Badge
-                    variant="secondary"
-                    className={cn(
-                      "h-5 rounded-md px-2 text-[11px] font-medium",
-                      coreStatus === "connected"
-                        ? "bg-success/10 text-success-foreground"
-                        : coreStatus === "connecting"
-                          ? "bg-warning/10 text-warning-foreground"
-                          : "bg-info/10 text-info-foreground",
-                    )}
-                  >
-                    {coreStatus === "connected"
-                      ? "已连接"
-                      : coreStatus === "connecting"
-                        ? "连接中"
-                        : "预览模式"}
-                  </Badge>
+                  <div className="inline-flex items-center gap-0.5 rounded-lg bg-background p-0.5 ring-1 ring-border">
+                    {themeOptions.map((opt) => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => setThemeMode(opt.mode)}
+                        className={cn(
+                          "h-[26px] rounded-md px-3 text-xs font-medium transition-colors",
+                          themeMode === opt.mode
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </>
-            )}
-          </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[13.5px] font-semibold text-foreground">
+                    <StatusDot
+                      tone={
+                        coreStatus === "connected"
+                          ? "success"
+                          : coreStatus === "connecting"
+                            ? "warning"
+                            : "info"
+                      }
+                    />
+                    本地常驻后台服务（Core）
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    <span className="select-text font-mono">{coreUrl}</span> · 关闭桌面窗口后继续保活外部连接与定时汇报
+                  </div>
+                </div>
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "h-5 rounded-md px-2 text-[11px] font-medium",
+                    coreStatus === "connected"
+                      ? "bg-success/10 text-success-foreground"
+                      : coreStatus === "connecting"
+                        ? "bg-warning/10 text-warning-foreground"
+                        : "bg-info/10 text-info-foreground",
+                  )}
+                >
+                  {coreStatus === "connected"
+                    ? "已连接"
+                    : coreStatus === "connecting"
+                      ? "连接中"
+                      : "预览模式"}
+                </Badge>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -1060,6 +1084,44 @@ export function AppSettingsView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmDeleteAccount !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteAccount(null);
+        }}
+        title="移除外部连接账号？"
+        description={
+          confirmDeleteAccount
+            ? `移除「${confirmDeleteAccount.displayName}」后，该账号下绑定的所有空间数据源都会停止同步，且本地凭据将被清除。`
+            : ""
+        }
+        confirmLabel="确认移除"
+        onConfirm={() => {
+          if (confirmDeleteAccount) {
+            void deleteConnectorAccount(confirmDeleteAccount.id);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteProvider !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteProvider(null);
+        }}
+        title="删除模型服务商？"
+        description={
+          confirmDeleteProvider
+            ? `确定删除「${confirmDeleteProvider.name}」及其加密保存的 API Key 吗？使用该服务商的路由档位需重新指派。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        onConfirm={() => {
+          if (confirmDeleteProvider) {
+            void deleteModelProvider(confirmDeleteProvider.id);
+          }
+        }}
+      />
     </div>
   );
 }

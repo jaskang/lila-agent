@@ -8,6 +8,7 @@ import type {
   ExecutorStatusResult,
   ExternalEventRecord,
   MemoryCategory,
+  MessageSummary as CoreMessageSummary,
   ModelProfileKey,
   ModelProviderKind,
   ModelProviderTestResult,
@@ -42,6 +43,7 @@ export type ViewMode =
 
 export type SpaceSettingsTab = "team" | "schedules" | "general";
 export type AppSettingsTab = "accounts" | "models" | "appearance";
+export type ThemeMode = "system" | "light" | "dark";
 export type Tone = "success" | "warning" | "info" | "destructive" | "muted";
 export type ChannelIcon = "whatsapp" | "github" | "asana" | "mail" | "folder" | "plug";
 export type SpaceIconKind = "space" | "user";
@@ -55,11 +57,15 @@ export interface SpaceTopic {
 export interface SpaceScope {
   id: string;
   accountId?: string;
+  connectorId?: string;
+  topicId?: string | null;
   icon: ChannelIcon;
   name: string;
   detail: string;
   dot: Tone;
   enabled: boolean;
+  urgentKeywords?: string[];
+  urgentAuthors?: string[];
 }
 
 export interface SpaceEvent {
@@ -69,9 +75,12 @@ export interface SpaceEvent {
   time: string;
   author: string;
   urgent: boolean;
+  topicId?: string | null;
   topicName: string;
   title: string;
   body: string;
+  rawUrl?: string | null;
+  digested?: boolean;
 }
 
 export interface SpaceSchedule {
@@ -142,9 +151,11 @@ export type ThreadMessage = { createdAt?: string } & (
       author: string;
       tag: string;
       time: string;
+      summary?: string;
       sources: DigestSource[];
       sections: DigestSection[];
       archivedCount: number;
+      totalCount?: number;
     }
   | {
       id: string;
@@ -163,6 +174,7 @@ export type ThreadMessage = { createdAt?: string } & (
       content?: string;
       paragraphs: string[];
       streaming?: boolean;
+      aborted?: boolean;
       error?: string;
       errorCode?: string;
       modelLabel?: string;
@@ -190,7 +202,7 @@ export interface PendingItem {
   id: string;
   topic: string;
   taskId?: string | null;
-  kind: "message" | "pr" | "command";
+  kind: "message" | "pr" | "command" | "question";
   icon: ChannelIcon;
   channel: string;
   title: string;
@@ -201,6 +213,7 @@ export interface PendingItem {
   baseBranch?: string;
   prTitle?: string;
   command?: string;
+  options?: string[];
   draft: string;
   diffFile?: string;
   diffAdd?: number;
@@ -229,6 +242,8 @@ export interface WorkspaceSpace {
   icon: SpaceIconKind;
   description: string;
   summaryCount?: number;
+  summaries?: CoreMessageSummary[];
+  tasks?: CoreTask[];
   topics: SpaceTopic[];
   scopes: SpaceScope[];
   events: SpaceEvent[];
@@ -590,6 +605,8 @@ function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
   return {
     id: sc.id,
     accountId: sc.accountId,
+    connectorId: sc.connectorId,
+    topicId: sc.topicId,
     icon,
     name:
       sc.connectorId === "local-workspace"
@@ -598,6 +615,8 @@ function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
     detail: sc.scopeExternalId,
     dot: sc.enabled ? "success" : "muted",
     enabled: sc.enabled,
+    urgentKeywords: sc.urgentKeywords,
+    urgentAuthors: sc.urgentAuthors,
   };
 }
 
@@ -650,10 +669,13 @@ function mapCoreEventToSpaceEvent(
     time: formatClockTime(ev.occurredAt),
     author: ev.author,
     urgent: ev.isUrgent,
+    topicId: ev.topicId,
     topicName:
       (ev.topicId ? topicNameById.get(ev.topicId) : null) ?? "日常通用",
     title: ev.title ?? ev.body.slice(0, 60),
     body: ev.body,
+    rawUrl: ev.rawUrl,
+    digested: Boolean(ev.digestedAt),
   };
 }
 
@@ -695,21 +717,32 @@ function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
         ? "rejected"
         : "approved";
 
+  const isQuestion = item.kind === "question";
   const isConnectorAction = Boolean(connectorId);
+  const options = Array.isArray(preview.options)
+    ? preview.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0)
+    : undefined;
   return {
     id: item.id,
     topic: item.topicId ?? "all",
     taskId: item.taskId,
-    kind: isConnectorAction ? "message" : "command",
+    kind: isQuestion ? "question" : isConnectorAction ? "message" : "command",
     icon: connectorId ? connectorIdToIcon(connectorId) : "folder",
-    channel: connectorName ? `${connectorName} · 确认` : `${botName} · 审批`,
+    channel: isQuestion
+      ? `${botName} · 阻塞提问`
+      : connectorName
+        ? `${connectorName} · 确认`
+        : `${botName} · 审批`,
     title: item.title,
     shortTitle: item.title,
     shortMeta: command ?? summary.slice(0, 60),
     target: connectorName || workspaceDir || botName,
     command,
-    draft: previewDraft ?? (command ? `${summary}\n\n$ ${command}` : summary),
-    warning,
+    options,
+    draft: previewDraft ?? (command ? summary : summary),
+    warning: isQuestion
+      ? "回答后任务将自动继续执行"
+      : warning,
     status: mappedStatus,
   };
 }
@@ -732,12 +765,15 @@ function mapCoreMessageToThread(
       author: bot?.name ?? "Lila",
       tag: typeof meta.tag === "string" ? meta.tag : "定时简报",
       time,
+      summary: msg.content?.trim() || undefined,
       sources: Array.isArray(meta.sources)
         ? (meta.sources as DigestSource[])
         : [],
       sections: meta.sections as DigestSection[],
       archivedCount:
         typeof meta.archivedCount === "number" ? meta.archivedCount : 0,
+      totalCount:
+        typeof meta.totalCount === "number" ? meta.totalCount : undefined,
     };
   }
 
@@ -816,6 +852,8 @@ function mapCoreMessageToThread(
           }
         : undefined;
 
+  const isAborted = meta.aborted === true;
+
   return {
     id: msg.id,
     createdAt: msg.createdAt,
@@ -824,15 +862,18 @@ function mapCoreMessageToThread(
     author: bot?.name ?? "Lila",
     tag: errorText
       ? "调用失败"
-      : msg.kind === "task_report"
-        ? "任务汇报"
-        : isStreaming
-          ? "生成中"
-          : modelLabel ?? "回复",
+      : isAborted
+        ? "已停止"
+        : msg.kind === "task_report"
+          ? "任务汇报"
+          : isStreaming
+            ? "生成中"
+            : modelLabel ?? "回复",
     time,
     content: msg.content,
     paragraphs: splitParagraphs(msg.content),
     streaming: isStreaming,
+    aborted: isAborted,
     error: errorText,
     errorCode,
     modelLabel,
@@ -995,6 +1036,8 @@ function mapSnapshotToWorkspaceSpace(
     icon: snapshot.space.templateId === "personal" ? "user" : "space",
     description: snapshot.space.description ?? "",
     summaryCount: snapshot.summaries?.length ?? 0,
+    summaries: snapshot.summaries ?? [],
+    tasks: snapshot.tasks ?? [],
     topics,
     scopes,
     events,
@@ -1034,7 +1077,61 @@ function deriveModelProfiles(settings: ModelSettingsSnapshot): ModelProfile[] {
   });
 }
 
+const THEME_STORAGE_KEY = "lila:theme-mode";
+
+function readInitialThemeMode(): ThemeMode {
+  if (typeof window === "undefined") return "system";
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "system";
+}
+
+function resolveDark(mode: ThemeMode): boolean {
+  if (mode === "dark") return true;
+  if (mode === "light") return false;
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  return false;
+}
+
+function applyThemeToDom(mode: ThemeMode): boolean {
+  const isDark = resolveDark(mode);
+  if (typeof document !== "undefined") {
+    document.documentElement.classList.toggle("dark", isDark);
+  }
+  if (typeof window !== "undefined") {
+    window.lila?.setThemeSource?.(mode);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return isDark;
+}
+
+function syncDesktopBadge(spaces: WorkspaceSpace[]): void {
+  if (typeof window === "undefined") return;
+  const totalPending = spaces.reduce(
+    (sum, sp) =>
+      sum + sp.pendingItems.filter((p) => p.status === "pending").length,
+    0,
+  );
+  window.lila?.setBadgeCount?.(totalPending);
+}
+
+const INITIAL_THEME_MODE = readInitialThemeMode();
+const INITIAL_DARK = applyThemeToDom(INITIAL_THEME_MODE);
+
 export interface WorkspaceStore {
+  themeMode: ThemeMode;
   dark: boolean;
   view: ViewMode;
   spaceSettingsTab: SpaceSettingsTab;
@@ -1043,11 +1140,14 @@ export interface WorkspaceStore {
   activeSpaceId: string;
   activeTopic: string;
   leftClosed: boolean;
+  rightClosed: boolean;
   sheetOpen: boolean;
   activeDialog: ActiveDialog;
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
   sendingBySpace: Partial<Record<string, boolean>>;
+  resolvingPendingIds: Partial<Record<string, boolean>>;
+  draftMemory: { topicId: string | null } | null;
   composerFocusNonce: number;
   editingMemoryId: string | null;
   memorySearch: string;
@@ -1087,6 +1187,8 @@ export interface WorkspaceStore {
   activeTaskDetail: TaskInspectResult | null;
 
   setDark: (dark?: boolean) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  syncSystemTheme: (prefersDark: boolean) => void;
   setView: (view: ViewMode) => void;
   setSpaceSettingsTab: (tab: SpaceSettingsTab) => void;
   setAppSettingsTab: (tab: AppSettingsTab) => void;
@@ -1094,6 +1196,7 @@ export interface WorkspaceStore {
   setActiveSpace: (id: string) => void;
   setActiveTopic: (topicId: string) => void;
   toggleLeft: () => void;
+  toggleRight: () => void;
   setSheetOpen: (open: boolean) => void;
   openTaskSheet: (taskId?: string | null) => void;
   cancelActiveTask: () => void;
@@ -1167,13 +1270,26 @@ export interface WorkspaceStore {
   openMemoriesView: (editMemId?: string | null) => void;
 
   sendMessage: () => void;
+  abortStreaming: () => void;
+  retryMessage: (messageId: string) => void;
+  updateMessageTopic: (messageId: string, topicId: string | null) => void;
   updatePendingDraft: (pid: string, draft: string) => void;
   updatePendingPrTitle: (pid: string, prTitle: string) => void;
-  resolvePending: (pid: string, decision: "approved" | "rejected") => void;
+  resolvePending: (
+    pid: string,
+    decision: "approved" | "rejected" | "answered",
+    extra?: { answer?: string; note?: string },
+  ) => void;
   addSteerStep: (text: string) => void;
   toggleScope: (scopeId: string) => void;
+  updateSpaceScope: (
+    scopeId: string,
+    patch: { topicId?: string | null; urgentKeywords?: string[] },
+  ) => Promise<boolean>;
   toggleSchedule: (schedId: string) => void;
   updateSpaceName: (name: string) => void;
+  updateSpaceDescription: (description: string) => void;
+  archiveSpace: (spaceId: string) => Promise<boolean>;
   addTopic: (name: string) => void;
   archiveTopic: (topicId: string) => void;
   addBot: (tpl: {
@@ -1187,6 +1303,7 @@ export interface WorkspaceStore {
   removeBot: (botId: string) => void;
   createSpace: (templateName: string, templateId?: string) => void;
   addMemory: () => void;
+  cancelDraftMemory: () => void;
   upsertMemory: (input: {
     id?: string;
     topicId?: string | null;
@@ -1210,7 +1327,8 @@ function updateActiveSpace(
 }
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
-  dark: false,
+  themeMode: INITIAL_THEME_MODE,
+  dark: INITIAL_DARK,
   view: "chat",
   spaceSettingsTab: "team",
   appSettingsTab: "accounts",
@@ -1218,11 +1336,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeSpaceId: "work",
   activeTopic: "all",
   leftClosed: false,
+  rightClosed: false,
   sheetOpen: false,
   activeDialog: null,
   searchTrigger: null,
   draftsBySpace: {},
   sendingBySpace: {},
+  resolvingPendingIds: {},
+  draftMemory: null,
   composerFocusNonce: 0,
   editingMemoryId: null,
   memorySearch: "",
@@ -1249,9 +1370,24 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setDark: (forceDark) =>
     set((state) => {
       const next = forceDark !== undefined ? forceDark : !state.dark;
-      document.documentElement.classList.toggle("dark", next);
-      window.lila?.setThemeSource?.(next ? "dark" : "light");
-      return { dark: next };
+      const mode: ThemeMode = next ? "dark" : "light";
+      applyThemeToDom(mode);
+      return { dark: next, themeMode: mode };
+    }),
+
+  setThemeMode: (mode) =>
+    set(() => {
+      const dark = applyThemeToDom(mode);
+      return { themeMode: mode, dark };
+    }),
+
+  syncSystemTheme: (prefersDark) =>
+    set((state) => {
+      if (state.themeMode !== "system") return {};
+      if (typeof document !== "undefined") {
+        document.documentElement.classList.toggle("dark", prefersDark);
+      }
+      return { dark: prefersDark };
     }),
 
   setView: (view) => set({ view }),
@@ -1259,13 +1395,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setAppSettingsTab: (appSettingsTab) => set({ appSettingsTab }),
   setFeedFilter: (feedFilter) => set({ feedFilter }),
   setActiveSpace: (activeSpaceId) => {
-    set({ activeSpaceId, activeTopic: "all", view: "chat", feedFilter: "all" });
+    set({ activeSpaceId, activeTopic: "all", view: "chat", feedFilter: "all", draftMemory: null });
     if (get().coreStatus === "connected") {
       void get().openSpaceFromCore(activeSpaceId);
     }
   },
   setActiveTopic: (activeTopic) => set({ activeTopic }),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
+  toggleRight: () => set((s) => ({ rightClosed: !s.rightClosed })),
   setSheetOpen: (sheetOpen) =>
     set(() => ({
       sheetOpen,
@@ -1791,15 +1928,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         );
       }
 
+      const finalSpaces = mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES;
       set({
         coreSynced: true,
         modelSettings,
         modelProfiles: deriveModelProfiles(modelSettings),
         executorStatuses: execStatusRes.executors,
         connectorAccounts: accountsRes.accounts,
-        spaces: mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES,
+        spaces: finalSpaces,
         activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
       });
+      syncDesktopBadge(finalSpaces);
       return true;
     } catch (err) {
       toast.add({
@@ -1819,11 +1958,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const hydrated = mapSnapshotToWorkspaceSpace(snapshot, get().modelSettings);
       set((s) => {
         const exists = s.spaces.some((sp) => sp.id === spaceId);
-        return {
-          spaces: exists
-            ? s.spaces.map((sp) => (sp.id === spaceId ? hydrated : sp))
-            : [...s.spaces, hydrated],
-        };
+        const nextSpaces = exists
+          ? s.spaces.map((sp) => (sp.id === spaceId ? hydrated : sp))
+          : [...s.spaces, hydrated];
+        syncDesktopBadge(nextSpaces);
+        return { spaces: nextSpaces };
       });
     } catch (err) {
       toast.add({
@@ -1854,6 +1993,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         });
         return;
 
+      case "space.archived":
+        set((s) => {
+          const remaining = s.spaces.filter((sp) => sp.id !== event.spaceId);
+          if (remaining.length === 0) return {};
+          const nextActiveId =
+            s.activeSpaceId === event.spaceId ? remaining[0]!.id : s.activeSpaceId;
+          syncDesktopBadge(remaining);
+          return {
+            spaces: remaining,
+            activeSpaceId: nextActiveId,
+            activeTopic: s.activeSpaceId === event.spaceId ? "all" : s.activeTopic,
+            view: s.activeSpaceId === event.spaceId ? "chat" : s.view,
+          };
+        });
+        return;
+
       case "message.created":
         set((s) => ({
           spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
@@ -1864,6 +2019,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             return {
               ...sp,
               messages: [...sp.messages, threadMsg],
+            };
+          }),
+        }));
+        return;
+
+      case "message.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const nextMsg = mapCoreMessageToThread(event.message, []);
+            const exists = sp.messages.some((m) => m.id === event.message.id);
+            return {
+              ...sp,
+              messages: exists
+                ? sp.messages.map((m) => (m.id === event.message.id ? nextMsg : m))
+                : [...sp.messages, nextMsg],
             };
           }),
         }));
@@ -2004,10 +2174,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       case "summary.created":
         set((s) => ({
-          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
-            ...sp,
-            summaryCount: (sp.summaryCount ?? 0) + 1,
-          })),
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const existing = sp.summaries ?? [];
+            if (existing.some((sum) => sum.id === event.summary.id)) return sp;
+            return {
+              ...sp,
+              summaryCount: (sp.summaryCount ?? existing.length) + 1,
+              summaries: [event.summary, ...existing],
+            };
+          }),
         }));
         return;
 
@@ -2100,29 +2275,54 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                     : event.task.status === "failed"
                       ? "失败"
                       : "已取消";
+          const prevSpace = s.spaces.find((sp) => sp.id === event.spaceId);
+          const prevTask = prevSpace?.tasks?.find((t) => t.id === event.task.id);
+          if (
+            prevTask?.status !== event.task.status &&
+            (event.task.status === "completed" || event.task.status === "failed")
+          ) {
+            window.lila?.showNotification?.({
+              title:
+                event.task.status === "completed"
+                  ? `后台任务已完成 · ${prevSpace?.name ?? "Lila"}`
+                  : `后台任务执行失败 · ${prevSpace?.name ?? "Lila"}`,
+              body: event.task.title,
+              spaceId: event.spaceId,
+              view: "chat",
+            });
+          }
+
           return {
             activeTaskDetail: nextDetail,
-            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
-              ...sp,
-              bots: sp.bots.map((b) =>
-                b.id === event.task.botId
-                  ? {
-                      ...b,
-                      busy: isRunning,
-                      status: nextStatus,
-                      tone: nextTone,
-                      taskId: event.task.id,
-                      taskTitle: event.task.title,
-                      taskDesc: event.task.progressText ?? undefined,
-                      progress: isRunning
-                        ? 55
-                        : event.task.status === "completed"
-                          ? 100
-                          : null,
-                    }
-                  : b,
-              ),
-            })),
+            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+              const prevTasks = sp.tasks ?? [];
+              const taskExists = prevTasks.some((t) => t.id === event.task.id);
+              const nextTasks = taskExists
+                ? prevTasks.map((t) => (t.id === event.task.id ? event.task : t))
+                : [event.task, ...prevTasks];
+              return {
+                ...sp,
+                tasks: nextTasks,
+                bots: sp.bots.map((b) =>
+                  b.id === event.task.botId
+                    ? {
+                        ...b,
+                        busy: isRunning,
+                        status: nextStatus,
+                        tone: nextTone,
+                        taskId: event.task.id,
+                        taskTitle: event.task.title,
+                        taskDesc: event.task.progressText ?? undefined,
+                        progress: isRunning
+                          ? 55
+                          : event.task.status === "completed"
+                            ? 100
+                            : null,
+                      }
+                    : b,
+                ),
+              };
+            }),
           };
         });
         return;
@@ -2147,19 +2347,30 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       case "pending.updated":
         set((s) => {
           const mapped = mapCorePendingToUiPending(event.item);
-          return {
-            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
-              const exists = sp.pendingItems.some((p) => p.id === mapped.id);
-              return {
-                ...sp,
-                pendingItems: exists
-                  ? sp.pendingItems.map((p) =>
-                      p.id === mapped.id ? mapped : p,
-                    )
-                  : [mapped, ...sp.pendingItems],
-              };
-            }),
-          };
+          const prevSpace = s.spaces.find((sp) => sp.id === event.spaceId);
+          const existed = prevSpace?.pendingItems.some((p) => p.id === mapped.id);
+          if (!existed && mapped.status === "pending") {
+            window.lila?.showNotification?.({
+              title: `待我拍板 · ${prevSpace?.name ?? "Lila"}`,
+              body: mapped.title,
+              spaceId: event.spaceId,
+              targetElementId: `card-${mapped.id}`,
+              view: "chat",
+            });
+          }
+          const nextSpaces = updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const exists = sp.pendingItems.some((p) => p.id === mapped.id);
+            return {
+              ...sp,
+              pendingItems: exists
+                ? sp.pendingItems.map((p) =>
+                    p.id === mapped.id ? mapped : p,
+                  )
+                : [mapped, ...sp.pendingItems],
+            };
+          });
+          syncDesktopBadge(nextSpaces);
+          return { spaces: nextSpaces };
         });
         return;
 
@@ -2259,20 +2470,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         return;
 
       case "event.ingested":
-        set((s) => ({
-          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
-            const topicMap = new Map(sp.topics.map((t) => [t.id, t.name]));
-            const incoming = event.events.map((ev) =>
-              mapCoreEventToSpaceEvent(ev, topicMap),
-            );
-            const existingIds = new Set(sp.events.map((e) => e.id));
-            const uniqueNew = incoming.filter((e) => !existingIds.has(e.id));
-            return {
-              ...sp,
-              events: [...uniqueNew, ...sp.events].slice(0, 120),
-            };
-          }),
-        }));
+        set((s) => {
+          const prevSpace = s.spaces.find((sp) => sp.id === event.spaceId);
+          const urgentEvents = event.events.filter((ev) => ev.isUrgent);
+          if (urgentEvents.length > 0) {
+            const first = urgentEvents[0]!;
+            window.lila?.showNotification?.({
+              title: `高优穿透提醒 · ${prevSpace?.name ?? "Lila"}`,
+              body: first.title
+                ? `${first.author}：${first.title}`
+                : `${first.author}：${first.body.slice(0, 80)}`,
+              spaceId: event.spaceId,
+              view: "feed",
+            });
+          }
+          return {
+            spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+              const topicMap = new Map(sp.topics.map((t) => [t.id, t.name]));
+              const incoming = event.events.map((ev) =>
+                mapCoreEventToSpaceEvent(ev, topicMap),
+              );
+              const existingIds = new Set(sp.events.map((e) => e.id));
+              const uniqueNew = incoming.filter((e) => !existingIds.has(e.id));
+              return {
+                ...sp,
+                events: [...uniqueNew, ...sp.events].slice(0, 120),
+              };
+            }),
+          };
+        });
         return;
 
       case "schedule.updated":
@@ -2481,6 +2707,65 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }, 360);
   },
 
+  abortStreaming: () => {
+    const state = get();
+    if (state.coreStatus !== "connected") return;
+    void coreClient
+      .request({
+        type: "message.abort",
+        spaceId: state.activeSpaceId,
+      })
+      .catch(() => undefined);
+  },
+
+  retryMessage: (messageId) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return;
+    void coreClient
+      .request({
+        type: "message.retry",
+        spaceId: state.activeSpaceId,
+        messageId,
+      })
+      .catch((err) => {
+        toast.add({
+          title: `重试失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      });
+  },
+
+  updateMessageTopic: (messageId, topicId) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "message.update_topic",
+          spaceId: state.activeSpaceId,
+          messageId,
+          topicId,
+        })
+        .then(() => {
+          toast.add({ title: "已更新消息归属主题", type: "success" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `更新主题失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        messages: sp.messages.map((m) =>
+          m.id === messageId ? { ...m, topic: topicId ?? "all" } : m,
+        ),
+      })),
+    }));
+  },
+
   updatePendingDraft: (pid, draft) =>
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
@@ -2501,27 +2786,47 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     })),
 
-  resolvePending: (pid, decision) => {
+  resolvePending: (pid, decision, extra) => {
     const state = get();
+    if (state.resolvingPendingIds[pid]) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const pending = space?.pendingItems.find((p) => p.id === pid);
-    if (!pending) return;
+    if (!pending || pending.status !== "pending") return;
 
     if (state.coreStatus === "connected") {
+      set((s) => ({
+        resolvingPendingIds: { ...s.resolvingPendingIds, [pid]: true },
+      }));
+      const responsePayload: Record<string, unknown> = {};
+      if (pending.kind === "message" || pending.kind === "pr") {
+        responsePayload.draft = pending.draft;
+        if (pending.prTitle) {
+          responsePayload.prTitle = pending.prTitle;
+        }
+      }
+      if (extra?.answer !== undefined) {
+        responsePayload.answer = extra.answer;
+      }
+      if (extra?.note !== undefined) {
+        responsePayload.note = extra.note;
+      }
+
       void coreClient
         .request({
           type: "pending.resolve",
           pendingId: pid,
           decision,
-          response: { draft: pending.draft },
+          response: responsePayload,
         })
         .then(() => {
           toast.add({
             title:
-              decision === "approved"
-                ? `已批准执行：${pending.title}`
-                : "已驳回该动作，未产生外部写入",
-            type: decision === "approved" ? "success" : "info",
+              decision === "answered"
+                ? `已回复：${pending.title}`
+                : decision === "approved"
+                  ? `已批准执行：${pending.title}`
+                  : "已驳回该动作，未产生外部写入",
+            type: decision === "rejected" ? "info" : "success",
           });
         })
         .catch((err) => {
@@ -2529,13 +2834,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             title: `处理待拍板项失败：${err instanceof Error ? err.message : String(err)}`,
             type: "error",
           });
+        })
+        .finally(() => {
+          set((s) => {
+            const next = { ...s.resolvingPendingIds };
+            delete next[pid];
+            return { resolvingPendingIds: next };
+          });
         });
       return;
     }
 
+    const mappedDecision: "approved" | "rejected" =
+      decision === "rejected" ? "rejected" : "approved";
+
     set((s) => {
       const nextDrawerSteps =
-        pid === "p-gh-1" && decision === "approved"
+        pid === "p-gh-1" && mappedDecision === "approved"
           ? s.drawerSteps.map((st, idx) =>
               idx === 4
                 ? { done: true, text: "已推送分支并创建 GitHub PR #419" }
@@ -2543,14 +2858,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             )
           : s.drawerSteps;
 
-      return {
-        drawerSteps: nextDrawerSteps,
-        spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
-          const nextPending = sp.pendingItems.map((p) =>
-            p.id === pid ? { ...p, status: decision } : p,
-          );
+      const nextSpaces = updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
+        const nextPending = sp.pendingItems.map((p) =>
+          p.id === pid ? { ...p, status: mappedDecision } : p,
+        );
 
-          if (pid === "p-gh-1" && decision === "approved") {
+        if (pid === "p-gh-1" && mappedDecision === "approved") {
             return {
               ...sp,
               pendingItems: nextPending,
@@ -2598,7 +2911,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           }
 
           return { ...sp, pendingItems: nextPending };
-        }),
+        });
+      syncDesktopBadge(nextSpaces);
+      return {
+        drawerSteps: nextDrawerSteps,
+        spaces: nextSpaces,
       };
     });
 
@@ -2750,6 +3067,115 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
     toast.add({ title: `空间名称已更新为「${trimmed}」`, type: "success" });
+  },
+
+  updateSpaceDescription: (description) => {
+    const trimmed = description.trim();
+    const state = get();
+    if (state.coreStatus === "connected") {
+      void coreClient
+        .request({
+          type: "space.update",
+          spaceId: state.activeSpaceId,
+          description: trimmed || null,
+        })
+        .then(() => {
+          toast.add({ title: "空间描述已保存", type: "success" });
+        })
+        .catch((err) => {
+          toast.add({
+            title: `更新描述失败：${err instanceof Error ? err.message : String(err)}`,
+            type: "error",
+          });
+        });
+      return;
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        description: trimmed,
+      })),
+    }));
+    toast.add({ title: "空间描述已保存", type: "success" });
+  },
+
+  archiveSpace: async (spaceId) => {
+    const state = get();
+    if (state.spaces.length <= 1) {
+      toast.add({ title: "至少需要保留一个活跃空间", type: "error" });
+      return false;
+    }
+    if (state.coreStatus === "connected") {
+      try {
+        await coreClient.request({
+          type: "space.archive",
+          spaceId,
+        });
+        toast.add({ title: "空间已归档", type: "info" });
+        return true;
+      } catch (err) {
+        toast.add({
+          title: `归档空间失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+        return false;
+      }
+    }
+    set((s) => {
+      const remaining = s.spaces.filter((sp) => sp.id !== spaceId);
+      const nextActiveId =
+        s.activeSpaceId === spaceId ? remaining[0]!.id : s.activeSpaceId;
+      return {
+        spaces: remaining,
+        activeSpaceId: nextActiveId,
+        activeTopic: "all",
+        view: "chat",
+      };
+    });
+    toast.add({ title: "空间已归档", type: "info" });
+    return true;
+  },
+
+  updateSpaceScope: async (scopeId, patch) => {
+    const state = get();
+    if (state.coreStatus === "connected") {
+      try {
+        await coreClient.request({
+          type: "space.scope.update",
+          spaceId: state.activeSpaceId,
+          scopeId,
+          ...patch,
+        });
+        toast.add({ title: "数据源配置已更新", type: "success" });
+        return true;
+      } catch (err) {
+        toast.add({
+          title: `更新数据源失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+        return false;
+      }
+    }
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        scopes: sp.scopes.map((sc) =>
+          sc.id === scopeId
+            ? {
+                ...sc,
+                topicId:
+                  patch.topicId !== undefined ? patch.topicId : sc.topicId,
+                urgentKeywords:
+                  patch.urgentKeywords !== undefined
+                    ? patch.urgentKeywords
+                    : sc.urgentKeywords,
+              }
+            : sc,
+        ),
+      })),
+    }));
+    toast.add({ title: "数据源配置已更新", type: "success" });
+    return true;
   },
 
   addTopic: (name) => {
@@ -2985,53 +3411,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   addMemory: () => {
     const state = get();
-    const sp = state.spaces.find((s) => s.id === state.activeSpaceId);
-    if (state.coreStatus === "connected") {
-      const topicId =
-        state.activeTopic !== "all" ? state.activeTopic : null;
-      void coreClient
-        .request<{ memory: CoreSpaceMemory }>({
-          type: "memory.upsert",
-          spaceId: state.activeSpaceId,
-          topicId,
-          category: "rule",
-          title: "新规则条目",
-          content: "输入项目约定、联系人偏好或边界规则…",
-          pinned: true,
-        })
-        .then(({ memory }) => {
-          set({ editingMemoryId: memory.id });
-        })
-        .catch((err) => {
-          toast.add({
-            title: `新增记忆失败：${err instanceof Error ? err.message : String(err)}`,
-            type: "error",
-          });
-        });
-      return;
-    }
-    const id = `mem-${Date.now()}`;
-    set((s) => ({
-      editingMemoryId: id,
-      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (space) => ({
-        ...space,
-        memories: [
-          {
-            id,
-            topic: sp?.topics[1]?.id ?? "all",
-            category: "rule",
-            catLabel: "规则",
-            tone: "muted",
-            title: "新规则条目",
-            content: "输入项目约定、联系人偏好或边界规则…",
-            pinned: true,
-            updatedBy: "user",
-          },
-          ...space.memories,
-        ],
-      })),
-    }));
+    const topicId = state.activeTopic !== "all" ? state.activeTopic : null;
+    set({
+      editingMemoryId: null,
+      draftMemory: { topicId },
+    });
   },
+
+  cancelDraftMemory: () => set({ draftMemory: null }),
 
   upsertMemory: async (input) => {
     const state = get();
@@ -3042,7 +3429,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           spaceId: state.activeSpaceId,
           ...input,
         });
-        set({ editingMemoryId: null });
+        set({ editingMemoryId: null, draftMemory: null });
         toast.add({ title: "空间记忆已保存", type: "success" });
       } catch (err) {
         toast.add({
@@ -3056,6 +3443,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const id = input.id ?? `mem-${Date.now()}`;
     set((s) => ({
       editingMemoryId: null,
+      draftMemory: null,
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
         const next: SpaceMemory = {
           id,

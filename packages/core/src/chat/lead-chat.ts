@@ -75,6 +75,10 @@ export class LeadChatService {
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly streamRunner: LeadStreamRunner;
   private readonly spaceQueues = new Map<string, Promise<void>>();
+  private readonly activeControllers = new Map<
+    string,
+    { messageId: string; controller: AbortController }
+  >();
 
   constructor(options: LeadChatServiceOptions) {
     this.spaces = options.spaces;
@@ -144,6 +148,63 @@ export class LeadChatService {
       userMessage,
       assistantMessageId: assistantMessage.id,
     };
+  }
+
+  abortTurn(spaceId: string, messageId?: string): boolean {
+    const active = this.activeControllers.get(spaceId);
+    if (!active) return false;
+    if (messageId && active.messageId !== messageId) return false;
+    active.controller.abort();
+    return true;
+  }
+
+  retryAssistantMessage(spaceId: string, messageId: string): SpaceMessage {
+    const existing = this.spaces.getMessage(messageId);
+    if (!existing || existing.spaceId !== spaceId) {
+      throw new Error(`未找到要重试的消息：${messageId}`);
+    }
+    if (existing.senderType !== "lead") {
+      throw new Error("只能重试助手回复消息。");
+    }
+    const leadBot = this.spaces.ensureLeadBot(spaceId);
+    const reset = this.spaces.updateMessageContent(messageId, "", {
+      streaming: true,
+    });
+    if (!reset) {
+      throw new Error(`重置消息失败：${messageId}`);
+    }
+
+    this.emitEvent({
+      kind: "event",
+      type: "message.updated",
+      spaceId,
+      message: reset,
+    });
+
+    const recent = this.spaces.listRecentMessages(spaceId, 30);
+    const idx = recent.findIndex((m) => m.id === messageId);
+    const prevUser =
+      (idx > 0
+        ? recent
+            .slice(0, idx)
+            .reverse()
+            .find((m) => m.senderType === "user")
+        : recent
+            .slice()
+            .reverse()
+            .find((m) => m.senderType === "user")) ?? null;
+
+    this.enqueueSpaceTurn(spaceId, async () => {
+      await this.runLeadTurn({
+        spaceId,
+        leadBotId: leadBot.id,
+        modelProfile: leadBot.modelProfile,
+        userMessageId: prevUser?.id ?? messageId,
+        assistantMessageId: messageId,
+      });
+    });
+
+    return reset;
   }
 
   private enqueueSpaceTurn(spaceId: string, job: () => Promise<void>): void {
@@ -482,6 +543,11 @@ export class LeadChatService {
     } | null = null;
     const savedMemories: SpaceMemory[] = [];
     const dispatchedTasks: Array<{ task: Task; botName: string }> = [];
+    const abortController = new AbortController();
+    this.activeControllers.set(params.spaceId, {
+      messageId: params.assistantMessageId,
+      controller: abortController,
+    });
 
     try {
       const resolved = await this.gateway.resolveModel(params.modelProfile);
@@ -513,7 +579,11 @@ export class LeadChatService {
         messages: assembled.messages,
         tools,
         temperature: resolved.binding.temperature,
+        abortSignal: abortController.signal,
       })) {
+        if (abortController.signal.aborted) {
+          break;
+        }
         accumulated += delta;
         this.emitEvent({
           kind: "event",
@@ -524,8 +594,13 @@ export class LeadChatService {
         });
       }
 
+      const wasAborted = abortController.signal.aborted;
       const finalText =
-        accumulated.trim().length > 0 ? accumulated : "（模型返回了空内容）";
+        accumulated.trim().length > 0
+          ? accumulated
+          : wasAborted
+            ? "（已停止生成）"
+            : "（模型返回了空内容）";
       const savedMemory = savedMemories.at(-1) ?? null;
       const dispatched = dispatchedTasks.at(-1) ?? null;
       const completed = this.spaces.updateMessageContent(
@@ -533,6 +608,7 @@ export class LeadChatService {
         finalText,
         {
           streaming: false,
+          ...(wasAborted ? { aborted: true } : {}),
           providerId: resolvedMeta.provider.id,
           providerName: resolvedMeta.provider.name,
           modelId: resolvedMeta.binding.modelId,
@@ -570,6 +646,35 @@ export class LeadChatService {
       // Trigger background rolling compaction without blocking user reply
       void this.contextEngine.maybeScheduleCompaction(params.spaceId);
     } catch (err) {
+      if (abortController.signal.aborted) {
+        const finalText =
+          accumulated.trim().length > 0 ? accumulated : "（已停止生成）";
+        const completed = this.spaces.updateMessageContent(
+          params.assistantMessageId,
+          finalText,
+          {
+            streaming: false,
+            aborted: true,
+            ...(resolvedMeta
+              ? {
+                  providerId: resolvedMeta.provider.id,
+                  providerName: resolvedMeta.provider.name,
+                  modelId: resolvedMeta.binding.modelId,
+                }
+              : {}),
+          },
+        );
+        if (completed) {
+          this.emitEvent({
+            kind: "event",
+            type: "message.completed",
+            spaceId: params.spaceId,
+            message: completed,
+          });
+        }
+        return;
+      }
+
       const errorMessage = err instanceof Error ? err.message : String(err);
       const errorCode =
         err instanceof MissingModelSecretError ? err.code : "MODEL_EXECUTION_ERROR";
@@ -591,6 +696,10 @@ export class LeadChatService {
         code: errorCode,
       });
     } finally {
+      const active = this.activeControllers.get(params.spaceId);
+      if (active?.messageId === params.assistantMessageId) {
+        this.activeControllers.delete(params.spaceId);
+      }
       this.spaces.setBotStatus(params.leadBotId, "idle");
       this.emitEvent({
         kind: "event",

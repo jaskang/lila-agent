@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpIcon,
   AtSignIcon,
@@ -6,14 +6,27 @@ import {
   PlugIcon,
   RotateCcwIcon,
   SearchIcon,
+  SquareIcon,
+  TagIcon,
 } from "lucide-react";
+import { StatusDot } from "@/components/icons/brand-icons";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
 import { selectLeadProvider, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function PromptComposer() {
   const space = useActiveSpace();
+  const activeTopic = useWorkspaceStore((s) => s.activeTopic);
+  const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
   const sending = useWorkspaceStore((s) => s.sendingBySpace[s.activeSpaceId] ?? false);
   const composerFocusNonce = useWorkspaceStore((s) => s.composerFocusNonce);
@@ -26,12 +39,31 @@ export function PromptComposer() {
   const hasSettings = useWorkspaceStore((s) => s.modelSettings !== null);
   const leadProvider = useWorkspaceStore(selectLeadProvider);
   const sendMessage = useWorkspaceStore((s) => s.sendMessage);
+  const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStart, setMentionStart] = useState<number>(-1);
+  const [mentionIndex, setMentionIndex] = useState(0);
+
   const hasDraft = composerText.trim().length > 0;
   const needsModel = hasSettings && !leadProvider?.hasSecret;
   const hasExternalScope = space.scopes.some((scope) => scope.enabled && scope.icon !== "folder");
-  const engineer = space.bots.find((bot) => bot.roleKey === "engineer");
+  const isStreaming = space.messages.some((m) => m.kind === "lead" && m.streaming);
+  const workerBots = space.bots.filter((b) => !(b.isLead ?? b.id.startsWith("lead")));
+  const activeTopicObj = space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return space.bots.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        (b.roleKey ?? "").toLowerCase().includes(q),
+    );
+  }, [mentionQuery, space.bots]);
+
+  const mentionOpen = mentionQuery !== null && mentionCandidates.length > 0;
 
   useEffect(() => {
     if (composerFocusNonce > 0) {
@@ -39,26 +71,157 @@ export function PromptComposer() {
     }
   }, [composerFocusNonce]);
 
+  const detectMention = (value: string, cursor: number) => {
+    const before = value.slice(0, cursor);
+    const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+    if (match) {
+      const atPos = before.lastIndexOf("@");
+      setMentionStart(atPos);
+      setMentionQuery(match[1] ?? "");
+      setMentionIndex(0);
+    } else {
+      setMentionStart(-1);
+      setMentionQuery(null);
+    }
+  };
+
+  const applyMention = (name: string) => {
+    const el = textareaRef.current;
+    const cursor = el?.selectionStart ?? composerText.length;
+    if (mentionStart >= 0) {
+      const next = `${composerText.slice(0, mentionStart)}@${name} ${composerText.slice(cursor)}`;
+      setComposerText(next);
+      setMentionQuery(null);
+      setMentionStart(-1);
+      window.requestAnimationFrame(() => {
+        if (!el) return;
+        const pos = mentionStart + name.length + 2;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      mentionMember(name);
+      setMentionQuery(null);
+    }
+  };
+
   return (
     <div className="shrink-0 px-6 pt-2.5 pb-4">
-      <div className="mx-auto max-w-[700px]">
+      <div className="relative mx-auto max-w-[700px]">
+        {/* @Mention autocomplete popover */}
+        {mentionOpen && (
+          <div
+            role="listbox"
+            aria-label="选择要 @ 的团队成员"
+            className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[300px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
+          >
+            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+              选择成员（↑↓ 选择，Enter 确认）
+            </div>
+            {mentionCandidates.map((bot, idx) => {
+              const selected = idx === mentionIndex;
+              const isLead = bot.isLead ?? bot.id.startsWith("lead");
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(bot.name);
+                  }}
+                  onMouseEnter={() => setMentionIndex(idx)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                    selected
+                      ? "bg-accent text-accent-foreground"
+                      : "text-foreground hover:bg-muted/60",
+                  )}
+                >
+                  <Avatar size="sm" className="size-5">
+                    <AvatarFallback
+                      className={cn(
+                        "text-[10px] font-semibold",
+                        isLead
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-foreground",
+                      )}
+                    >
+                      {bot.avatar}
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="font-medium">{bot.name}</span>
+                  <span className="ml-auto truncate text-[11px] text-muted-foreground">
+                    {bot.role}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <InputGroup className="lila-composer-ring h-auto flex-col items-stretch rounded-2xl border-0 bg-card has-[[data-slot=input-group-control]:focus-visible]:ring-0">
           <InputGroupTextarea
             ref={textareaRef}
             rows={1}
             value={composerText}
-            onChange={(e) => setComposerText(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setComposerText(val);
+              detectMention(val, e.target.selectionStart ?? val.length);
+            }}
+            onClick={(e) => {
+              const target = e.currentTarget;
+              detectMention(target.value, target.selectionStart ?? target.value.length);
+            }}
+            onBlur={() => {
+              window.setTimeout(() => {
+                setMentionQuery(null);
+              }, 120);
+            }}
             onKeyDown={(e) => {
+              if (mentionOpen) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIndex((i) => (i + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIndex(
+                    (i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length,
+                  );
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  const chosen = mentionCandidates[mentionIndex];
+                  if (chosen) applyMention(chosen.name);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionQuery(null);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                sendMessage();
+                if (!isStreaming) {
+                  sendMessage();
+                }
               }
             }}
             aria-label="消息"
             aria-describedby={needsModel ? "composer-model-status" : undefined}
             aria-keyshortcuts="Enter"
-            placeholder="和 Lila 对话，或 @成员 交代任务…"
-            className="min-h-[44px] max-h-[132px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
+            placeholder={
+              activeTopic !== "all"
+                ? `在「${activeTopicObj.name}」主题下与 Lila 对话，或输入 @ 交代成员…`
+                : "和 Lila 对话，或输入 @ 交代专业成员…"
+            }
+            className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
           />
 
           <InputGroupAddon
@@ -80,70 +243,151 @@ export function PromptComposer() {
                   {leadProvider ? `${leadProvider.name} 需要 API Key` : "请选择对话使用的服务商"}
                 </span>
               </div>
-            ) : hasDraft ? (
-              <span className="pl-1 text-xs text-muted-foreground">
-                Enter 发送 · Shift + Enter 换行
-              </span>
             ) : (
-              <div className="flex flex-wrap items-center gap-0.5">
-                {hasExternalScope ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="font-normal text-muted-foreground"
-                    onClick={() => fillComposer("帮我汇总当前空间最近的外部动态")}
-                  >
-                    <RotateCcwIcon data-icon="inline-start" />
-                    汇总近期动态
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="font-normal text-muted-foreground"
-                    onClick={() => setView("scopes")}
-                  >
-                    <PlugIcon data-icon="inline-start" />
-                    管理数据源
-                  </Button>
+              <div className="flex min-w-0 flex-wrap items-center gap-0.5">
+                {/* Explicit topic destination pill */}
+                {space.topics.length > 1 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className={cn(
+                            "gap-1 font-normal",
+                            activeTopic !== "all"
+                              ? "bg-info/10 text-info-foreground hover:bg-info/15 hover:text-info-foreground"
+                              : "text-muted-foreground",
+                          )}
+                        />
+                      }
+                    >
+                      {activeTopic !== "all" ? (
+                        <StatusDot tone={activeTopicObj.dot} />
+                      ) : (
+                        <TagIcon className="size-3" />
+                      )}
+                      <span className="max-w-[96px] truncate">
+                        {activeTopic !== "all" ? activeTopicObj.name : "归类主题"}
+                      </span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" side="top">
+                      {space.topics.map((t) => (
+                        <DropdownMenuItem
+                          key={t.id}
+                          onClick={() => setActiveTopic(t.id)}
+                          className="gap-2 text-xs"
+                        >
+                          {t.id !== "all" ? (
+                            <StatusDot tone={t.dot} />
+                          ) : (
+                            <TagIcon className="size-3 text-muted-foreground" />
+                          )}
+                          <span>{t.id === "all" ? "不指定主题（通用）" : t.name}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
-                {engineer && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="font-normal text-muted-foreground"
-                    onClick={() => mentionMember(engineer.name)}
-                  >
-                    <AtSignIcon data-icon="inline-start" />
-                    {engineer.name}
-                  </Button>
+
+                {/* @Member picker */}
+                {workerBots.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="font-normal text-muted-foreground"
+                        />
+                      }
+                    >
+                      <AtSignIcon data-icon="inline-start" />
+                      成员
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" side="top">
+                      {workerBots.map((bot) => (
+                        <DropdownMenuItem
+                          key={bot.id}
+                          onClick={() => mentionMember(bot.name)}
+                          className="gap-2 text-xs"
+                        >
+                          <span className="font-medium">@{bot.name}</span>
+                          <span className="text-muted-foreground">{bot.role}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="font-normal text-muted-foreground"
-                  onClick={() => setActiveDialog("cmd")}
-                >
-                  <SearchIcon data-icon="inline-start" />
-                  搜索空间
-                </Button>
+
+                {!hasDraft && (
+                  <>
+                    {hasExternalScope ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="font-normal text-muted-foreground"
+                        onClick={() => fillComposer("帮我汇总当前空间最近的外部动态")}
+                      >
+                        <RotateCcwIcon data-icon="inline-start" />
+                        汇总近期动态
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="font-normal text-muted-foreground"
+                        onClick={() => setView("scopes")}
+                      >
+                        <PlugIcon data-icon="inline-start" />
+                        管理数据源
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="font-normal text-muted-foreground"
+                      onClick={() => setActiveDialog("cmd")}
+                    >
+                      <SearchIcon data-icon="inline-start" />
+                      搜索空间
+                    </Button>
+                  </>
+                )}
               </div>
             )}
 
-            <Button
-              type="button"
-              size="icon-sm"
-              className="size-7 shrink-0 rounded-lg"
-              onClick={sendMessage}
-              disabled={!hasDraft || sending || needsModel}
-              aria-label={sending ? "正在发送消息" : "发送消息"}
-            >
-              {sending ? <Spinner /> : <ArrowUpIcon />}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isStreaming ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                  onClick={abortStreaming}
+                  aria-label="停止生成"
+                >
+                  <SquareIcon className="size-3 fill-current" />
+                  <span>停止</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  className="size-7 shrink-0 rounded-lg"
+                  onClick={sendMessage}
+                  disabled={!hasDraft || sending || needsModel}
+                  aria-label={sending ? "正在发送消息" : "发送消息"}
+                >
+                  {sending ? <Spinner /> : <ArrowUpIcon />}
+                </Button>
+              )}
+            </div>
           </InputGroupAddon>
         </InputGroup>
       </div>

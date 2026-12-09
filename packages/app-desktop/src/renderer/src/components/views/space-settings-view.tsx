@@ -1,7 +1,17 @@
 import type { BotExecutorKind } from "@lila/protocol";
 import { useEffect, useState } from "react";
-import { ClockIcon, PlayIcon, PlusIcon, SlidersHorizontalIcon, Trash2Icon, UsersIcon, XIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ClockIcon,
+  PlayIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,8 +21,17 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  buildCronFromPreset,
+  EXECUTOR_DISPLAY_NAMES,
+  formatCronHuman,
+  type ScheduleFrequency,
+} from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import {
+  type SpaceBot,
+  type SpaceSchedule,
   useActiveSpace,
   useWorkspaceStore,
   type SpaceSettingsTab,
@@ -20,6 +39,7 @@ import {
 
 export function SpaceSettingsView() {
   const space = useActiveSpace();
+  const spacesCount = useWorkspaceStore((s) => s.spaces.length);
   const tab = useWorkspaceStore((s) => s.spaceSettingsTab);
   const setTab = useWorkspaceStore((s) => s.setSpaceSettingsTab);
   const setView = useWorkspaceStore((s) => s.setView);
@@ -33,17 +53,33 @@ export function SpaceSettingsView() {
   const deleteSchedule = useWorkspaceStore((s) => s.deleteSchedule);
   const runScheduleNow = useWorkspaceStore((s) => s.runScheduleNow);
   const updateSpaceName = useWorkspaceStore((s) => s.updateSpaceName);
+  const updateSpaceDescription = useWorkspaceStore((s) => s.updateSpaceDescription);
+  const archiveSpace = useWorkspaceStore((s) => s.archiveSpace);
   const addTopic = useWorkspaceStore((s) => s.addTopic);
   const archiveTopic = useWorkspaceStore((s) => s.archiveTopic);
 
   const [nameDraft, setNameDraft] = useState(space.name);
+  const [descDraft, setDescDraft] = useState(space.description);
   const [newTopic, setNewTopic] = useState("");
   const [newSchedName, setNewSchedName] = useState("");
-  const [newSchedCron, setNewSchedCron] = useState("30 13 * * 1-5");
+  const [schedFreq, setSchedFreq] = useState<ScheduleFrequency>("weekdays");
+  const [schedTime, setSchedTime] = useState("13:30");
+  const [schedWeekday, setSchedWeekday] = useState("1");
+  const [customCron, setCustomCron] = useState("30 13 * * 1-5");
+
+  const [confirmRemoveBot, setConfirmRemoveBot] = useState<SpaceBot | null>(null);
+  const [confirmDeleteSched, setConfirmDeleteSched] = useState<SpaceSchedule | null>(null);
+  const [confirmArchiveSpace, setConfirmArchiveSpace] = useState(false);
 
   useEffect(() => {
     setNameDraft(space.name);
-  }, [space.id, space.name]);
+    setDescDraft(space.description);
+  }, [space.id, space.name, space.description]);
+
+  const effectiveCron =
+    schedFreq === "custom"
+      ? customCron.trim()
+      : buildCronFromPreset(schedFreq, schedTime, schedWeekday);
 
   const tabs: {
     id: SpaceSettingsTab;
@@ -67,15 +103,25 @@ export function SpaceSettingsView() {
   ];
 
   const customTopics = space.topics.filter((t) => t.id !== "all");
+  const hasCodingBot = space.bots.some(
+    (b) =>
+      !(b.isLead ?? b.id.startsWith("lead")) &&
+      (b.roleKey === "engineer" ||
+        (b.executorKind && b.executorKind !== "builtin")),
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-semibold tracking-tight">
             「{space.name}」空间设置
           </span>
-          <Badge variant="secondary" className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground">
+          <Badge
+            variant="secondary"
+            className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
+          >
             仅作用于当前空间
           </Badge>
         </div>
@@ -89,294 +135,351 @@ export function SpaceSettingsView() {
         </Button>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)]">
-        <nav className="flex flex-col gap-0.5 px-2.5 py-3.5 shadow-[inset_-1px_0_0_var(--border)]">
-          <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-muted-foreground/75">
-            当前空间配置
-          </div>
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors",
-                  active
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="truncate">{t.label}</span>
-                </span>
-                <span className="text-[11.5px] text-muted-foreground/75 tabular-nums">
-                  {t.count}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+      {/* Horizontal Sub-Navigation Tabs (no nested double sidebar) */}
+      <div className="flex shrink-0 items-center gap-1 px-5 py-2 shadow-[inset_0_-1px_0_var(--border)]">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] transition-colors",
+                active
+                  ? "bg-accent font-medium text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5 shrink-0" />
+              <span>{t.label}</span>
+              <span className="text-[11px] text-muted-foreground/75 tabular-nums">
+                {t.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="overflow-y-auto px-8 py-6">
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-            {tab === "team" && (
-              <>
-                <div className="flex items-end justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <div>
-                    <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
-                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                      每个空间默认配备 Lila 负责日常对话与调度，可按需增配专业成员在后台隔离执行任务。
-                    </p>
-                  </div>
-                  <Button
-                    size="xs"
-                    className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
-                    onClick={() => setActiveDialog("add-bot")}
-                  >
-                    <PlusIcon className="size-3.5" />
-                    添加成员
-                  </Button>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  {space.bots.map((b) => {
-                    const isLead = b.isLead ?? b.id.startsWith("lead");
-                    return (
-                      <div
-                        key={b.id}
-                        className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Avatar className="size-[30px]">
-                            <AvatarFallback
-                              className={cn(
-                                "text-xs font-semibold",
-                                isLead
-                                  ? "bg-primary text-primary-foreground"
-                                  : "bg-background text-foreground",
-                              )}
-                            >
-                              {b.avatar}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[13.5px] font-semibold text-foreground">
-                                {b.name}
-                              </span>
-                              <Badge
-                                variant="secondary"
-                                className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
-                              >
-                                {isLead ? "主助手 · 默认" : "专业成员"}
-                              </Badge>
-                            </div>
-                            <div className="mt-0.5 text-xs text-muted-foreground">
-                              {b.role}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2.5">
-                          {!isLead && (
-                            <NativeSelect
-                              size="sm"
-                              value={b.executorKind ?? "builtin"}
-                              onChange={(e) =>
-                                updateBotExecutor(
-                                  b.id,
-                                  e.target.value as BotExecutorKind,
-                                )
-                              }
-                              aria-label={`选择 ${b.name} 执行引擎`}
-                              className="w-[164px] bg-background text-xs"
-                            >
-                              <NativeSelectOption value="builtin">
-                                内置通用推理
-                              </NativeSelectOption>
-                              <NativeSelectOption value="pi_coding">
-                                pi-coding-agent (默认)
-                              </NativeSelectOption>
-                              <NativeSelectOption value="agy_acp">
-                                agy acp (Antigravity)
-                              </NativeSelectOption>
-                              <NativeSelectOption value="codex_app_server">
-                                codex app-server
-                              </NativeSelectOption>
-                            </NativeSelect>
-                          )}
-                          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <StatusDot tone={b.tone} />
-                            {b.status}
-                          </span>
-                          {!isLead && (
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                              onClick={() => removeBot(b.id)}
-                            >
-                              移除
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {executorStatuses.length > 0 && (
-                  <div className="flex flex-col gap-2 rounded-xl bg-surface p-4">
-                    <div className="text-xs font-semibold text-foreground">
-                      本机代码执行引擎就绪状态
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      {executorStatuses.map((st) => (
-                        <div
-                          key={st.kind}
-                          className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-xs font-medium text-foreground">
-                              {st.kind}
-                            </span>
-                            <StatusDot
-                              tone={st.available ? "success" : "muted"}
-                            />
-                          </div>
-                          <div className="truncate text-[11px] text-muted-foreground">
-                            {st.available
-                              ? st.version || "已就绪"
-                              : st.reason || "未检测到本机 CLI"}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {tab === "schedules" && (
-              <>
-                <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <h2 className="text-base font-semibold tracking-tight">
-                    定时汇报与穿透提醒
-                  </h2>
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+          {tab === "team" && (
+            <>
+              <div className="flex items-end justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    默认静默同步外部事件并按以下节奏在本空间推送结构化简报，避免消息打扰。
+                    每个空间默认配备 Lila 负责日常对话与调度，可按需增配专业成员在后台隔离执行任务。
                   </p>
                 </div>
+                <Button
+                  size="xs"
+                  className="h-[26px] gap-1 rounded-lg px-2.5 text-xs"
+                  onClick={() => setActiveDialog("add-bot")}
+                >
+                  <PlusIcon className="size-3.5" />
+                  添加成员
+                </Button>
+              </div>
 
-                <div className="flex flex-col gap-2">
-                  {space.schedules.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-muted-foreground/75">
-                      当前空间暂未配置定时汇报
-                    </div>
-                  ) : (
-                    space.schedules.map((sc) => (
-                      <div
-                        key={sc.id}
-                        className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3"
-                      >
-                        <div>
+              <div className="flex flex-col gap-2">
+                {space.bots.map((b) => {
+                  const isLead = b.isLead ?? b.id.startsWith("lead");
+                  const isCodingRole =
+                    !isLead &&
+                    (b.roleKey === "engineer" ||
+                      (b.executorKind !== undefined &&
+                        b.executorKind !== "builtin"));
+                  return (
+                    <div
+                      key={b.id}
+                      className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar className="size-[30px]">
+                          <AvatarFallback
+                            className={cn(
+                              "text-xs font-semibold",
+                              isLead
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-background text-foreground",
+                            )}
+                          >
+                            {b.avatar}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-[13.5px] font-semibold text-foreground">
-                              {sc.name}
+                              {b.name}
                             </span>
                             <Badge
                               variant="secondary"
                               className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
                             >
-                              {sc.cron}
+                              {isLead ? "主助手 · 默认" : "专业成员"}
                             </Badge>
                           </div>
-                          <p className="mt-1 text-[12.5px] text-muted-foreground">
-                            {sc.desc}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            className="h-6 gap-1 rounded-md px-2 text-[11px]"
-                            onClick={() => void runScheduleNow(sc.id)}
-                          >
-                            <PlayIcon className="size-3" />
-                            <span>立即运行</span>
-                          </Button>
-                          <Switch
-                            checked={sc.enabled}
-                            onCheckedChange={() => toggleSchedule(sc.id)}
-                            aria-label={`开关 ${sc.name}`}
-                          />
-                          {coreStatus === "connected" && (
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={`删除 ${sc.name}`}
-                              className="size-6 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                              onClick={() => deleteSchedule(sc.id)}
-                            >
-                              <Trash2Icon className="size-3" />
-                            </Button>
-                          )}
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {b.role}
+                          </div>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
 
-                {coreStatus === "connected" && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface p-3.5">
+                      <div className="flex items-center gap-2.5">
+                        {isCodingRole && (
+                          <NativeSelect
+                            size="sm"
+                            value={b.executorKind ?? "pi_coding"}
+                            onChange={(e) =>
+                              updateBotExecutor(
+                                b.id,
+                                e.target.value as BotExecutorKind,
+                              )
+                            }
+                            aria-label={`选择 ${b.name} 执行引擎`}
+                            className="w-[176px] bg-background text-xs"
+                          >
+                            <NativeSelectOption value="pi_coding">
+                              {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
+                            </NativeSelectOption>
+                            <NativeSelectOption value="agy_acp">
+                              {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
+                            </NativeSelectOption>
+                            <NativeSelectOption value="codex_app_server">
+                              {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
+                            </NativeSelectOption>
+                            <NativeSelectOption value="builtin">
+                              {EXECUTOR_DISPLAY_NAMES.builtin.label}
+                            </NativeSelectOption>
+                          </NativeSelect>
+                        )}
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <StatusDot tone={b.tone} />
+                          {b.status}
+                        </span>
+                        {!isLead && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive-foreground"
+                            onClick={() => setConfirmRemoveBot(b)}
+                          >
+                            移除
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {hasCodingBot && executorStatuses.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-xl bg-surface p-4">
+                  <div className="text-xs font-semibold text-foreground">
+                    本机代码执行环境状态
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {executorStatuses.map((st) => (
+                      <div
+                        key={st.kind}
+                        className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-foreground">
+                            {EXECUTOR_DISPLAY_NAMES[st.kind]?.shortLabel ?? st.kind}
+                          </span>
+                          <StatusDot
+                            tone={st.available ? "success" : "muted"}
+                          />
+                        </div>
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {st.available
+                            ? st.version || "已就绪"
+                            : st.reason || "未检测到本机 CLI"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === "schedules" && (
+            <>
+              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <h2 className="text-base font-semibold tracking-tight">
+                  定时汇报与穿透提醒
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  外部消息默认静默同步入库，并按以下节奏在本空间推送结构化简报，避免打扰。
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {space.schedules.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-muted-foreground/75">
+                    当前空间暂未配置定时汇报
+                  </div>
+                ) : (
+                  space.schedules.map((sc) => (
+                    <div
+                      key={sc.id}
+                      className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[13.5px] font-semibold text-foreground">
+                            {sc.name}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            title={sc.cron}
+                            className="h-5 rounded-md bg-background px-2 text-[11px] font-medium text-muted-foreground ring-1 ring-border tabular-nums"
+                          >
+                            {formatCronHuman(sc.cron)}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-[12.5px] text-muted-foreground">
+                          {sc.desc}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          className="h-6 gap-1 rounded-md px-2 text-[11px]"
+                          onClick={() => void runScheduleNow(sc.id)}
+                        >
+                          <PlayIcon className="size-3" />
+                          <span>立即运行</span>
+                        </Button>
+                        <Switch
+                          checked={sc.enabled}
+                          onCheckedChange={() => toggleSchedule(sc.id)}
+                          aria-label={`开关 ${sc.name}`}
+                        />
+                        {coreStatus === "connected" && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`删除 ${sc.name}`}
+                            className="size-6 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                            onClick={() => setConfirmDeleteSched(sc)}
+                          >
+                            <Trash2Icon className="size-3" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {coreStatus === "connected" && (
+                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
+                  <div className="text-xs font-semibold text-foreground">
+                    新增定时汇报
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <Input
                       value={newSchedName}
                       onChange={(e) => setNewSchedName(e.target.value)}
-                      placeholder="定时汇报名称（如 午间简报）"
+                      placeholder="汇报名称（如：午间简报、周五复盘）"
                       className="h-8 min-w-[180px] flex-1 rounded-lg bg-background text-xs"
                     />
-                    <Input
-                      value={newSchedCron}
-                      onChange={(e) => setNewSchedCron(e.target.value)}
-                      placeholder="Cron 表达式（如 30 13 * * 1-5）"
-                      className="h-8 w-[170px] rounded-lg bg-background font-mono text-xs"
-                    />
+                    <NativeSelect
+                      size="sm"
+                      aria-label="汇报频率"
+                      value={schedFreq}
+                      onChange={(e) =>
+                        setSchedFreq(e.target.value as ScheduleFrequency)
+                      }
+                      className="w-[124px] bg-background text-xs"
+                    >
+                      <NativeSelectOption value="weekdays">每个工作日</NativeSelectOption>
+                      <NativeSelectOption value="daily">每天</NativeSelectOption>
+                      <NativeSelectOption value="weekly">每周固定日</NativeSelectOption>
+                      <NativeSelectOption value="custom">高级（Cron）</NativeSelectOption>
+                    </NativeSelect>
+
+                    {schedFreq === "weekly" && (
+                      <NativeSelect
+                        size="sm"
+                        aria-label="星期"
+                        value={schedWeekday}
+                        onChange={(e) => setSchedWeekday(e.target.value)}
+                        className="w-[92px] bg-background text-xs"
+                      >
+                        <NativeSelectOption value="1">周一</NativeSelectOption>
+                        <NativeSelectOption value="2">周二</NativeSelectOption>
+                        <NativeSelectOption value="3">周三</NativeSelectOption>
+                        <NativeSelectOption value="4">周四</NativeSelectOption>
+                        <NativeSelectOption value="5">周五</NativeSelectOption>
+                        <NativeSelectOption value="6">周六</NativeSelectOption>
+                        <NativeSelectOption value="0">周日</NativeSelectOption>
+                      </NativeSelect>
+                    )}
+
+                    {schedFreq === "custom" ? (
+                      <Input
+                        value={customCron}
+                        onChange={(e) => setCustomCron(e.target.value)}
+                        placeholder="如 30 13 * * 1-5"
+                        className="h-8 w-[156px] rounded-lg bg-background font-mono text-xs"
+                      />
+                    ) : (
+                      <Input
+                        type="time"
+                        value={schedTime}
+                        onChange={(e) => setSchedTime(e.target.value)}
+                        aria-label="推送时间"
+                        className="h-8 w-[112px] rounded-lg bg-background font-mono text-xs tabular-nums"
+                      />
+                    )}
+
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={!newSchedName.trim() || !newSchedCron.trim()}
+                      disabled={!newSchedName.trim() || !effectiveCron}
                       className="h-8 rounded-lg px-3 text-xs"
                       onClick={async () => {
                         const ok = await upsertSchedule({
                           name: newSchedName.trim(),
-                          cronExpr: newSchedCron.trim(),
+                          cronExpr: effectiveCron,
                         });
                         if (ok) setNewSchedName("");
                       }}
                     >
-                      + 新增定时汇报
+                      + 添加
                     </Button>
                   </div>
-                )}
-              </>
-            )}
-
-            {tab === "general" && (
-              <>
-                <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                  <h2 className="text-base font-semibold tracking-tight">
-                    空间概览与主题分类
-                  </h2>
-                  <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                    当单个空间承接多个耦合项目时，可用主题对简报、待办和记忆进行轻量归类。
-                  </p>
+                  <div className="text-[11px] text-muted-foreground">
+                    当前触发计划：{formatCronHuman(effectiveCron)}
+                    <span className="ml-2 font-mono text-muted-foreground/75">
+                      ({effectiveCron})
+                    </span>
+                  </div>
                 </div>
+              )}
+            </>
+          )}
 
-                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
+          {tab === "general" && (
+            <>
+              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <h2 className="text-base font-semibold tracking-tight">
+                  空间概览与主题分类
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  当单个空间承接多个耦合项目时，可用主题对简报、待办和记忆进行轻量归类。
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+                <div className="flex flex-col gap-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
                     空间名称
                   </div>
@@ -388,82 +491,173 @@ export function SpaceSettingsView() {
                     />
                     <Button
                       size="sm"
+                      disabled={!nameDraft.trim() || nameDraft.trim() === space.name}
                       className="h-8 rounded-lg px-3 text-xs"
                       onClick={() => updateSpaceName(nameDraft)}
                     >
                       保存名称
                     </Button>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {space.description}
-                  </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-foreground">
-                      空间内主题
-                    </span>
-                    <span className="text-[11.5px] text-muted-foreground/75">
-                      用于页眉筛选下拉框与早报分组
-                    </span>
+                <div className="flex flex-col gap-1.5">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    空间定位说明（帮助 Lila 理解该空间的协作边界）
                   </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {customTopics.map((t) => (
-                      <Badge
-                        key={t.id}
+                  <Textarea
+                    rows={2}
+                    value={descDraft}
+                    onChange={(e) => setDescDraft(e.target.value)}
+                    placeholder="例如：负责公司核心产品研发与客户交付跟进…"
+                    className="rounded-lg bg-background text-[13px]"
+                  />
+                  {descDraft.trim() !== (space.description ?? "").trim() && (
+                    <div className="flex justify-end">
+                      <Button
+                        size="xs"
                         variant="secondary"
-                        className="h-6 gap-1.5 rounded-md bg-background pr-1.5 pl-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                        className="h-7 rounded-lg px-2.5 text-xs"
+                        onClick={() => updateSpaceDescription(descDraft)}
                       >
-                        <StatusDot tone={t.dot} />
-                        <span>{t.name}</span>
-                        {customTopics.length > 1 && (
-                          <button
-                            type="button"
-                            aria-label={`归档主题 ${t.name}`}
-                            onClick={() => archiveTopic(t.id)}
-                            className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-                          >
-                            <XIcon className="size-3" />
-                          </button>
-                        )}
-                      </Badge>
-                    ))}
-                  </div>
+                        保存说明
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
 
-                  <div className="flex gap-2 pt-0.5">
-                    <Input
-                      value={newTopic}
-                      onChange={(e) => setNewTopic(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && newTopic.trim()) {
-                          e.preventDefault();
-                          addTopic(newTopic);
-                          setNewTopic("");
-                        }
-                      }}
-                      placeholder="新增主题名，例如：Q1 性能优化…"
-                      className="h-8 flex-1 rounded-lg bg-background text-[13px]"
-                    />
-                    <Button
+              <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-semibold text-foreground">
+                    空间内主题
+                  </span>
+                  <span className="text-[11.5px] text-muted-foreground/75">
+                    用于对话筛选、早报分组与记忆归类
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {customTopics.map((t) => (
+                    <Badge
+                      key={t.id}
                       variant="secondary"
-                      size="sm"
-                      className="h-8 rounded-lg px-3 text-xs"
-                      onClick={() => {
+                      className="h-6 gap-1.5 rounded-md bg-background pr-1.5 pl-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                    >
+                      <StatusDot tone={t.dot} />
+                      <span>{t.name}</span>
+                      {customTopics.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`归档主题 ${t.name}`}
+                          onClick={() => archiveTopic(t.id)}
+                          className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      )}
+                    </Badge>
+                  ))}
+                </div>
+
+                <div className="flex gap-2 pt-0.5">
+                  <Input
+                    value={newTopic}
+                    onChange={(e) => setNewTopic(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && newTopic.trim()) {
+                        e.preventDefault();
                         addTopic(newTopic);
                         setNewTopic("");
-                      }}
-                    >
-                      + 添加主题
-                    </Button>
-                  </div>
+                      }
+                    }}
+                    placeholder="新增主题名，例如：Q1 性能优化…"
+                    className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!newTopic.trim()}
+                    className="h-8 rounded-lg px-3 text-xs"
+                    onClick={() => {
+                      addTopic(newTopic);
+                      setNewTopic("");
+                    }}
+                  >
+                    + 添加主题
+                  </Button>
                 </div>
-              </>
-            )}
-          </div>
+              </div>
+
+              {/* Space lifecycle: archive */}
+              <div className="flex items-center justify-between gap-4 rounded-xl bg-surface p-4">
+                <div>
+                  <div className="text-[13px] font-semibold text-foreground">
+                    归档当前空间
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    阶段性专项攻坚完成后可将其归档，从顶部空间栏隐藏（数据保留在本地数据库中）。
+                  </p>
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={spacesCount <= 1}
+                  className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
+                  onClick={() => setConfirmArchiveSpace(true)}
+                >
+                  <ArchiveIcon className="size-3.5" />
+                  <span>归档空间</span>
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRemoveBot !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRemoveBot(null);
+        }}
+        title="移出团队成员？"
+        description={
+          confirmRemoveBot
+            ? `确定要将「${confirmRemoveBot.name}」移出「${space.name}」空间吗？`
+            : ""
+        }
+        confirmLabel="确认移出"
+        onConfirm={() => {
+          if (confirmRemoveBot) removeBot(confirmRemoveBot.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteSched !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteSched(null);
+        }}
+        title="删除定时汇报？"
+        description={
+          confirmDeleteSched
+            ? `删除「${confirmDeleteSched.name}」后，系统将不再按该计划自动推送简报。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        onConfirm={() => {
+          if (confirmDeleteSched) deleteSchedule(confirmDeleteSched.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmArchiveSpace}
+        onOpenChange={setConfirmArchiveSpace}
+        title={`归档「${space.name}」空间？`}
+        description="归档后该空间将从顶部标签栏移除并停止主动展示，至少需保留一个活跃空间。"
+        confirmLabel="确认归档"
+        onConfirm={() => {
+          void archiveSpace(space.id);
+        }}
+      />
     </div>
   );
 }

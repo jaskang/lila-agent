@@ -1,9 +1,17 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertCircleIcon,
+  ArrowRightIcon,
+  CheckCircle2Icon,
+  CheckIcon,
   ChevronRightIcon,
+  CopyIcon,
   KeyRoundIcon,
+  PlugIcon,
+  QuoteIcon,
+  RotateCwIcon,
   SparklesIcon,
+  TagIcon,
   TerminalIcon,
   XIcon,
 } from "lucide-react";
@@ -16,6 +24,12 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -40,6 +54,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import {
   Trace,
   TraceDescription,
@@ -52,7 +67,12 @@ import {
   resolveContactIdsInText,
 } from "@/lib/contact-display";
 import { cn } from "@/lib/utils";
-import { type ThreadMessage, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+import {
+  selectLeadProvider,
+  type ThreadMessage,
+  useActiveSpace,
+  useWorkspaceStore,
+} from "@/store/workspace-store";
 
 const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 
@@ -60,24 +80,52 @@ export function ChatView() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
+  const setView = useWorkspaceStore((s) => s.setView);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
+  const resolvingPendingIds = useWorkspaceStore((s) => s.resolvingPendingIds);
   const updatePendingDraft = useWorkspaceStore((s) => s.updatePendingDraft);
+  const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
+  const resolvePending = useWorkspaceStore((s) => s.resolvePending);
+  const retryMessage = useWorkspaceStore((s) => s.retryMessage);
+  const updateMessageTopic = useWorkspaceStore((s) => s.updateMessageTopic);
+  const hasSettings = useWorkspaceStore((s) => s.modelSettings !== null);
+  const leadProvider = useWorkspaceStore(selectLeadProvider);
+
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const contactNames = useMemo(
     () => extractWhatsAppContactNames(connectorAccounts),
     [connectorAccounts],
   );
-  const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
-  const resolvePending = useWorkspaceStore((s) => s.resolvePending);
   const topicTrigger = useRef<HTMLButtonElement>(null);
 
   const topicObj =
     space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
   const isFiltered = activeTopic !== "all";
+  const modelReady = !hasSettings || Boolean(leadProvider?.hasSecret);
+  const scopeReady = space.scopes.some((s) => s.enabled);
+
+  const copyMessageText = (msgId: string, text: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedMsgId(msgId);
+        toast.add({ title: "已复制内容", type: "success" });
+        window.setTimeout(() => {
+          setCopiedMsgId((curr) => (curr === msgId ? null : curr));
+        }, 1600);
+      })
+      .catch(() => undefined);
+  };
+
+  const quoteMessage = (text: string) => {
+    const snippet = text.trim().slice(0, 140).replace(/\n+/g, " ");
+    fillComposer(`针对这段内容：「${snippet}${text.trim().length > 140 ? "…" : ""}」\n`);
+  };
 
   const visibleMessages = space.messages.filter((m) => {
     if (!isFiltered) return true;
@@ -102,6 +150,14 @@ export function ChatView() {
       message,
     ];
   });
+
+  const starterPrompts = [
+    "帮我梳理今天最需要优先处理的三件事",
+    "记住一条规则：对外发送消息前先给我简洁草稿确认",
+    ...(scopeReady
+      ? ["查一下已绑定数据源最近的更新，给我做份简报"]
+      : ["如何把本地代码目录或外部工具接入这个空间？"]),
+  ];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -162,23 +218,121 @@ export function ChatView() {
             <MessageScrollerContent className="mx-auto max-w-[700px] gap-[22px]">
               {visibleMessages.length === 0 ? (
                 <MessageScrollerItem messageId="empty-space">
-                  <div className="my-12 flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-8 text-center">
-                    <Avatar className="size-9">
-                      <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
-                        L
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="space-y-1">
-                      <div className="text-sm font-semibold text-foreground">
-                        {isFiltered ? `「${topicObj.name}」暂无消息` : `欢迎来到「${space.name}」`}
+                  {isFiltered ? (
+                    <div className="my-12 flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-8 text-center">
+                      <Avatar className="size-9">
+                        <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
+                          L
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="space-y-1">
+                        <div className="text-sm font-semibold text-foreground">
+                          「{topicObj.name}」暂无消息
+                        </div>
+                        <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
+                          可以直接在下方开始该主题的对话，或切换回全部主题查看历史记录。
+                        </p>
                       </div>
-                      <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-                        {isFiltered
-                          ? "可以查看全部主题，或在当前主题下开始对话。"
-                          : space.description || "在这里与 Lila 对话。"}
-                      </p>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="mt-1 h-7 rounded-lg px-3 text-xs"
+                        onClick={() => setActiveTopic("all")}
+                      >
+                        查看全部主题
+                      </Button>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="my-8 flex flex-col gap-4 rounded-2xl bg-surface p-6">
+                      <div className="flex items-center gap-3">
+                        <Avatar className="size-9">
+                          <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
+                            L
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-foreground">
+                            欢迎来到「{space.name}」永续空间
+                          </div>
+                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {space.description || "无需反复新建会话，所有决策、任务与记忆都会在这里持续沉淀。"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* 3-step onboarding readiness checklist */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => openAppSettings("models")}
+                          className="flex items-center justify-between gap-2.5 rounded-xl bg-background px-3.5 py-2.5 text-left ring-1 ring-border transition-colors hover:bg-accent/50"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {modelReady ? (
+                              <CheckCircle2Icon className="size-4 shrink-0 text-success-foreground" />
+                            ) : (
+                              <KeyRoundIcon className="size-4 shrink-0 text-warning-foreground" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground">
+                                1. 配置对话模型
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {modelReady
+                                  ? `${leadProvider?.name ?? "模型"} 已就绪`
+                                  : "填写 DeepSeek 或兼容网关 API Key"}
+                              </div>
+                            </div>
+                          </div>
+                          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setView("scopes")}
+                          className="flex items-center justify-between gap-2.5 rounded-xl bg-background px-3.5 py-2.5 text-left ring-1 ring-border transition-colors hover:bg-accent/50"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {scopeReady ? (
+                              <CheckCircle2Icon className="size-4 shrink-0 text-success-foreground" />
+                            ) : (
+                              <PlugIcon className="size-4 shrink-0 text-muted-foreground" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground">
+                                2. 绑定工作区或数据源
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {scopeReady
+                                  ? `已绑定 ${space.scopes.filter((s) => s.enabled).length} 项数据源`
+                                  : "接入本地代码目录、GitHub、Asana 或 WhatsApp"}
+                              </div>
+                            </div>
+                          </div>
+                          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        </button>
+                      </div>
+
+                      {/* Starter prompts */}
+                      <div className="flex flex-col gap-1.5">
+                        <div className="text-[11px] font-medium text-muted-foreground">
+                          试试这样开场
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {starterPrompts.map((prompt) => (
+                            <button
+                              key={prompt}
+                              type="button"
+                              onClick={() => fillComposer(prompt)}
+                              className="rounded-lg bg-background px-2.5 py-1.5 text-left text-xs text-muted-foreground ring-1 ring-border transition-colors hover:bg-accent hover:text-foreground"
+                            >
+                              {prompt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </MessageScrollerItem>
               ) : null}
 
@@ -227,9 +381,11 @@ export function ChatView() {
 
                         <div className="pl-[30px]">
                           <DigestSection
+                            summary={msg.summary}
                             sources={msg.sources}
                             sections={sections}
                             archivedCount={msg.archivedCount}
+                            totalCount={msg.totalCount}
                             onAskTopic={fillComposer}
                           />
                         </div>
@@ -239,13 +395,14 @@ export function ChatView() {
                 }
 
                 if (msg.kind === "user") {
+                  const msgTopicObj = space.topics.find((t) => t.id === msg.topic);
                   return (
                     <MessageScrollerItem
                       key={msg.id}
                       messageId={msg.id}
                       scrollAnchor
                     >
-                      <Message align="end" id={`msg-${msg.id}`}>
+                      <Message align="end" id={`msg-${msg.id}`} className="group/msg">
                         <MessageContent className="gap-1">
                           <Bubble
                             variant="tinted"
@@ -256,8 +413,64 @@ export function ChatView() {
                               {msg.content}
                             </BubbleContent>
                           </Bubble>
-                          <MessageFooter className="px-0.5 text-[11px] font-normal text-muted-foreground/75 tabular-nums">
-                            {msg.time}
+                          <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-[11px] font-normal text-muted-foreground/75 tabular-nums">
+                            <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="size-5 rounded-md text-muted-foreground hover:text-foreground"
+                                aria-label="复制消息"
+                                onClick={() => copyMessageText(msg.id, msg.content)}
+                              >
+                                {copiedMsgId === msg.id ? (
+                                  <CheckIcon className="size-3 text-success-foreground" />
+                                ) : (
+                                  <CopyIcon className="size-3" />
+                                )}
+                              </Button>
+                              {space.topics.length > 1 && (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        className="size-5 rounded-md text-muted-foreground hover:text-foreground"
+                                        aria-label="修改归属主题"
+                                      />
+                                    }
+                                  >
+                                    <TagIcon className="size-3" />
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    {space.topics.map((t) => (
+                                      <DropdownMenuItem
+                                        key={t.id}
+                                        className="gap-2 text-xs"
+                                        onClick={() =>
+                                          updateMessageTopic(
+                                            msg.id,
+                                            t.id === "all" ? null : t.id,
+                                          )
+                                        }
+                                      >
+                                        {t.id !== "all" && <StatusDot tone={t.dot} />}
+                                        <span>{t.id === "all" ? "通用（不归属主题）" : t.name}</span>
+                                      </DropdownMenuItem>
+                                    ))}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              )}
+                            </span>
+                            {msgTopicObj && msgTopicObj.id !== "all" && (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                                <StatusDot tone={msgTopicObj.dot} />
+                                {msgTopicObj.name}
+                              </span>
+                            )}
+                            <span>{msg.time}</span>
                           </MessageFooter>
                         </MessageContent>
                       </Message>
@@ -274,7 +487,7 @@ export function ChatView() {
                   const hasContent = displayContent.trim().length > 0;
                   return (
                     <MessageScrollerItem key={msg.id} messageId={msg.id}>
-                      <div id={`msg-${msg.id}`} className="flex flex-col gap-2">
+                      <div id={`msg-${msg.id}`} className="group/msg flex flex-col gap-2">
                         <MessageHeader className="justify-between gap-2 px-0">
                           <span className="flex items-center gap-2">
                             <Avatar size="sm" className="size-[22px]">
@@ -292,8 +505,75 @@ export function ChatView() {
                               {msg.tag}
                             </Badge>
                           </span>
-                          <span className="text-[11.5px] font-normal text-muted-foreground/75 tabular-nums">
-                            {msg.time}
+                          <span className="flex items-center gap-1.5">
+                            {!msg.streaming && !msg.error && hasContent && (
+                              <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                                  aria-label="复制回复"
+                                  title="复制回复"
+                                  onClick={() => copyMessageText(msg.id, displayContent)}
+                                >
+                                  {copiedMsgId === msg.id ? (
+                                    <CheckIcon className="size-3 text-success-foreground" />
+                                  ) : (
+                                    <CopyIcon className="size-3" />
+                                  )}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                                  aria-label="引用追问"
+                                  title="引用追问"
+                                  onClick={() => quoteMessage(displayContent)}
+                                >
+                                  <QuoteIcon className="size-3" />
+                                </Button>
+                                {space.topics.length > 1 && (
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger
+                                      render={
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon-xs"
+                                          className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                                          aria-label="修改归属主题"
+                                          title="修改归属主题"
+                                        />
+                                      }
+                                    >
+                                      <TagIcon className="size-3" />
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      {space.topics.map((t) => (
+                                        <DropdownMenuItem
+                                          key={t.id}
+                                          className="gap-2 text-xs"
+                                          onClick={() =>
+                                            updateMessageTopic(
+                                              msg.id,
+                                              t.id === "all" ? null : t.id,
+                                            )
+                                          }
+                                        >
+                                          {t.id !== "all" && <StatusDot tone={t.dot} />}
+                                          <span>{t.id === "all" ? "通用（不归属主题）" : t.name}</span>
+                                        </DropdownMenuItem>
+                                      ))}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                )}
+                              </span>
+                            )}
+                            <span className="text-[11.5px] font-normal text-muted-foreground/75 tabular-nums">
+                              {msg.time}
+                            </span>
                           </span>
                         </MessageHeader>
 
@@ -306,8 +586,8 @@ export function ChatView() {
                                   {msg.error}
                                 </p>
                               </div>
-                              {msg.errorCode === "MISSING_API_KEY" && (
-                                <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {msg.errorCode === "MISSING_API_KEY" && (
                                   <Button
                                     size="xs"
                                     variant="secondary"
@@ -317,8 +597,17 @@ export function ChatView() {
                                     <KeyRoundIcon className="size-3.5" />
                                     <span>前往配置模型 API Key</span>
                                   </Button>
-                                </div>
-                              )}
+                                )}
+                                <Button
+                                  size="xs"
+                                  variant="secondary"
+                                  className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                                  onClick={() => retryMessage(msg.id)}
+                                >
+                                  <RotateCwIcon className="size-3" />
+                                  <span>重试生成</span>
+                                </Button>
+                              </div>
                             </div>
                           ) : (
                             <div className="flex min-w-0 flex-col gap-2">
@@ -402,6 +691,7 @@ export function ChatView() {
                       <div className="pl-[30px]">
                         <ActionCard
                           item={pendingItem}
+                          submitting={Boolean(resolvingPendingIds[pendingItem.id])}
                           onDraftChange={(val) =>
                             updatePendingDraft(pendingItem.id, val)
                           }
@@ -409,8 +699,8 @@ export function ChatView() {
                             updatePendingPrTitle(pendingItem.id, val)
                           }
                           onOpenDiff={() => openTaskSheet(pendingItem.taskId)}
-                          onResolve={(decision) =>
-                            resolvePending(pendingItem.id, decision)
+                          onResolve={(decision, extra) =>
+                            resolvePending(pendingItem.id, decision, extra)
                           }
                         />
                       </div>

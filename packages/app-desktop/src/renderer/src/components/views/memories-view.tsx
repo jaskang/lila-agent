@@ -1,7 +1,8 @@
 import type { MemoryCategory } from "@lila/protocol";
-import { ArchiveIcon, PinIcon, PlusIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, PencilIcon, PinIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,13 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
@@ -25,16 +33,30 @@ const CATEGORY_OPTIONS: Array<{ value: MemoryCategory; label: string }> = [
   { value: "preference", label: "偏好" },
 ];
 
+const summaryDateFormat = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 function MemoryEditorCard({
   mem,
+  isNew = false,
   topics,
   onSave,
   onCancel,
 }: {
-  mem: SpaceMemory;
+  mem: {
+    id?: string;
+    title: string;
+    content: string;
+    category?: MemoryCategory;
+    topic: string;
+    pinned: boolean;
+  };
+  isNew?: boolean;
   topics: Array<{ id: string; name: string }>;
   onSave: (patch: {
-    id: string;
+    id?: string;
     title: string;
     content: string;
     category: MemoryCategory;
@@ -55,7 +77,7 @@ function MemoryEditorCard({
     if (!title.trim() || !content.trim()) return;
     setSaving(true);
     await onSave({
-      id: mem.id,
+      ...(mem.id ? { id: mem.id } : {}),
       title: title.trim(),
       content: content.trim(),
       category,
@@ -72,7 +94,7 @@ function MemoryEditorCard({
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="记忆标题"
+          placeholder="记忆标题，例如：陈总沟通偏好"
           className="h-7 min-w-[180px] flex-1 bg-background text-[13px] font-medium"
         />
         <NativeSelect
@@ -108,7 +130,7 @@ function MemoryEditorCard({
         rows={3}
         value={content}
         onChange={(e) => setContent(e.target.value)}
-        placeholder="输入要让总管长期牢记的事实、决策、联系人或规则…"
+        placeholder="输入要让 Lila 长期牢记的事实、决策、联系人或规则…"
         className="rounded-lg bg-background text-[13px] leading-relaxed"
       />
 
@@ -127,7 +149,7 @@ function MemoryEditorCard({
           className="h-7 rounded-lg px-3 text-xs"
           onClick={() => void commit()}
         >
-          {saving ? "保存中…" : "保存并立即生效"}
+          {saving ? "保存中…" : isNew ? "创建并生效" : "保存并立即生效"}
         </Button>
       </div>
     </div>
@@ -138,14 +160,18 @@ export function MemoriesView() {
   const space = useActiveSpace();
   const memorySearch = useWorkspaceStore((s) => s.memorySearch);
   const editingMemoryId = useWorkspaceStore((s) => s.editingMemoryId);
+  const draftMemory = useWorkspaceStore((s) => s.draftMemory);
   const setMemorySearch = useWorkspaceStore((s) => s.setMemorySearch);
   const setEditingMemoryId = useWorkspaceStore((s) => s.setEditingMemoryId);
   const addMemory = useWorkspaceStore((s) => s.addMemory);
+  const cancelDraftMemory = useWorkspaceStore((s) => s.cancelDraftMemory);
   const upsertMemory = useWorkspaceStore((s) => s.upsertMemory);
   const togglePinMemory = useWorkspaceStore((s) => s.togglePinMemory);
   const deleteMemory = useWorkspaceStore((s) => s.deleteMemory);
 
   const [topicFilter, setTopicFilter] = useState<string>("all");
+  const [summariesOpen, setSummariesOpen] = useState(false);
+  const [confirmDeleteMem, setConfirmDeleteMem] = useState<SpaceMemory | null>(null);
 
   const topicNameById = new Map(space.topics.map((t) => [t.id, t.name]));
   const query = memorySearch.trim().toLowerCase();
@@ -160,6 +186,9 @@ export function MemoriesView() {
     );
   });
 
+  const summaries = space.summaries ?? [];
+  const summaryTotal = space.summaryCount ?? summaries.length;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
@@ -171,16 +200,17 @@ export function MemoriesView() {
             variant="secondary"
             className="h-5 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
           >
-            L3 自动注入 · 点击可编辑
+            自动注入上下文 · 随时纠偏
           </Badge>
-          {(space.summaryCount ?? 0) > 0 && (
-            <Badge
-              variant="secondary"
-              className="h-5 gap-1 rounded-md bg-info/10 px-2 text-[11px] font-medium text-info-foreground"
+          {summaryTotal > 0 && (
+            <button
+              type="button"
+              onClick={() => setSummariesOpen(true)}
+              className="inline-flex h-5 items-center gap-1 rounded-md bg-info/10 px-2 text-[11px] font-medium text-info-foreground transition-colors hover:bg-info/15"
             >
               <ArchiveIcon className="size-3" />
-              <span>已归档 {space.summaryCount} 段摘要</span>
-            </Badge>
+              <span>查看 {summaryTotal} 段归档摘要</span>
+            </button>
           )}
         </div>
         <Button
@@ -228,8 +258,25 @@ export function MemoriesView() {
             )}
           </div>
 
+          {/* Unsaved new memory draft editor (cancelling writes nothing to DB) */}
+          {draftMemory && (
+            <MemoryEditorCard
+              isNew
+              mem={{
+                title: "",
+                content: "",
+                category: "rule",
+                topic: draftMemory.topicId ?? "all",
+                pinned: true,
+              }}
+              topics={space.topics}
+              onSave={upsertMemory}
+              onCancel={cancelDraftMemory}
+            />
+          )}
+
           <div className="flex flex-col gap-2.5">
-            {filtered.length === 0 ? (
+            {filtered.length === 0 && !draftMemory ? (
               <div className="py-10 text-center text-xs text-muted-foreground/75">
                 暂无匹配的空间记忆条目。对话中交代的关键决策会自动沉淀，也可点击右上角手动新增。
               </div>
@@ -301,6 +348,16 @@ export function MemoriesView() {
                         <Button
                           variant="ghost"
                           size="icon-xs"
+                          className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                          title="编辑记忆"
+                          aria-label={`编辑记忆 ${mem.title}`}
+                          onClick={() => setEditingMemoryId(mem.id)}
+                        >
+                          <PencilIcon className="size-3" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
                           className={cn(
                             "size-6 rounded-md",
                             mem.pinned
@@ -308,6 +365,7 @@ export function MemoriesView() {
                               : "text-muted-foreground",
                           )}
                           title={mem.pinned ? "取消置顶" : "置顶"}
+                          aria-label={mem.pinned ? "取消置顶" : "置顶"}
                           onClick={() => togglePinMemory(mem.id)}
                         >
                           <PinIcon className="size-3" />
@@ -315,11 +373,12 @@ export function MemoriesView() {
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                          title="删除"
-                          onClick={() => deleteMemory(mem.id)}
+                          className="size-6 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                          title="删除记忆"
+                          aria-label={`删除记忆 ${mem.title}`}
+                          onClick={() => setConfirmDeleteMem(mem)}
                         >
-                          <XIcon className="size-3" />
+                          <Trash2Icon className="size-3" />
                         </Button>
                       </span>
                     </div>
@@ -339,6 +398,77 @@ export function MemoriesView() {
           </div>
         </div>
       </div>
+
+      {/* L2 Rolling Summaries Drawer */}
+      <Sheet open={summariesOpen} onOpenChange={setSummariesOpen}>
+        <SheetContent
+          side="right"
+          className="w-full gap-0 bg-popover p-0 sm:max-w-[480px]"
+        >
+          <SheetHeader className="gap-1 px-5 py-4 shadow-[inset_0_-1px_0_var(--border)]">
+            <SheetTitle className="text-sm font-semibold">
+              已归档对话摘要（L2）
+            </SheetTitle>
+            <SheetDescription className="text-xs text-muted-foreground">
+              随着永续对话变长，系统会在后台自动把早期对话压缩为以下摘要并保留全文检索能力。
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+            {summaries.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">
+                暂无可预览的归档摘要详情。
+              </div>
+            ) : (
+              summaries.map((sum) => (
+                <div
+                  key={sum.id}
+                  className="flex flex-col gap-2 rounded-xl bg-surface p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <span>归档分段</span>
+                    <span>{summaryDateFormat.format(new Date(sum.createdAt))}</span>
+                  </div>
+                  <p className="select-text whitespace-pre-wrap text-[13px] leading-relaxed text-foreground">
+                    {sum.summaryText}
+                  </p>
+                  {sum.keyDecisions.length > 0 && (
+                    <div className="flex flex-col gap-1 border-t border-border pt-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        关键决策
+                      </span>
+                      <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                        {sum.keyDecisions.map((d, i) => (
+                          <li key={i} className="select-text">
+                            {d}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <ConfirmDialog
+        open={confirmDeleteMem !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteMem(null);
+        }}
+        title="删除这条空间记忆？"
+        description={
+          confirmDeleteMem
+            ? `删除「${confirmDeleteMem.title}」后，Lila 将不再在后续对话中自动引用它。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        onConfirm={() => {
+          if (confirmDeleteMem) deleteMemory(confirmDeleteMem.id);
+        }}
+      />
     </div>
   );
 }

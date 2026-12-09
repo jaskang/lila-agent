@@ -277,5 +277,61 @@ describe("Core M0 end-to-end flow", () => {
     if (failedEvent.type === "message.failed") {
       expect(failedEvent.code).toBe("MISSING_API_KEY");
     }
+
+    // Configure key and retry the failed assistant message in place
+    await client.command({
+      type: "model.provider.upsert",
+      id: "deepseek",
+      kind: "deepseek",
+      name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com",
+      apiKey: "sk-retry-test-key",
+    });
+
+    await client.command({
+      type: "message.retry",
+      spaceId: defaultSpace.id,
+      messageId: sendRes.assistantMessageId,
+    });
+
+    const retried = await client.waitForEvent(
+      (e) =>
+        e.type === "message.completed" &&
+        e.message.id === sendRes.assistantMessageId,
+    );
+    expect(retried.type).toBe("message.completed");
+    if (retried.type === "message.completed") {
+      expect(retried.message.content).toBe("你好，我是 Lila。");
+    }
+
+    // Update message topic
+    const topicRes = await client.command<{ topic: { id: string } }>({
+      type: "topic.upsert",
+      spaceId: defaultSpace.id,
+      name: "项目A",
+    });
+    const topicUpdated = await client.command<{ message: { topicId: string | null } }>({
+      type: "message.update_topic",
+      spaceId: defaultSpace.id,
+      messageId: sendRes.assistantMessageId,
+      topicId: topicRes.topic.id,
+    });
+    expect(topicUpdated.message.topicId).toBe(topicRes.topic.id);
+
+    // Space archive guard: cannot archive the only active space, can archive once another exists
+    await expect(
+      client.command({ type: "space.archive", spaceId: defaultSpace.id }),
+    ).rejects.toThrow("至少需要保留一个活跃空间");
+
+    const second = await client.command<{ space: { id: string } }>({
+      type: "space.create",
+      name: "临时攻坚",
+      templateId: "deep-tech",
+    });
+    const archived = await client.command<{ archived: boolean }>({
+      type: "space.archive",
+      spaceId: second.space.id,
+    });
+    expect(archived.archived).toBe(true);
   });
 });

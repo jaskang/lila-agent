@@ -197,6 +197,8 @@ export interface SpaceScope {
   scopeName: string;
   scopeType: string;
   enabled: boolean;
+  urgentKeywords?: string[];
+  urgentAuthors?: string[];
 }
 
 export interface SpaceArtifact {

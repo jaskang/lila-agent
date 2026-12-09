@@ -26,6 +26,7 @@ import { useWorkspaceStore } from "@/store/workspace-store";
 export function App() {
   const view = useWorkspaceStore((s) => s.view);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
+  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
   const isDesktop = window.lila !== undefined;
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const coreSynced = useWorkspaceStore((s) => s.coreSynced);
@@ -34,9 +35,49 @@ export function App() {
   const setCoreUrl = useWorkspaceStore((s) => s.setCoreUrl);
   const bootstrapFromCore = useWorkspaceStore((s) => s.bootstrapFromCore);
   const handleCoreEvent = useWorkspaceStore((s) => s.handleCoreEvent);
+  const syncSystemTheme = useWorkspaceStore((s) => s.syncSystemTheme);
+  const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
+  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
+  const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
+  const setView = useWorkspaceStore((s) => s.setView);
+  const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [syncFailed, setSyncFailed] = useState(false);
   const workspaceReady = !isDesktop || (coreStatus === "connected" && coreSynced);
+
+  // Follow OS prefers-color-scheme when themeMode === "system"
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    syncSystemTheme(media.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      syncSystemTheme(event.matches);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [syncSystemTheme]);
+
+  // Jump to relevant space/card when user clicks a native desktop notification
+  useEffect(() => {
+    if (!window.lila?.onNotificationClick) return;
+    return window.lila.onNotificationClick((payload) => {
+      if (payload.spaceId) {
+        setActiveSpace(payload.spaceId);
+      }
+      if (payload.view === "feed" || payload.view === "chat") {
+        setView(payload.view);
+      }
+      if (payload.targetElementId) {
+        setActiveTopic("all");
+        window.setTimeout(() => {
+          document
+            .getElementById(payload.targetElementId!)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 120);
+      }
+    });
+  }, [setActiveSpace, setActiveTopic, setView]);
 
   // Sync with local Electron Core daemon when running inside Electron
   useEffect(() => {
@@ -86,18 +127,52 @@ export function App() {
     };
   }, [bootstrapFromCore, connectionAttempt, handleCoreEvent, setCoreStatus, setCoreUrl]);
 
-  // Global ⌘K shortcut
+  // Global desktop shortcuts: ⌘K search, ⌘, settings, ⌘B left rail, ⌘1~9 spaces, Esc abort
   useEffect(() => {
     if (!workspaceReady) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (e.isComposing) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setActiveDialog("cmd");
+        return;
+      }
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        openAppSettings();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleLeft();
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const index = Number(e.key) - 1;
+        const target = useWorkspaceStore.getState().spaces[index];
+        if (target) {
+          e.preventDefault();
+          setActiveSpace(target.id);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        const state = useWorkspaceStore.getState();
+        if (state.activeDialog || state.sheetOpen) return;
+        const activeSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
+        const isStreaming = activeSpace?.messages.some(
+          (m) => m.kind === "lead" && m.streaming,
+        );
+        if (isStreaming) {
+          e.preventDefault();
+          abortStreaming();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setActiveDialog, workspaceReady]);
+  }, [abortStreaming, openAppSettings, setActiveDialog, setActiveSpace, toggleLeft, workspaceReady]);
 
   const isSubview = view !== "chat";
 
@@ -153,6 +228,7 @@ export function App() {
         className={cn(
           "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
           leftClosed && "left-closed",
+          rightClosed && "right-closed",
           isSubview && "subview",
         )}
       >

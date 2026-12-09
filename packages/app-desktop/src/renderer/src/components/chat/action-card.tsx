@@ -1,19 +1,27 @@
-import { ChevronRightIcon, FileDiffIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronRightIcon, FileDiffIcon, HelpCircleIcon, TerminalIcon } from "lucide-react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import type { PendingItem, Tone } from "@/store/workspace-store";
 
 interface ActionCardProps {
   item: PendingItem;
+  submitting?: boolean;
   onDraftChange: (draft: string) => void;
   onPrTitleChange: (title: string) => void;
   onOpenDiff: () => void;
-  onResolve: (decision: "approved" | "rejected") => void;
+  onResolve: (
+    decision: "approved" | "rejected" | "answered",
+    extra?: { answer?: string; note?: string },
+  ) => void;
 }
 
 export function ActionCard({
   item,
+  submitting = false,
   onDraftChange,
   onPrTitleChange,
   onOpenDiff,
@@ -22,6 +30,19 @@ export function ActionCard({
   const resolved = item.status !== "pending";
   const isPr = item.kind === "pr";
   const isCommand = item.kind === "command";
+  const isQuestion = item.kind === "question";
+
+  const [commandNote, setCommandNote] = useState("");
+  const [answerText, setAnswerText] = useState("");
+  const draftRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = draftRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(240, Math.max(60, el.scrollHeight))}px`;
+  }, [item.draft]);
+
   const dotTone: Tone =
     item.status === "approved"
       ? "success"
@@ -34,10 +55,16 @@ export function ActionCard({
         ? "已创建 PR"
         : isCommand
           ? "已批准执行"
-          : "已发送"
+          : isQuestion
+            ? "已回复"
+            : "已发送"
       : item.status === "rejected"
         ? "已驳回"
-        : "待确认";
+        : isQuestion
+          ? "待回答"
+          : "待确认";
+
+  const disabled = resolved || submitting;
 
   return (
     <div
@@ -54,12 +81,20 @@ export function ActionCard({
             title={item.channel}
             className={cn(
               "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md",
-              item.icon === "whatsapp"
-                ? "bg-success/10 text-success-foreground"
-                : "bg-background text-foreground ring-1 ring-border",
+              isQuestion
+                ? "bg-info/10 text-info-foreground"
+                : item.icon === "whatsapp"
+                  ? "bg-success/10 text-success-foreground"
+                  : "bg-background text-foreground ring-1 ring-border",
             )}
           >
-            <ChannelGlyph icon={item.icon} />
+            {isQuestion ? (
+              <HelpCircleIcon className="size-3.5" />
+            ) : isCommand ? (
+              <TerminalIcon className="size-3.5" />
+            ) : (
+              <ChannelGlyph icon={item.icon} />
+            )}
           </span>
           <span className="text-[13px] font-semibold tracking-tight text-foreground">
             {item.title}
@@ -74,8 +109,8 @@ export function ActionCard({
         </div>
 
         <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-          <StatusDot tone={dotTone} />
-          <span>{statusLabel}</span>
+          <StatusDot tone={dotTone} pulse={!resolved && !submitting} />
+          <span>{submitting ? "处理中…" : statusLabel}</span>
         </span>
       </div>
 
@@ -87,16 +122,17 @@ export function ActionCard({
               <input
                 type="text"
                 value={item.prTitle ?? ""}
-                disabled={resolved}
+                disabled={disabled}
                 onChange={(e) => onPrTitleChange(e.target.value)}
                 aria-label="Pull Request 标题"
                 className="w-full border-0 bg-transparent text-[13.5px] font-semibold tracking-tight text-foreground outline-none disabled:opacity-75"
               />
             </div>
             <textarea
-              rows={1}
+              ref={draftRef}
+              rows={2}
               value={item.draft}
-              disabled={resolved}
+              disabled={disabled}
               onChange={(e) => onDraftChange(e.target.value)}
               aria-label="Pull Request 说明"
               className="block w-full resize-none border-0 bg-transparent px-3.5 pt-0.5 pb-2.5 text-[12.5px] leading-relaxed text-muted-foreground outline-none disabled:opacity-75"
@@ -131,14 +167,75 @@ export function ActionCard({
               </button>
             )}
           </>
+        ) : isCommand ? (
+          <div className="flex flex-col gap-2 px-3.5 py-3">
+            {item.draft && (
+              <p className="select-text text-[13px] leading-relaxed text-foreground">
+                {item.draft}
+              </p>
+            )}
+            {item.command && (
+              <pre className="select-text overflow-x-auto rounded-md bg-surface px-3 py-2 font-mono text-xs leading-relaxed text-foreground ring-1 ring-border">
+                <code>$ {item.command}</code>
+              </pre>
+            )}
+            {!resolved && (
+              <Input
+                value={commandNote}
+                disabled={disabled}
+                onChange={(e) => setCommandNote(e.target.value)}
+                placeholder="可选：补充批准条件或驳回原因…"
+                className="h-7 rounded-md bg-surface text-xs"
+              />
+            )}
+          </div>
+        ) : isQuestion ? (
+          <div className="flex flex-col gap-2.5 px-3.5 py-3">
+            <p className="select-text whitespace-pre-wrap text-[13.5px] leading-relaxed text-foreground">
+              {item.draft}
+            </p>
+            {!resolved && item.options && item.options.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {item.options.map((opt) => (
+                  <Button
+                    key={opt}
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={disabled}
+                    className="h-7 rounded-lg px-2.5 text-xs"
+                    onClick={() => onResolve("answered", { answer: opt })}
+                  >
+                    {opt}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {!resolved && (
+              <Input
+                value={answerText}
+                disabled={disabled}
+                onChange={(e) => setAnswerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && answerText.trim()) {
+                    e.preventDefault();
+                    onResolve("answered", { answer: answerText.trim() });
+                  }
+                }}
+                placeholder="输入你的回复或拍板结论…"
+                className="h-8 rounded-md bg-surface text-xs"
+              />
+            )}
+          </div>
         ) : (
           <textarea
+            ref={draftRef}
             rows={2}
             value={item.draft}
-            disabled={resolved}
+            disabled={disabled}
             onChange={(e) => onDraftChange(e.target.value)}
             aria-label="消息草稿"
-            className="block w-full resize-none border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-[1.65] text-foreground outline-none disabled:opacity-75"
+            className="block w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-[1.65] text-foreground outline-none disabled:opacity-75"
           />
         )}
       </div>
@@ -150,21 +247,63 @@ export function ActionCard({
             {item.warning}
           </span>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="xs"
-              className="h-[26px] px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => onResolve("rejected")}
-            >
-              驳回
-            </Button>
-            <Button
-              size="xs"
-              className="h-[26px] rounded-lg px-2.5 text-xs font-medium"
-              onClick={() => onResolve("approved")}
-            >
-              {isPr ? "推送并创建 PR" : isCommand ? "确认执行" : "确认发送"}
-            </Button>
+            {isQuestion ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={disabled}
+                  className="h-[26px] px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => onResolve("rejected")}
+                >
+                  忽略
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={disabled || !answerText.trim()}
+                  className="h-[26px] gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+                  onClick={() =>
+                    onResolve("answered", { answer: answerText.trim() })
+                  }
+                >
+                  {submitting && <Spinner className="size-3" />}
+                  <span>提交回复</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={disabled}
+                  className="h-[26px] px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() =>
+                    onResolve(
+                      "rejected",
+                      commandNote.trim() ? { note: commandNote.trim() } : undefined,
+                    )
+                  }
+                >
+                  驳回
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={disabled}
+                  className="h-[26px] gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+                  onClick={() =>
+                    onResolve(
+                      "approved",
+                      commandNote.trim() ? { note: commandNote.trim() } : undefined,
+                    )
+                  }
+                >
+                  {submitting && <Spinner className="size-3" />}
+                  <span>
+                    {isPr ? "推送并创建 PR" : isCommand ? "确认执行" : "确认发送"}
+                  </span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       )}

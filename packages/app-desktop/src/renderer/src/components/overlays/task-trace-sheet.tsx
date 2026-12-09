@@ -23,8 +23,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { TASK_STATUS_META } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/store/workspace-store";
+import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 const DEMO_DIFF_LINES: {
   variant?: "added" | "removed";
@@ -60,6 +61,7 @@ function parseDiffLines(
 }
 
 export function TaskTraceSheet() {
+  const space = useActiveSpace();
   const open = useWorkspaceStore((s) => s.sheetOpen);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const demoSteps = useWorkspaceStore((s) => s.drawerSteps);
@@ -73,8 +75,16 @@ export function TaskTraceSheet() {
 
   const isLiveTask = coreStatus === "connected" && activeTaskDetail !== null;
   const task = activeTaskDetail?.task ?? null;
+  const taskBot = task
+    ? space.bots.find((b) => b.id === task.botId)
+    : space.bots.find((b) => b.roleKey === "engineer");
+
+  const statusMeta = task
+    ? (TASK_STATUS_META[task.status] ?? { label: task.status, tone: "muted" as const })
+    : null;
 
   const isRunning =
+    !isLiveTask ||
     task?.status === "running" ||
     task?.status === "queued" ||
     task?.status === "waiting_user";
@@ -131,25 +141,37 @@ export function TaskTraceSheet() {
           <div className="flex items-center gap-2 pr-8">
             <Avatar size="sm" className="size-[22px]">
               <AvatarFallback className="bg-muted text-[11px] font-semibold text-foreground">
-                工
+                {taskBot?.avatar ?? "工"}
               </AvatarFallback>
             </Avatar>
             <SheetTitle className="truncate text-sm font-semibold">
               {task ? task.title : "修复商城登录态刷新超时 Bug"}
             </SheetTitle>
-            {task && (
+            {statusMeta && (
               <Badge
                 variant="secondary"
-                className="h-5 shrink-0 rounded-md bg-muted px-2 text-[11px] font-medium text-muted-foreground"
+                className={cn(
+                  "h-5 shrink-0 gap-1 rounded-md px-2 text-[11px] font-medium",
+                  statusMeta.tone === "success"
+                    ? "bg-success/10 text-success-foreground"
+                    : statusMeta.tone === "warning"
+                      ? "bg-warning/15 text-warning-foreground"
+                      : statusMeta.tone === "destructive"
+                        ? "bg-destructive/10 text-destructive-foreground"
+                        : statusMeta.tone === "info"
+                          ? "bg-info/10 text-info-foreground"
+                          : "bg-muted text-muted-foreground",
+                )}
               >
-                {task.status}
+                <StatusDot tone={statusMeta.tone} />
+                <span>{statusMeta.label}</span>
               </Badge>
             )}
           </div>
           <div className="flex items-center justify-between gap-2">
             <SheetDescription className="select-text truncate text-xs text-muted-foreground">
               {task
-                ? task.progressText || "后台隔离上下文执行轨迹"
+                ? `${taskBot?.name ?? "成员"} · ${task.progressText || "后台隔离上下文执行轨迹"}`
                 : "工程师 · ~/code/commerce-app"}
             </SheetDescription>
             {isLiveTask && (
@@ -230,7 +252,7 @@ export function TaskTraceSheet() {
           )}
 
           {task?.errorText && (
-            <div className="rounded-xl bg-destructive/10 p-3.5 text-xs text-destructive-foreground">
+            <div className="select-text rounded-xl bg-destructive/10 p-3.5 text-xs text-destructive-foreground">
               {task.errorText}
             </div>
           )}
@@ -276,27 +298,46 @@ export function TaskTraceSheet() {
           )}
         </div>
 
-        <SheetFooter className="flex-row items-center gap-2 bg-surface px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
-          <Input
-            value={steerText}
-            onChange={(e) => setSteerText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submitSteer();
-              }
-            }}
-            placeholder="给运行中的任务补充要求（Steer）…"
-            className="h-8 flex-1 rounded-lg bg-background text-[13px]"
-          />
-          <Button
-            size="sm"
-            className="h-8 rounded-lg px-3 text-xs"
-            onClick={submitSteer}
-          >
-            发送
-          </Button>
-        </SheetFooter>
+        {isRunning ? (
+          <SheetFooter className="flex-row items-center gap-2 bg-surface px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
+            <Input
+              value={steerText}
+              onChange={(e) => setSteerText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitSteer();
+                }
+              }}
+              placeholder="给运行中的任务补充要求…"
+              className="h-8 flex-1 rounded-lg bg-background text-[13px]"
+            />
+            <Button
+              size="sm"
+              disabled={!steerText.trim()}
+              className="h-8 rounded-lg px-3 text-xs"
+              onClick={submitSteer}
+            >
+              发送
+            </Button>
+          </SheetFooter>
+        ) : (
+          <SheetFooter className="flex-row items-center justify-between gap-2 bg-surface px-4 py-3 text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)]">
+            <span>
+              任务状态：{statusMeta?.label ?? "已结束"}
+            </span>
+            {canResume && (
+              <Button
+                size="xs"
+                className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+                onClick={resumeActiveTask}
+              >
+                <PlayIcon className="size-3" />
+                <span>恢复继续执行</span>
+              </Button>
+            )}
+          </SheetFooter>
+        )}
       </SheetContent>
     </Sheet>
   );

@@ -90,6 +90,11 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("space.archive"),
+    spaceId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("space.open"),
     spaceId: z.string().min(1),
   }),
@@ -138,6 +143,25 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     spaceId: z.string().min(1),
     topicId: z.string().nullable().optional(),
     content: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("message.abort"),
+    spaceId: z.string().min(1),
+    messageId: z.string().min(1).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("message.retry"),
+    spaceId: z.string().min(1),
+    messageId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("message.update_topic"),
+    spaceId: z.string().min(1),
+    messageId: z.string().min(1),
+    topicId: z.string().nullable(),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -245,6 +269,15 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     scopeExternalId: z.string().min(1),
     scopeName: z.string().min(1).max(200),
     scopeType: z.string().min(1).max(60),
+    topicId: z.string().nullable().optional(),
+    urgentKeywords: z.array(z.string()).optional(),
+    urgentAuthors: z.array(z.string()).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("space.scope.update"),
+    spaceId: z.string().min(1),
+    scopeId: z.string().min(1),
     topicId: z.string().nullable().optional(),
     urgentKeywords: z.array(z.string()).optional(),
     urgentAuthors: z.array(z.string()).optional(),
@@ -370,7 +403,18 @@ export type ServerEvent =
     }
   | {
       kind: "event";
+      type: "space.archived";
+      spaceId: string;
+    }
+  | {
+      kind: "event";
       type: "message.created";
+      spaceId: string;
+      message: SpaceMessage;
+    }
+  | {
+      kind: "event";
+      type: "message.updated";
       spaceId: string;
       message: SpaceMessage;
     }
@@ -567,6 +611,7 @@ export type ModelProviderTestCommandResult = ModelProviderTestResult;
 export interface SpaceHistorySearchResult {
   messages: SpaceMessage[];
   memories: SpaceMemory[];
+  events?: ExternalEventRecord[];
 }
 
 export interface TaskInspectResult {

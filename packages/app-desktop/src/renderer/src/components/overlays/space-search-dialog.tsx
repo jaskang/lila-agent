@@ -1,11 +1,18 @@
-import type { SpaceHistorySearchResult, SpaceMessage } from "@lila/protocol";
+import type {
+  ExternalEventRecord,
+  SpaceHistorySearchResult,
+  SpaceMessage,
+} from "@lila/protocol";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
   LayersIcon,
+  LayoutGridIcon,
   MessageSquareIcon,
   MoonIcon,
   PlugIcon,
+  QuoteIcon,
+  RssIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
@@ -35,13 +42,16 @@ const timestamp = new Intl.DateTimeFormat("zh-CN", {
 
 export function SpaceSearchDialog({ open }: { open: boolean }) {
   const space = useActiveSpace();
+  const spaces = useWorkspaceStore((s) => s.spaces);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const searchTrigger = useWorkspaceStore((s) => s.searchTrigger);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
+  const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setView = useWorkspaceStore((s) => s.setView);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
+  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const setDark = useWorkspaceStore((s) => s.setDark);
   const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
 
@@ -72,12 +82,25 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   const currentResponse = response?.query === query ? response : null;
   const memories = currentResponse?.result?.memories ?? [];
   const messages = currentResponse?.result?.messages ?? [];
+  const events: ExternalEventRecord[] = currentResponse?.result?.events ?? [];
   const close = () => setActiveDialog(null);
   const taskId =
     space.bots.find((bot) => bot.taskId)?.taskId ??
     space.artifacts.find((artifact) => artifact.taskId)?.taskId;
+
+  const otherSpaces = spaces
+    .filter((sp) => sp.id !== space.id)
+    .filter((sp) =>
+      !query ||
+      query
+        .toLowerCase()
+        .split(/\s+/)
+        .every((word) => `切换空间 ${sp.name}`.toLowerCase().includes(word)),
+    );
+
   const commands = [
     { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
+    { label: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
     { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
     { label: "应用设置 · 模型与 API Key", icon: LayersIcon, run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
@@ -95,12 +118,16 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   const status =
     query &&
     (coreStatus !== "connected"
-      ? "连接 Core 后可搜索空间历史"
+      ? "连接 Core 后可搜索空间历史与外部动态"
       : !currentResponse
         ? "正在搜索…"
         : !currentResponse.result
           ? "暂时无法搜索空间历史，请稍后再试"
-          : !memories.length && !messages.length && !commands.length
+          : !memories.length &&
+              !messages.length &&
+              !events.length &&
+              !commands.length &&
+              !otherSpaces.length
             ? "未找到匹配结果"
             : "");
   const sender =
@@ -124,7 +151,11 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
         }
       }}
       title={message ? "历史消息" : "搜索与命令"}
-      description={message ? "历史消息的原文" : `搜索「${space.name}」的对话、记忆和可用命令`}
+      description={
+        message
+          ? "历史消息的原文"
+          : `搜索「${space.name}」的对话、记忆、外部动态，或切换空间`
+      }
     >
       {message ? (
         <div className="flex max-h-[55vh] min-w-0 flex-col">
@@ -133,7 +164,24 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
               <ArrowLeftIcon data-icon="inline-start" />
               返回搜索
             </Button>
-            {message.archivedInSummaryId && <Badge variant="secondary">已归档</Badge>}
+            <div className="flex items-center gap-1.5">
+              {message.archivedInSummaryId && <Badge variant="secondary">已归档</Badge>}
+              <Button
+                variant="secondary"
+                size="xs"
+                className="h-7 gap-1 rounded-md px-2.5 text-xs"
+                onClick={() => {
+                  const snippet = message.content.trim().slice(0, 140).replace(/\n+/g, " ");
+                  close();
+                  fillComposer(
+                    `针对这条历史消息：「${snippet}${message.content.trim().length > 140 ? "…" : ""}」\n`,
+                  );
+                }}
+              >
+                <QuoteIcon className="size-3" />
+                <span>引用追问</span>
+              </Button>
+            </div>
           </div>
           <div className="min-h-0 overflow-auto px-4 py-3">
             <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium">
@@ -163,7 +211,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
               if (value.trim() !== query) setResponse(null);
               setInput(value);
             }}
-            placeholder={`搜索「${space.name}」的对话、记忆或命令…`}
+            placeholder={`搜索「${space.name}」对话、记忆、外部动态，或切空间…`}
           />
           <CommandList label="搜索结果">
             {status && (
@@ -204,6 +252,47 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     <span className="max-w-1/2 truncate text-xs text-muted-foreground">
                       {item.content}
                     </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {events.length > 0 && (
+              <CommandGroup heading="外部动态">
+                {events.map((ev) => (
+                  <CommandItem
+                    key={ev.id}
+                    value={`event-${ev.id}`}
+                    onSelect={() => {
+                      close();
+                      fillComposer(
+                        `帮我跟进这条 ${ev.connectorId} 动态：「${ev.title ?? ev.body.slice(0, 40)}」`,
+                      );
+                    }}
+                  >
+                    <RssIcon />
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {ev.title ?? ev.body}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {ev.author}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {otherSpaces.length > 0 && (
+              <CommandGroup heading="切换空间">
+                {otherSpaces.map((sp) => (
+                  <CommandItem
+                    key={sp.id}
+                    value={`space-${sp.id}`}
+                    onSelect={() => {
+                      close();
+                      setActiveSpace(sp.id);
+                    }}
+                  >
+                    <LayoutGridIcon />
+                    <span>切换到「{sp.name}」空间</span>
                   </CommandItem>
                 ))}
               </CommandGroup>

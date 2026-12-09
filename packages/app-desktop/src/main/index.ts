@@ -5,8 +5,12 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
+  nativeImage,
   nativeTheme,
+  Notification,
   shell,
+  Tray,
 } from "electron";
 import { ensureCoreRunning } from "./core-daemon";
 
@@ -17,7 +21,72 @@ if (devProfile) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let isQuitting = false;
+let currentBadgeCount = 0;
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createMainWindow();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const statusLabel =
+    currentBadgeCount > 0
+      ? `Core 运行中 · ${currentBadgeCount} 项待我拍板`
+      : "Core 运行中 · 暂无待拍板";
+  tray.setToolTip(
+    currentBadgeCount > 0 ? `Lila（${currentBadgeCount} 项待拍板）` : "Lila",
+  );
+  if (process.platform === "darwin") {
+    tray.setTitle(currentBadgeCount > 0 ? ` ${currentBadgeCount}` : "");
+  }
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: statusLabel, enabled: false },
+      { type: "separator" },
+      { label: "打开 Lila", click: () => showMainWindow() },
+      { type: "separator" },
+      {
+        label: "退出 Lila",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function createTray(): void {
+  try {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">' +
+      '<rect x="2" y="2" width="12" height="12" rx="3.5" fill="none" stroke="black" stroke-width="1.6"/>' +
+      '<path d="M6.2 5v5.6h3.8" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      "</svg>";
+    const icon = nativeImage.createFromDataURL(
+      `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+    );
+    if (process.platform === "darwin") {
+      icon.setTemplateImage(true);
+    }
+    tray = new Tray(icon);
+    tray.on("click", () => {
+      if (process.platform !== "darwin") {
+        showMainWindow();
+      }
+    });
+    updateTrayMenu();
+  } catch {
+    tray = null;
+  }
+}
 
 function createMainWindow(): BrowserWindow {
   const isMac = process.platform === "darwin";
@@ -86,7 +155,7 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(() => {
-    nativeTheme.themeSource = "light";
+    nativeTheme.themeSource = "system";
     // Warm up / reuse detached persistent Core daemon on app start
     void ensureCoreRunning().catch(() => {});
 
@@ -108,9 +177,59 @@ if (!gotSingleInstanceLock) {
       return result.filePaths[0] ?? null;
     });
     ipcMain.on("theme:set-source", (_event, theme: unknown) => {
-      if (theme === "light" || theme === "dark") {
+      if (theme === "system" || theme === "light" || theme === "dark") {
         nativeTheme.themeSource = theme;
       }
+    });
+    ipcMain.on("app:set-badge", (_event, rawCount: unknown) => {
+      const count =
+        typeof rawCount === "number" && Number.isFinite(rawCount)
+          ? Math.max(0, Math.floor(rawCount))
+          : 0;
+      currentBadgeCount = count;
+      if (process.platform === "darwin") {
+        app.dock?.setBadge(count > 0 ? String(count) : "");
+      } else {
+        app.setBadgeCount(count);
+      }
+      updateTrayMenu();
+    });
+    ipcMain.on("notify:show", (_event, rawPayload: unknown) => {
+      if (!Notification.isSupported() || !rawPayload || typeof rawPayload !== "object") {
+        return;
+      }
+      const payload = rawPayload as {
+        title?: unknown;
+        body?: unknown;
+        spaceId?: unknown;
+        targetElementId?: unknown;
+        view?: unknown;
+        force?: unknown;
+      };
+      const title = typeof payload.title === "string" ? payload.title.trim() : "";
+      const body = typeof payload.body === "string" ? payload.body.trim() : "";
+      if (!title) return;
+
+      const isFocused = Boolean(
+        mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused(),
+      );
+      if (isFocused && payload.force !== true) {
+        return;
+      }
+
+      const notification = new Notification({ title, body });
+      notification.on("click", () => {
+        showMainWindow();
+        mainWindow?.webContents.send("notify:clicked", {
+          spaceId: typeof payload.spaceId === "string" ? payload.spaceId : undefined,
+          targetElementId:
+            typeof payload.targetElementId === "string"
+              ? payload.targetElementId
+              : undefined,
+          view: typeof payload.view === "string" ? payload.view : undefined,
+        });
+      });
+      notification.show();
     });
     ipcMain.handle("shell:open-external", async (_event, url: unknown) => {
       if (
@@ -123,6 +242,7 @@ if (!gotSingleInstanceLock) {
       return false;
     });
     mainWindow = createMainWindow();
+    createTray();
 
     app.on("activate", () => {
       if (!mainWindow || mainWindow.isDestroyed()) {

@@ -1,9 +1,12 @@
 import {
   LayoutGridIcon,
+  MonitorIcon,
   MoonIcon,
   PanelLeftIcon,
+  PanelRightIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   SunIcon,
   UserIcon,
 } from "lucide-react";
@@ -18,16 +21,33 @@ export function TopTitlebar() {
   const activeSpaceId = useWorkspaceStore((s) => s.activeSpaceId);
   const view = useWorkspaceStore((s) => s.view);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
+  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const themeMode = useWorkspaceStore((s) => s.themeMode);
   const dark = useWorkspaceStore((s) => s.dark);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
-  const setDark = useWorkspaceStore((s) => s.setDark);
+  const toggleRight = useWorkspaceStore((s) => s.toggleRight);
+  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
+  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
 
   const isElectronMac =
     typeof navigator !== "undefined" &&
     navigator.userAgent.includes("Electron") &&
     navigator.userAgent.includes("Mac");
+
+  const cycleTheme = () => {
+    const next =
+      themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
+    setThemeMode(next);
+  };
+
+  const themeTooltip =
+    themeMode === "system"
+      ? `外观：跟随系统（当前${dark ? "深色" : "浅色"}）`
+      : themeMode === "dark"
+        ? "外观：深色（点击切回跟随系统）"
+        : "外观：浅色（点击切至深色）";
 
   return (
     <header className="app-drag flex h-[42px] shrink-0 items-center gap-1.5 pr-3 pl-1.5 select-none">
@@ -58,7 +78,7 @@ export function TopTitlebar() {
           >
             <PanelLeftIcon className="size-3.5" />
           </TooltipTrigger>
-          <TooltipContent side="bottom">展开 / 收起左侧栏</TooltipContent>
+          <TooltipContent side="bottom">展开 / 收起左侧栏 (⌘B)</TooltipContent>
         </Tooltip>
       </div>
 
@@ -115,7 +135,7 @@ export function TopTitlebar() {
         </Tooltip>
       </div>
 
-      {/* Right actions */}
+      {/* Right global actions */}
       <div className="app-no-drag flex items-center gap-1">
         <Tooltip>
           <TooltipTrigger
@@ -134,6 +154,29 @@ export function TopTitlebar() {
           <TooltipContent side="bottom">搜索与命令 (⌘K)</TooltipContent>
         </Tooltip>
 
+        {view === "chat" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className={cn(
+                    "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    !rightClosed && "text-foreground",
+                  )}
+                  onClick={toggleRight}
+                  aria-expanded={!rightClosed}
+                  aria-label={rightClosed ? "展开右侧状态栏" : "收起右侧状态栏"}
+                />
+              }
+            >
+              <PanelRightIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">展开 / 收起右侧栏</TooltipContent>
+          </Tooltip>
+        )}
+
         <Tooltip>
           <TooltipTrigger
             render={
@@ -141,14 +184,42 @@ export function TopTitlebar() {
                 variant="ghost"
                 size="icon-sm"
                 className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                onClick={() => setDark()}
-                aria-label="切换浅色或深色主题"
+                onClick={cycleTheme}
+                aria-label="切换浅色、深色或跟随系统"
               />
             }
           >
-            {dark ? <SunIcon className="size-3.5" /> : <MoonIcon className="size-3.5" />}
+            {themeMode === "system" ? (
+              <MonitorIcon className="size-3.5" />
+            ) : dark ? (
+              <SunIcon className="size-3.5" />
+            ) : (
+              <MoonIcon className="size-3.5" />
+            )}
           </TooltipTrigger>
-          <TooltipContent side="bottom">切换浅色 / 深色</TooltipContent>
+          <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className={cn(
+                  "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                  view === "app-settings" &&
+                    "bg-card text-card-foreground shadow-2xs ring-1 ring-border",
+                )}
+                onClick={() => openAppSettings()}
+                aria-label="应用设置"
+                aria-current={view === "app-settings" ? "page" : undefined}
+              />
+            }
+          >
+            <SettingsIcon className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">应用设置 (⌘,)</TooltipContent>
         </Tooltip>
       </div>
     </header>

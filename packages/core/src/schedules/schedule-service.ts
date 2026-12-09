@@ -97,6 +97,17 @@ export class ScheduleService {
     this.jobs.clear();
   }
 
+  validateCronExpr(cronExpr: string, timezone = "Asia/Shanghai"): void {
+    try {
+      const testJob = new Cron(cronExpr, { timezone, paused: true });
+      testJob.stop();
+    } catch (err) {
+      throw new Error(
+        `定时表达式格式无效（${cronExpr}）：${err instanceof Error ? err.message : "请使用标准 5 位 Cron，如 30 9 * * 1-5"}`,
+      );
+    }
+  }
+
   syncScheduleTimer(schedule: SpaceScheduleRecord): void {
     this.removeJob(schedule.id);
     if (this.enableCronTimers && schedule.enabled) {
@@ -183,6 +194,7 @@ export class ScheduleService {
             sections,
           );
 
+    const nonUrgentCount = undigested.filter((ev) => !ev.isUrgent).length;
     const leadBot = this.spaces.ensureLeadBot(spaceId);
     const message = this.spaces.appendMessage({
       spaceId,
@@ -196,7 +208,8 @@ export class ScheduleService {
         scheduleId: schedule?.id ?? null,
         sources,
         sections,
-        archivedCount: undigested.length,
+        archivedCount: nonUrgentCount,
+        totalCount: undigested.length,
       },
     });
 
