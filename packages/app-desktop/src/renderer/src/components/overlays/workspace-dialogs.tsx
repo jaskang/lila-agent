@@ -1,3 +1,4 @@
+import type { BotExecutorKind } from "@lila/protocol";
 import { ArrowLeftIcon, CheckIcon } from "lucide-react";
 import { useState } from "react";
 import { AppSettingsDialog } from "@/components/overlays/app-settings-dialog";
@@ -16,6 +17,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { EXECUTOR_DISPLAY_NAMES } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -75,12 +81,17 @@ export function WorkspaceDialogs() {
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setView = useWorkspaceStore((s) => s.setView);
   const addBot = useWorkspaceStore((s) => s.addBot);
+  const executorStatuses = useWorkspaceStore((s) => s.executorStatuses);
   const createSpace = useWorkspaceStore((s) => s.createSpace);
   const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
   const [customSpaceName, setCustomSpaceName] = useState("");
   const [selectedPreset, setSelectedPreset] = useState<BotPreset | null>(null);
   const [customBotName, setCustomBotName] = useState("");
+  const [selectedExecutor, setSelectedExecutor] =
+    useState<BotExecutorKind>("builtin");
+
+  const agyStatus = executorStatuses.find((st) => st.kind === "agy_acp");
 
   const close = () => {
     setActiveDialog(null);
@@ -97,6 +108,7 @@ export function WorkspaceDialogs() {
     const trimmed = customBotName.trim() || selectedPreset.name;
     addBot({
       ...selectedPreset,
+      executorKind: selectedExecutor,
       name: trimmed,
       avatar: trimmed.slice(0, 1) || selectedPreset.avatar,
     });
@@ -170,6 +182,42 @@ export function WorkspaceDialogs() {
                 />
               </div>
 
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="new-bot-executor" className="text-xs">
+                  执行引擎
+                </Label>
+                <NativeSelect
+                  id="new-bot-executor"
+                  value={selectedExecutor}
+                  onChange={(e) =>
+                    setSelectedExecutor(e.target.value as BotExecutorKind)
+                  }
+                  className="w-full bg-background text-sm"
+                >
+                  <NativeSelectOption value="builtin">
+                    {EXECUTOR_DISPLAY_NAMES.builtin.label}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="agy_acp">
+                    {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
+                    {agyStatus?.available ? " · 已就绪" : ""}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="pi_coding">
+                    {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="codex_app_server">
+                    {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
+                  </NativeSelectOption>
+                </NativeSelect>
+                {selectedExecutor === "agy_acp" && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {agyStatus && !agyStatus.available
+                      ? agyStatus.reason ||
+                        "未检测到已登录的本机 agy CLI，请在终端执行 agy acp --login。"
+                      : "将复用本机 Antigravity CLI 沙箱执行，并自动挂载当前空间的只读记忆与动态查询能力。"}
+                  </p>
+                )}
+              </div>
+
               <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
                 <Button
                   type="button"
@@ -203,6 +251,7 @@ export function WorkspaceDialogs() {
                     type="button"
                     onClick={() => {
                       setSelectedPreset(tpl);
+                      setSelectedExecutor(tpl.executorKind);
                       setCustomBotName(
                         alreadyAdded ? `${tpl.name} 2` : tpl.name,
                       );

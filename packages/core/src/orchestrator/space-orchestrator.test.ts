@@ -1,14 +1,18 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createDefaultConnectorRegistry } from "@lila/plugins";
 import type { ServerEvent } from "@lila/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { classifyShellCommand } from "../coding/command-guard.js";
-import type { CodingExecutor } from "../coding/executor.js";
+import type { CodingExecutor, CodingTaskBrief } from "../coding/executor.js";
 import { CodingExecutorRegistry } from "../coding/registry.js";
+import { SpaceReadOnlyMcpServer } from "../coding/space-readonly-mcp.js";
 import { ModelGateway } from "../model/gateway.js";
+import { PluginHost } from "../plugins/plugin-host.js";
 import { InMemorySecretStore } from "../secrets/secret-store.js";
 import { openCoreDatabase } from "../storage/db.js";
+import { PluginRepository } from "../storage/plugins.js";
 import { SpaceRepository } from "../storage/spaces.js";
 import { TaskRepository } from "../storage/tasks.js";
 import { SpaceOrchestrator } from "./space-orchestrator.js";
@@ -172,5 +176,174 @@ describe("M2 SpaceOrchestrator, command guard, and multi-backend CodingExecutor"
     }
     await orchestrator.waitForAllTasks();
     expect(observedResumeSession).toBe("acp-sess-1001");
+  });
+
+  it("allows any worker bot to use agy_acp without local repo via scratch workspace and scoped read-only MCP", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lila-agy-mcp-"));
+    const db = openCoreDatabase(join(dir, "lila-v2.db"));
+    const spaces = new SpaceRepository(db);
+    const tasks = new TaskRepository(db);
+    const plugins = new PluginRepository(db);
+    const secrets = new InMemorySecretStore();
+    const gateway = new ModelGateway(secrets);
+    const connectors = createDefaultConnectorRegistry();
+    const pluginHost = new PluginHost({
+      connectors,
+      plugins,
+      spaces,
+      tasks,
+      secrets,
+      emitEvent: () => undefined,
+    });
+    const mcpServer = new SpaceReadOnlyMcpServer({
+      spaces,
+      plugins,
+      pluginHost,
+      connectors,
+    });
+
+    cleanups.push(() => {
+      void mcpServer.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    // Two isolated spaces to verify strict space boundary
+    const spaceA = spaces.create({ name: "研发空间", templateId: "work-default" });
+    const spaceB = spaces.create({ name: "隐私空间", templateId: "personal" });
+
+    spaces.upsertMemory({
+      spaceId: spaceA.id,
+      category: "decision",
+      title: "发布窗口",
+      content: "每周四下午 4 点统一发版",
+      updatedBy: "user",
+    });
+    spaces.upsertMemory({
+      spaceId: spaceB.id,
+      category: "fact",
+      title: "私密口令",
+      content: "SECRET_FROM_SPACE_B",
+      updatedBy: "user",
+    });
+    spaces.appendMessage({
+      spaceId: spaceA.id,
+      senderType: "user",
+      kind: "chat",
+      content: "请核对客户演示账号与周四发版计划",
+    });
+
+    const researcher = spaces.upsertBot({
+      spaceId: spaceA.id,
+      roleKey: "researcher",
+      name: "调研专员",
+      systemPrompt: "你是资深调研专员，输出结构化结论。",
+      executorKind: "agy_acp",
+      executorConfig: {
+        model: "gemini-4-neon",
+        reasoningEffort: "medium",
+        mode: "auto",
+      },
+    });
+
+    let capturedBrief: CodingTaskBrief | null = null;
+    let mcpMemoriesResult = "";
+    let mcpWriteRejected = false;
+    let capturedUrl = "";
+    let capturedAuth = "";
+
+    const fakeAgyExecutor: CodingExecutor = {
+      kind: "agy_acp",
+      async runTask(brief) {
+        capturedBrief = brief;
+        const srv = brief.mcpServers?.[0];
+        expect(srv).toBeDefined();
+        capturedUrl = srv!.url;
+        capturedAuth = srv!.headers?.[0]?.value ?? "";
+
+        const callMcp = async (id: number, method: string, params: Record<string, unknown>) => {
+          const res = await fetch(capturedUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: capturedAuth,
+            },
+            body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+          });
+          expect(res.status).toBe(200);
+          return (await res.json()) as {
+            result?: { isError?: boolean; content?: Array<{ text: string }> };
+          };
+        };
+
+        await callMcp(1, "initialize", { protocolVersion: "2025-03-26" });
+        const memRes = await callMcp(2, "tools/call", {
+          name: "list_space_memories",
+          arguments: {},
+        });
+        mcpMemoriesResult = memRes.result?.content?.[0]?.text ?? "";
+
+        // Attempt a non-read connector action through read_plugin_detail -> must be rejected
+        const writeRes = await callMcp(3, "tools/call", {
+          name: "read_plugin_detail",
+          arguments: {
+            connectorId: "whatsapp",
+            actionName: "send_message",
+            input: { jid: "123", text: "hi" },
+          },
+        });
+        mcpWriteRejected = Boolean(writeRes.result?.isError);
+
+        return {
+          summary: "已完成调研并读取空间记忆。",
+          changedFiles: [],
+        };
+      },
+    };
+
+    const orchestrator = new SpaceOrchestrator({
+      spaces,
+      tasks,
+      gateway,
+      executors: new CodingExecutorRegistry(gateway, { agy_acp: fakeAgyExecutor }),
+      artifactsDir: join(dir, "artifacts"),
+      workspacesDir: join(dir, "bot-workspaces"),
+      spaceMcpServer: mcpServer,
+      emitEvent: () => undefined,
+    });
+
+    // Dispatch WITHOUT binding any local workspace directory
+    const task = orchestrator.dispatchTask({
+      spaceId: spaceA.id,
+      botId: researcher.id,
+      title: "整理发版窗口与近期上下文",
+      objective: "查询当前空间记忆并总结发版安排",
+    });
+
+    await orchestrator.waitForAllTasks();
+
+    expect(tasks.getTask(task.id)?.status).toBe("completed");
+    expect(capturedBrief).not.toBeNull();
+    expect(capturedBrief!.isScratchWorkspace).toBe(true);
+    expect(existsSync(capturedBrief!.workspaceDir)).toBe(true);
+    expect(capturedBrief!.botName).toBe("调研专员");
+    expect(capturedBrief!.systemPrompt).toContain("资深调研专员");
+    expect(capturedBrief!.executorConfig?.model).toBe("gemini-4-neon");
+
+    // Space A memory visible, Space B memory strictly isolated
+    expect(mcpMemoriesResult).toContain("每周四下午 4 点统一发版");
+    expect(mcpMemoriesResult).not.toContain("SECRET_FROM_SPACE_B");
+    expect(mcpWriteRejected).toBe(true);
+
+    // Token must be revoked immediately after task finishes
+    const afterRes = await fetch(capturedUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: capturedAuth,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/list", params: {} }),
+    });
+    expect(afterRes.status).toBe(401);
   });
 });

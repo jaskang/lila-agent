@@ -1,5 +1,6 @@
 import type {
   Bot as CoreBot,
+  BotExecutorConfig,
   BotExecutorKind,
   CodingExecutorStatus,
   ConnectorAccountsListResult,
@@ -103,6 +104,7 @@ export interface SpaceBot {
   roleKey?: string;
   modelProfile?: ModelProfileKey;
   executorKind?: BotExecutorKind;
+  executorConfig?: BotExecutorConfig | null;
   status: string;
   tone: Tone;
   busy: boolean;
@@ -981,12 +983,15 @@ function mapCoreBotToSpaceBot(
     name: bot.name,
     role: bot.isLead
       ? `主助手 · ${modelHint}`
-      : bot.executorKind !== "builtin"
-        ? EXECUTOR_LABELS[bot.executorKind]
-        : `${bot.roleKey} · ${modelHint}`,
+      : bot.executorKind === "agy_acp" && bot.executorConfig?.model
+        ? `agy acp · ${bot.executorConfig.model}`
+        : bot.executorKind !== "builtin"
+          ? EXECUTOR_LABELS[bot.executorKind]
+          : `${bot.roleKey} · ${modelHint}`,
     roleKey: bot.roleKey,
     modelProfile: bot.modelProfile,
     executorKind: bot.executorKind,
+    executorConfig: bot.executorConfig ?? null,
     status: statusText,
     tone,
     busy: isBusy,
@@ -1323,7 +1328,11 @@ export interface WorkspaceStore {
   runScheduleNow: (scheduleId?: string) => Promise<void>;
   bindLocalWorkspace: (directoryPath: string, topicId?: string | null) => Promise<boolean>;
   removeScope: (scopeId: string) => void;
-  updateBotExecutor: (botId: string, executorKind: BotExecutorKind) => void;
+  updateBotExecutor: (
+    botId: string,
+    executorKind: BotExecutorKind,
+    executorConfig?: BotExecutorConfig | null,
+  ) => void;
   setActiveDialog: (dialog: ActiveDialog) => void;
   setComposerText: (text: string) => void;
   setComposerQuote: (quote: ComposerQuote | null) => void;
@@ -1397,6 +1406,7 @@ export interface WorkspaceStore {
     role: string;
     roleKey?: string;
     executorKind?: BotExecutorKind;
+    executorConfig?: BotExecutorConfig | null;
     modelProfile?: ModelProfileKey;
   }) => void;
   removeBot: (botId: string) => void;
@@ -2227,11 +2237,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }));
   },
 
-  updateBotExecutor: (botId, executorKind) => {
+  updateBotExecutor: (botId, executorKind, executorConfig) => {
     const state = get();
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const bot = space?.bots.find((b) => b.id === botId);
     if (!bot) return;
+    const nextConfig =
+      executorConfig !== undefined ? executorConfig : (bot.executorConfig ?? null);
+    const kindChanged = bot.executorKind !== executorKind;
+
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -2241,16 +2255,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           roleKey: bot.roleKey ?? "engineer",
           name: bot.name,
           executorKind,
+          executorConfig: nextConfig,
         })
         .then(() => {
           toast.add({
-            title: `已切换「${bot.name}」执行引擎为 ${EXECUTOR_LABELS[executorKind]}`,
+            title: kindChanged
+              ? `已切换「${bot.name}」执行引擎为 ${EXECUTOR_LABELS[executorKind]}`
+              : `已更新「${bot.name}」执行配置`,
             type: "success",
           });
         })
         .catch((err) => {
           toast.add({
-            title: `切换引擎失败：${err instanceof Error ? err.message : String(err)}`,
+            title: `更新执行配置失败：${err instanceof Error ? err.message : String(err)}`,
             type: "error",
           });
         });
@@ -2261,7 +2278,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ...sp,
         bots: sp.bots.map((b) =>
           b.id === botId
-            ? { ...b, executorKind, role: EXECUTOR_LABELS[executorKind] }
+            ? {
+                ...b,
+                executorKind,
+                executorConfig: nextConfig,
+                role:
+                  executorKind === "agy_acp" && nextConfig?.model
+                    ? `agy acp · ${nextConfig.model}`
+                    : EXECUTOR_LABELS[executorKind],
+              }
             : b,
         ),
       })),
@@ -3759,6 +3784,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           roleKey,
           name: tpl.name,
           executorKind,
+          executorConfig: tpl.executorConfig ?? null,
           modelProfile,
         })
         .then(() => {
@@ -3788,6 +3814,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             role: tpl.role,
             roleKey: tpl.roleKey,
             executorKind: tpl.executorKind,
+            executorConfig: tpl.executorConfig ?? null,
             status: "空闲",
             tone: "muted",
             busy: false,

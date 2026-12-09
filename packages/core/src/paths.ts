@@ -8,6 +8,7 @@ export interface CorePaths {
   tokenPath: string;
   runtimeInfoPath: string;
   artifactsDir: string;
+  workspacesDir: string;
 }
 
 export function resolveCorePaths(overrideDataDir?: string): CorePaths {
@@ -21,8 +22,10 @@ export function resolveCorePaths(overrideDataDir?: string): CorePaths {
         : join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "lila"));
 
   const artifactsDir = join(dataDir, "artifacts");
+  const workspacesDir = join(dataDir, "bot-workspaces");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(artifactsDir, { recursive: true });
+  mkdirSync(workspacesDir, { recursive: true });
 
   return {
     dataDir,
@@ -30,5 +33,6 @@ export function resolveCorePaths(overrideDataDir?: string): CorePaths {
     tokenPath: join(dataDir, "core-token"),
     runtimeInfoPath: join(dataDir, "core-runtime.json"),
     artifactsDir,
+    workspacesDir,
   };
 }

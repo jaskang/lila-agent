@@ -53,6 +53,7 @@ async function bootstrap(): Promise<void> {
     secrets,
     dataDir: paths.dataDir,
     artifactsDir: paths.artifactsDir,
+    workspacesDir: paths.workspacesDir,
   });
 
   const port = await server.ready();

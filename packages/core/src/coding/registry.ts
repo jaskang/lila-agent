@@ -45,10 +45,14 @@ export class CodingExecutorRegistry {
         return {
           kind,
           available: availability.available,
+          authenticated: availability.authenticated,
           version: availability.version,
           binaryPath: availability.binaryPath,
           reason: availability.reason,
           ghCliAvailable: kind === "pi_coding" ? ghCliAvailable : undefined,
+          availableModels: availability.availableModels,
+          availableModes: availability.availableModes,
+          availableThoughtLevels: availability.availableThoughtLevels,
         };
       }),
     );

@@ -77,10 +77,13 @@ export type BotStatus = "idle" | "busy";
 export type CodingExecutorKind = "pi_coding" | "agy_acp" | "codex_app_server";
 export type BotExecutorKind = "builtin" | CodingExecutorKind;
 
+export type AgyAcpMode = "default" | "accept-edits" | "auto" | "plan";
+
 export interface BotExecutorConfig {
   binaryPath?: string;
   model?: string;
   reasoningEffort?: string;
+  mode?: AgyAcpMode;
   sandboxMode?: "read-only" | "workspace-write";
   extraArgs?: string[];
 }
@@ -223,13 +226,23 @@ export interface SpaceArtifact {
   createdAt: string;
 }
 
+export interface ExecutorOptionItem {
+  id: string;
+  name: string;
+  description?: string;
+}
+
 export interface CodingExecutorStatus {
   kind: CodingExecutorKind;
   available: boolean;
+  authenticated?: boolean;
   version?: string;
   binaryPath?: string;
   reason?: string;
   ghCliAvailable?: boolean;
+  availableModels?: ExecutorOptionItem[];
+  availableModes?: ExecutorOptionItem[];
+  availableThoughtLevels?: ExecutorOptionItem[];
 }
 
 export interface ConnectorAccountView {

@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   Bot,
   PendingItem,
@@ -14,11 +14,17 @@ import type {
   CodingApprovalDecision,
   CodingApprovalRequest,
   CodingExecutionResult,
+  ExecutorHttpMcpServer,
 } from "../coding/executor.js";
 import type { CodingExecutorRegistry } from "../coding/registry.js";
+import type { SpaceReadOnlyMcpServer } from "../coding/space-readonly-mcp.js";
 import type { ModelGateway } from "../model/gateway.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 import type { StoredTaskBrief, TaskRepository } from "../storage/tasks.js";
+
+function sanitizePathSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "default";
+}
 
 interface ActiveTaskHandle {
   taskId: string;
@@ -33,6 +39,8 @@ export interface SpaceOrchestratorOptions {
   gateway: ModelGateway;
   executors: CodingExecutorRegistry;
   artifactsDir: string;
+  workspacesDir?: string;
+  spaceMcpServer?: SpaceReadOnlyMcpServer;
   emitEvent: (event: ServerEvent) => void;
   builtinWorkerRunner?: (params: {
     bot: Bot;
@@ -47,6 +55,8 @@ export class SpaceOrchestrator {
   private readonly gateway: ModelGateway;
   private readonly executors: CodingExecutorRegistry;
   private readonly artifactsDir: string;
+  private readonly workspacesDir: string;
+  private readonly spaceMcpServer?: SpaceReadOnlyMcpServer;
   private readonly emitEvent: (event: ServerEvent) => void;
   private readonly builtinWorkerRunner?: SpaceOrchestratorOptions["builtinWorkerRunner"];
 
@@ -62,9 +72,13 @@ export class SpaceOrchestrator {
     this.gateway = options.gateway;
     this.executors = options.executors;
     this.artifactsDir = options.artifactsDir;
+    this.workspacesDir =
+      options.workspacesDir ?? join(dirname(options.artifactsDir), "bot-workspaces");
+    this.spaceMcpServer = options.spaceMcpServer;
     this.emitEvent = options.emitEvent;
     this.builtinWorkerRunner = options.builtinWorkerRunner;
     mkdirSync(this.artifactsDir, { recursive: true });
+    mkdirSync(this.workspacesDir, { recursive: true });
   }
 
   recoverInterruptedOnBoot(): Task[] {
@@ -94,14 +108,27 @@ export class SpaceOrchestrator {
     );
     let workspaceDir = input.workspaceDir?.trim() || enabledDirs[0];
     let additionalDirs = enabledDirs.filter((d) => d !== workspaceDir);
+    let isScratchWorkspace = false;
 
     if (bot.executorKind !== "builtin") {
       if (!workspaceDir) {
-        throw new Error(
-          `成员「${bot.name}」需要本地工作区目录，请先在左侧「数据源」绑定至少一个本地代码目录。`,
-        );
-      }
-      if (enabledDirs.length > 0 && !enabledDirs.includes(workspaceDir)) {
+        if (bot.executorKind === "agy_acp") {
+          workspaceDir = join(
+            this.workspacesDir,
+            sanitizePathSegment(input.spaceId),
+            sanitizePathSegment(bot.id),
+          );
+          mkdirSync(workspaceDir, { recursive: true });
+          additionalDirs = [];
+          isScratchWorkspace = true;
+        } else {
+          throw new Error(
+            `成员「${bot.name}」需要本地工作区目录，请先在左侧「数据源」绑定至少一个本地代码目录。`,
+          );
+        }
+      } else if (enabledDirs.length > 0 && !enabledDirs.includes(workspaceDir)) {
+        throw new Error(`目录 ${workspaceDir} 不在当前空间已启用的本地工作区范围内。`);
+      } else if (enabledDirs.length === 0) {
         throw new Error(`目录 ${workspaceDir} 不在当前空间已启用的本地工作区范围内。`);
       }
     } else {
@@ -113,6 +140,7 @@ export class SpaceOrchestrator {
       contextSummary: input.contextSummary?.trim() ?? "",
       workspaceDir,
       additionalDirs,
+      ...(isScratchWorkspace ? { isScratchWorkspace: true } : {}),
     };
 
     const task = this.tasks.createTask({
@@ -509,29 +537,65 @@ export class SpaceOrchestrator {
       } else {
         const executor = this.executors.get(bot.executorKind);
         const allowGhCli = await checkGhCliAvailable();
-        result = await executor.runTask(
-          {
-            taskId: initialTask.id,
-            spaceId: initialTask.spaceId,
-            topicId: initialTask.topicId,
-            workspaceDir: brief.workspaceDir!,
-            additionalDirs: brief.additionalDirs,
-            objective: brief.objective,
-            contextSummary: brief.contextSummary,
-            allowGhCli,
-            resumeSessionId,
-            executorConfig: bot.executorConfig ?? undefined,
-          },
-          {
-            onStep: (ev) => {
-              const mappedType =
-                ev.type === "progress" ? "thought" : ev.type;
-              recordStep(mappedType, ev.summary, ev.payload);
+        const workspaceDir =
+          brief.workspaceDir ??
+          join(
+            this.workspacesDir,
+            sanitizePathSegment(initialTask.spaceId),
+            sanitizePathSegment(bot.id),
+          );
+        if (brief.isScratchWorkspace || !brief.workspaceDir) {
+          mkdirSync(workspaceDir, { recursive: true });
+        }
+
+        let mcpServers: ExecutorHttpMcpServer[] | undefined;
+        let revokeMcp: (() => void) | undefined;
+        if (this.spaceMcpServer && bot.executorKind === "agy_acp") {
+          try {
+            const access = await this.spaceMcpServer.issueTaskAccess({
+              spaceId: initialTask.spaceId,
+              botId: bot.id,
+              taskId: initialTask.id,
+            });
+            mcpServers = [access.mcpServer];
+            revokeMcp = access.revoke;
+          } catch {
+            // Do not block task execution if local read-only MCP fails to bind
+          }
+        }
+
+        try {
+          result = await executor.runTask(
+            {
+              taskId: initialTask.id,
+              spaceId: initialTask.spaceId,
+              topicId: initialTask.topicId,
+              workspaceDir,
+              additionalDirs: brief.additionalDirs,
+              isScratchWorkspace: brief.isScratchWorkspace || !brief.workspaceDir,
+              botName: bot.name,
+              botRoleKey: bot.roleKey,
+              systemPrompt: bot.systemPrompt,
+              objective: brief.objective,
+              contextSummary: brief.contextSummary,
+              allowGhCli,
+              resumeSessionId,
+              executorConfig: bot.executorConfig ?? undefined,
+              mcpServers,
             },
-            requestApproval,
-            signal,
-          },
-        );
+            {
+              onStep: (ev) => {
+                const mappedType =
+                  ev.type === "progress" ? "thought" : ev.type;
+                recordStep(mappedType, ev.summary, ev.payload);
+              },
+              requestApproval,
+              signal,
+            },
+          );
+        } finally {
+          revokeMcp?.();
+        }
       }
 
       if (signal.aborted) return;

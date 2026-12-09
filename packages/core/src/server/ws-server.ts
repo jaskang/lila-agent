@@ -19,6 +19,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { LeadChatService, type LeadStreamRunner } from "../chat/lead-chat.js";
 import type { CodingExecutor } from "../coding/executor.js";
 import { CodingExecutorRegistry } from "../coding/registry.js";
+import { SpaceReadOnlyMcpServer } from "../coding/space-readonly-mcp.js";
 import {
   ContextEngine,
   type CompactionTextRunner,
@@ -141,6 +142,7 @@ export interface CoreServerOptions {
   secrets: SecretStore;
   dataDir?: string;
   artifactsDir?: string;
+  workspacesDir?: string;
   enableBackgroundTimers?: boolean;
   streamRunner?: LeadStreamRunner;
   providerTester?: ProviderTester;
@@ -160,6 +162,7 @@ export class CoreWsServer {
   private readonly gateway: ModelGateway;
   private readonly secrets: SecretStore;
   private readonly executors: CodingExecutorRegistry;
+  private readonly spaceMcpServer?: SpaceReadOnlyMcpServer;
   private readonly orchestrator?: SpaceOrchestrator;
   private readonly pluginHost?: PluginHost;
   private readonly whatsappManager?: WhatsAppWorkerManager;
@@ -180,17 +183,6 @@ export class CoreWsServer {
       options.gateway,
       options.executorOverrides,
     );
-    if (options.tasks) {
-      this.orchestrator = new SpaceOrchestrator({
-        spaces: options.spaces,
-        tasks: options.tasks,
-        gateway: options.gateway,
-        executors: this.executors,
-        artifactsDir: options.artifactsDir ?? join(tmpdir(), "lila-artifacts"),
-        emitEvent: (event) => this.broadcast(event),
-      });
-      this.orchestrator.recoverInterruptedOnBoot();
-    }
     if (options.plugins && options.tasks) {
       this.pluginHost = new PluginHost({
         connectors: options.connectors,
@@ -220,6 +212,27 @@ export class CoreWsServer {
         this.pluginHost.startPollingLoop();
         this.whatsappManager.startSavedAccounts();
       }
+    }
+    if (options.tasks) {
+      this.spaceMcpServer = new SpaceReadOnlyMcpServer({
+        spaces: options.spaces,
+        plugins: options.plugins,
+        pluginHost: this.pluginHost,
+        connectors: options.connectors,
+      });
+      this.orchestrator = new SpaceOrchestrator({
+        spaces: options.spaces,
+        tasks: options.tasks,
+        gateway: options.gateway,
+        executors: this.executors,
+        artifactsDir: options.artifactsDir ?? join(tmpdir(), "lila-artifacts"),
+        workspacesDir:
+          options.workspacesDir ??
+          join(options.dataDir ?? join(tmpdir(), "lila-data"), "bot-workspaces"),
+        spaceMcpServer: this.spaceMcpServer,
+        emitEvent: (event) => this.broadcast(event),
+      });
+      this.orchestrator.recoverInterruptedOnBoot();
     }
     this.contextEngine = new ContextEngine({
       spaces: options.spaces,
@@ -314,6 +327,7 @@ export class CoreWsServer {
     this.pluginHost?.stopPollingLoop();
     this.scheduleService?.stop();
     await this.whatsappManager?.stopAll();
+    await this.spaceMcpServer?.close();
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
       for (const client of this.wss.clients) client.terminate();

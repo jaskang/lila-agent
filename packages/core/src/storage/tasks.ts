@@ -57,6 +57,7 @@ export interface StoredTaskBrief {
   contextSummary: string;
   workspaceDir?: string;
   additionalDirs?: string[];
+  isScratchWorkspace?: boolean;
   allowGhCli?: boolean;
 }
 

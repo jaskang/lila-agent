@@ -60,6 +60,7 @@ export const BotExecutorConfigSchema = z
     binaryPath: z.string().optional(),
     model: z.string().optional(),
     reasoningEffort: z.string().optional(),
+    mode: z.enum(["default", "accept-edits", "auto", "plan"]).optional(),
     sandboxMode: z.enum(["read-only", "workspace-write"]).optional(),
     extraArgs: z.array(z.string()).optional(),
   })

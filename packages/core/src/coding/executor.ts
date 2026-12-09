@@ -1,4 +1,15 @@
-import type { BotExecutorConfig, CodingExecutorKind } from "@lila/protocol";
+import type {
+  BotExecutorConfig,
+  CodingExecutorKind,
+  ExecutorOptionItem,
+} from "@lila/protocol";
+
+export interface ExecutorHttpMcpServer {
+  type: "http";
+  name: string;
+  url: string;
+  headers?: Array<{ name: string; value: string }>;
+}
 
 export interface CodingTaskBrief {
   taskId: string;
@@ -6,11 +17,16 @@ export interface CodingTaskBrief {
   topicId: string | null;
   workspaceDir: string;
   additionalDirs?: string[];
+  isScratchWorkspace?: boolean;
+  botName?: string;
+  botRoleKey?: string;
+  systemPrompt?: string;
   objective: string;
   contextSummary: string;
   allowGhCli: boolean;
   resumeSessionId?: string;
   executorConfig?: BotExecutorConfig;
+  mcpServers?: ExecutorHttpMcpServer[];
 }
 
 export interface CodingStepEvent {
@@ -40,9 +56,13 @@ export interface CodingExecutionResult {
 
 export interface CodingExecutorAvailability {
   available: boolean;
+  authenticated?: boolean;
   version?: string;
   binaryPath?: string;
   reason?: string;
+  availableModels?: ExecutorOptionItem[];
+  availableModes?: ExecutorOptionItem[];
+  availableThoughtLevels?: ExecutorOptionItem[];
 }
 
 export interface CodingExecutor {
