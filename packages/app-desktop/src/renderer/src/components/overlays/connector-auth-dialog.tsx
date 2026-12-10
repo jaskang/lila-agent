@@ -750,6 +750,9 @@ export function ConnectorAuthForm({
                   <NativeSelectOption value="gmail">
                     Gmail（推荐浏览器授权）
                   </NativeSelectOption>
+                  <NativeSelectOption value="qq">
+                    QQ 邮箱
+                  </NativeSelectOption>
                   <NativeSelectOption value="qq_exmail">
                     腾讯企业邮
                   </NativeSelectOption>
@@ -853,7 +856,9 @@ export function ConnectorAuthForm({
                       id="email-user"
                       value={emailUser}
                       onChange={(e) => setEmailUser(e.target.value)}
-                      placeholder="you@company.com"
+                      placeholder={
+                        emailPreset === "qq" ? "123456@qq.com" : "you@company.com"
+                      }
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -864,10 +869,19 @@ export function ConnectorAuthForm({
                       id="email-pass"
                       value={emailPass}
                       onChange={(e) => setEmailPass(e.target.value)}
-                      placeholder="应用专用密码"
+                      placeholder={
+                        emailPreset === "qq"
+                          ? "16 位邮箱授权码（非 QQ 登录密码）"
+                          : "应用专用密码"
+                      }
                       className="font-mono text-xs"
                     />
                   </div>
+                  {emailPreset === "qq" && (
+                    <div className="rounded-xl bg-surface p-3 text-xs leading-relaxed text-muted-foreground">
+                      请在 QQ 邮箱网页端「设置 → 账户」中开启 IMAP/SMTP 服务，并填写生成的 16 位授权码（请勿填写 QQ 登录密码）。
+                    </div>
+                  )}
                   {emailPreset === "custom" && (
                     <div className="grid grid-cols-2 gap-2">
                       <div className="flex flex-col gap-1.5">

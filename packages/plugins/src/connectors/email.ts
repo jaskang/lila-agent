@@ -5,6 +5,7 @@ import type {
   ScopeDescriptor,
 } from "@lila/protocol";
 import { ImapFlow } from "imapflow";
+import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import {
@@ -52,6 +53,12 @@ export const EMAIL_PROVIDER_PRESETS: Record<string, EmailPresetConfig> = {
     imapPort: 993,
     smtpHost: "smtp.office365.com",
     smtpPort: 587,
+  },
+  qq: {
+    imapHost: "imap.qq.com",
+    imapPort: 993,
+    smtpHost: "smtp.qq.com",
+    smtpPort: 465,
   },
   qq_exmail: {
     imapHost: "imap.exmail.qq.com",
@@ -132,24 +139,61 @@ async function fetchEmailAddressFromOAuth(
   }
 }
 
-function extractPlainSnippet(rawSource: Buffer | undefined): string {
-  if (!rawSource) return "";
-  const text = rawSource.toString("utf8");
-  // Drop raw headers before the first blank line
-  const bodyIdx = text.indexOf("\r\n\r\n");
-  const body = bodyIdx >= 0 ? text.slice(bodyIdx + 4) : text;
-  return body
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 800);
+export interface ParsedEmailSnippet {
+  subject?: string;
+  author?: string;
+  body: string;
+}
+
+export async function extractEmailSnippet(
+  rawSource: Buffer | undefined,
+): Promise<ParsedEmailSnippet> {
+  if (!rawSource || rawSource.length === 0) {
+    return { body: "" };
+  }
+  try {
+    const parsed = await simpleParser(rawSource, {
+      skipImageLinks: true,
+      skipTextToHtml: true,
+      skipTextLinks: true,
+      checksumAlgo: false,
+    });
+    const rawText =
+      parsed.text?.trim() ||
+      (typeof parsed.html === "string"
+        ? parsed.html
+            .replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<script[\s\S]*?<\/script>/gi, " ")
+            .replace(/<[^>]+>/g, " ")
+        : "");
+    const body = rawText.replace(/\s+/g, " ").trim().slice(0, 800);
+    const fromAddr = parsed.from?.value?.[0];
+    const author = fromAddr?.name
+      ? `${fromAddr.name} <${fromAddr.address ?? ""}>`
+      : fromAddr?.address;
+    return {
+      subject: parsed.subject?.trim() || undefined,
+      author: author || undefined,
+      body,
+    };
+  } catch {
+    // Drop raw headers before the first blank line as a fallback for malformed MIME
+    const text = rawSource.toString("utf8");
+    const bodyIdx = text.indexOf("\r\n\r\n");
+    const body = (bodyIdx >= 0 ? text.slice(bodyIdx + 4) : text)
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 800);
+    return { body };
+  }
 }
 
 export const emailConnector: ConnectorDefinition = {
   id: "email",
   displayName: "Email 邮箱",
   description:
-    "基于 IMAPFlow 增量收信与 Nodemailer 发信，支持常见企业邮预设，发信 100% 人工预览确认。",
+    "基于 IMAPFlow 增量收信与 Nodemailer 发信，支持 QQ 邮箱、Gmail、Outlook 及常见企业邮预设，发信 100% 人工预览确认。",
   authMode: "credentials",
   ingestMode: "poll",
   promptHint:
@@ -348,16 +392,18 @@ export const emailConnector: ConnectorDefinition = {
             let maxUid = lastUid;
             for await (const msg of client.fetch(
               range,
-              { uid: true, envelope: true, source: { maxLength: 8192 } },
+              { uid: true, envelope: true, source: { maxLength: 65536 } },
               { uid: useUid },
             )) {
               if (msg.uid <= lastUid) continue;
               if (msg.uid > maxUid) maxUid = msg.uid;
 
+              const parsed = await extractEmailSnippet(msg.source);
               const fromAddr = msg.envelope?.from?.[0];
-              const author = fromAddr?.name
+              const envelopeAuthor = fromAddr?.name
                 ? `${fromAddr.name} <${fromAddr.address ?? ""}>`
-                : fromAddr?.address ?? "未知发件人";
+                : fromAddr?.address;
+              const author = parsed.author || envelopeAuthor || "未知发件人";
               const occurredAt =
                 msg.envelope?.date instanceof Date
                   ? msg.envelope.date.toISOString()
@@ -368,8 +414,8 @@ export const emailConnector: ConnectorDefinition = {
                 scopeExternalId: scope.externalId,
                 eventType: "email",
                 author,
-                title: msg.envelope?.subject || "（无主题）",
-                body: extractPlainSnippet(msg.source) || "（邮件正文为空）",
+                title: parsed.subject || msg.envelope?.subject || "（无主题）",
+                body: parsed.body || "（邮件正文为空）",
                 occurredAt,
                 meta: {
                   uid: msg.uid,
