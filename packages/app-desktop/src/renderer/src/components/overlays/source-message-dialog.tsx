@@ -1,4 +1,5 @@
 import { AlertCircleIcon, QuoteIcon } from "lucide-react";
+import { MessageAttachmentsList } from "@/components/chat/attachment-preview";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -140,9 +141,20 @@ export function SourceMessageDialog() {
                     )}
                   </div>
                   {msg.senderType === "user" ? (
-                    <p className="select-text whitespace-pre-wrap break-words leading-relaxed text-foreground">
-                      {msg.content}
-                    </p>
+                    <div className="flex flex-col gap-2">
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <MessageAttachmentsList
+                          attachments={msg.attachments}
+                          align="start"
+                          className="max-w-full"
+                        />
+                      )}
+                      {msg.content.trim().length > 0 && (
+                        <p className="select-text whitespace-pre-wrap break-words leading-relaxed text-foreground">
+                          {msg.content}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <MarkdownContent content={msg.content} />
                   )}

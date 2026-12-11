@@ -3,6 +3,7 @@ import type {
   ConnectorAction,
   MemoryCategory,
   MessageSummary,
+  ModelProviderKind,
   ServerEvent,
   SpaceMemory,
   SpaceMessage,
@@ -11,6 +12,10 @@ import type {
 import { generateText, type ModelMessage } from "ai";
 import { z } from "zod";
 import type { ModelGateway } from "../model/gateway.js";
+import {
+  buildMultimodalUserContent,
+  type AttachmentRepository,
+} from "../storage/attachments.js";
 import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
@@ -152,7 +157,14 @@ function buildFallbackSummary(
       ? topicNameById.get(msg.topicId) ?? "通用"
       : "通用";
     const speaker = msg.senderType === "user" ? "用户" : "Lila";
-    const snippet = msg.content.replace(/\s+/g, " ").trim().slice(0, 120);
+    const attachmentNames =
+      msg.attachments && msg.attachments.length > 0
+        ? `[附件: ${msg.attachments.map((a) => a.name).join(", ")}]`
+        : "";
+    const combined = [msg.content.replace(/\s+/g, " ").trim(), attachmentNames]
+      .filter(Boolean)
+      .join(" ");
+    const snippet = combined.slice(0, 120);
     if (!snippet) continue;
     const arr = byTopic.get(topicLabel) ?? [];
     arr.push(`${speaker}: ${snippet}`);
@@ -176,6 +188,7 @@ function buildFallbackSummary(
 
 export interface ContextEngineOptions {
   spaces: SpaceRepository;
+  attachments?: AttachmentRepository;
   gateway: ModelGateway;
   connectors?: ConnectorRegistry;
   plugins?: PluginRepository;
@@ -186,6 +199,7 @@ export interface ContextEngineOptions {
 
 export class ContextEngine {
   private readonly spaces: SpaceRepository;
+  private readonly attachments?: AttachmentRepository;
   private readonly gateway: ModelGateway;
   private readonly connectors?: ConnectorRegistry;
   private readonly plugins?: PluginRepository;
@@ -196,6 +210,7 @@ export class ContextEngine {
 
   constructor(options: ContextEngineOptions) {
     this.spaces = options.spaces;
+    this.attachments = options.attachments;
     this.gateway = options.gateway;
     this.connectors = options.connectors;
     this.plugins = options.plugins;
@@ -207,6 +222,7 @@ export class ContextEngine {
   assembleLeadContext(params: {
     spaceId: string;
     excludeMessageId?: string;
+    providerKind?: ModelProviderKind;
   }): AssembledLeadContext {
     const space = this.spaces.get(params.spaceId);
     if (!space) {
@@ -408,7 +424,8 @@ export class ContextEngine {
     // L1: Recent unarchived messages within token budget
     const eligible = unarchived.filter((msg) => {
       if (msg.id === params.excludeMessageId) return false;
-      if (!msg.content.trim()) return false;
+      const hasAttachments = (msg.attachments?.length ?? 0) > 0;
+      if (!msg.content.trim() && !hasAttachments) return false;
       if (msg.meta?.error || msg.meta?.streaming === true) return false;
       return (
         msg.senderType === "user" ||
@@ -421,7 +438,8 @@ export class ContextEngine {
     let l1Tokens = 0;
     for (let i = eligible.length - 1; i >= 0; i -= 1) {
       const msg = eligible[i]!;
-      const tokens = estimateTokens(msg.content) + 10;
+      const attachmentOverhead = (msg.attachments?.length ?? 0) * 160;
+      const tokens = estimateTokens(msg.content) + attachmentOverhead + 10;
       if (selectedL1.length > 0 && l1Tokens + tokens > this.config.l1BudgetTokens) {
         break;
       }
@@ -429,12 +447,45 @@ export class ContextEngine {
       l1Tokens += tokens;
     }
 
+    // Only inline full binary/text attachment payloads for the most recent 4 messages with attachments
+    const payloadAttachmentMessageIds = new Set<string>();
+    for (let i = selectedL1.length - 1; i >= 0; i -= 1) {
+      const msg = selectedL1[i]!;
+      if (msg.senderType === "user" && msg.attachments && msg.attachments.length > 0) {
+        payloadAttachmentMessageIds.add(msg.id);
+        if (payloadAttachmentMessageIds.size >= 4) break;
+      }
+    }
+
+    const resolveAttachmentPayload = this.attachments
+      ? (id: string) => {
+          const record = this.attachments?.get(id);
+          if (!record || record.spaceId !== params.spaceId) return null;
+          const data = this.attachments?.readBytes(record);
+          if (!data) return null;
+          return { record, data };
+        }
+      : undefined;
+
     const messages: ModelMessage[] = selectedL1.map((msg, idx) => {
       const topicName = msg.topicId ? topicNameById.get(msg.topicId) : undefined;
       const prefix =
         topicName && msg.senderType === "user" ? `[主题:${topicName}] ` : "";
       if (msg.senderType === "user") {
-        return { role: "user", content: `${prefix}${msg.content}` };
+        const userText = `${prefix}${msg.content}`;
+        if (msg.attachments && msg.attachments.length > 0) {
+          return {
+            role: "user",
+            content: buildMultimodalUserContent({
+              text: userText,
+              attachments: msg.attachments,
+              includePayloads: payloadAttachmentMessageIds.has(msg.id),
+              providerKind: params.providerKind,
+              resolveAttachment: resolveAttachmentPayload,
+            }),
+          };
+        }
+        return { role: "user", content: userText };
       }
       if (msg.kind === "pending_notice") {
         const pendingId =
@@ -630,7 +681,7 @@ export class ContextEngine {
       .listUnarchivedMessages(spaceId)
       .filter(
         (m) =>
-          m.content.trim().length > 0 &&
+          (m.content.trim().length > 0 || (m.attachments?.length ?? 0) > 0) &&
           m.meta?.streaming !== true &&
           !m.meta?.error,
       );
@@ -701,7 +752,11 @@ export class ContextEngine {
       .map((m) => {
         const topic = m.topicId ? params.topicNameById.get(m.topicId) : null;
         const role = m.senderType === "user" ? "用户" : "Lila";
-        return `[${m.createdAt.slice(0, 16)}${topic ? ` | ${topic}` : ""}] ${role}: ${m.content}`;
+        const attText =
+          m.attachments && m.attachments.length > 0
+            ? ` [附件: ${m.attachments.map((a) => a.name).join(", ")}]`
+            : "";
+        return `[${m.createdAt.slice(0, 16)}${topic ? ` | ${topic}` : ""}] ${role}: ${m.content}${attText}`;
       })
       .join("\n");
 

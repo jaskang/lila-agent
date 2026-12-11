@@ -6,17 +6,36 @@ import {
   ClockIcon,
   FolderInputIcon,
   KeyRoundIcon,
+  PaperclipIcon,
   PencilIcon,
   PlugIcon,
   QuoteIcon,
   RotateCcwIcon,
+  RotateCwIcon,
   SearchIcon,
   SlashIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  formatFileSize,
+  getAttachmentIcon,
+  ImageLightboxDialog,
+  type PreviewImageTarget,
+} from "@/components/chat/attachment-preview";
 import { StatusDot } from "@/components/icons/brand-icons";
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTitle,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,9 +46,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
-import { SHORTCUTS } from "@/lib/shortcuts";
+import { isMacPlatform, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import {
+  type ComposerAttachment,
   type QueuedMessageItem,
   selectLeadProvider,
   useActiveSpace,
@@ -37,6 +57,7 @@ import {
 } from "@/store/workspace-store";
 
 const EMPTY_QUEUE: QueuedMessageItem[] = [];
+const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
 
 function stripSlashTrigger(text: string): string {
   return /^\/[^\s/]*$/.test(text.trim()) ? "" : text;
@@ -57,6 +78,9 @@ export function PromptComposer() {
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
   const composerQuote = useWorkspaceStore((s) => s.quoteBySpace[s.activeSpaceId] ?? null);
+  const composerAttachments = useWorkspaceStore(
+    (s) => s.attachmentsBySpace[s.activeSpaceId] ?? EMPTY_ATTACHMENTS,
+  );
   const queuedMessages = useWorkspaceStore(
     (s) => s.queuedMessagesBySpace[s.activeSpaceId] ?? EMPTY_QUEUE,
   );
@@ -64,6 +88,9 @@ export function PromptComposer() {
   const composerFocusNonce = useWorkspaceStore((s) => s.composerFocusNonce);
   const setComposerText = useWorkspaceStore((s) => s.setComposerText);
   const clearComposerQuote = useWorkspaceStore((s) => s.clearComposerQuote);
+  const addComposerFiles = useWorkspaceStore((s) => s.addComposerFiles);
+  const removeComposerAttachment = useWorkspaceStore((s) => s.removeComposerAttachment);
+  const retryComposerAttachment = useWorkspaceStore((s) => s.retryComposerAttachment);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setView = useWorkspaceStore((s) => s.setView);
@@ -79,15 +106,25 @@ export function PromptComposer() {
   const retryQueuedMessage = useWorkspaceStore((s) => s.retryQueuedMessage);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState<number>(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [previewImage, setPreviewImage] = useState<PreviewImageTarget | null>(null);
 
   const hasDraft = composerText.trim().length > 0;
-  const canSend = hasDraft || composerQuote !== null;
+  const hasUploadingAttachments = composerAttachments.some(
+    (a) => a.status === "uploading",
+  );
+  const hasReadyAttachments = composerAttachments.some(
+    (a) => a.status === "ready" && Boolean(a.attachmentId),
+  );
+  const canSend =
+    (hasDraft || composerQuote !== null || hasReadyAttachments) &&
+    !hasUploadingAttachments;
   const needsModel = hasSettings && !leadProvider?.hasSecret;
   const isStreaming = space.messages.some((m) => m.kind === "lead" && m.streaming);
   const workerBots = space.bots.filter((b) => !(b.isLead ?? b.id.startsWith("lead")));
@@ -292,10 +329,7 @@ export function PromptComposer() {
     sendMessage();
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDraggingFile(false);
-    const files = Array.from(e.dataTransfer.files);
+  const insertFilePaths = (files: File[]) => {
     const paths = files
       .map((f) => (f as File & { path?: string }).path || f.name)
       .filter(Boolean);
@@ -306,6 +340,70 @@ export function PromptComposer() {
       : inserted;
     setComposerText(next);
     textareaRef.current?.focus();
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const items = Array.from(e.dataTransfer.items ?? []);
+    const allFiles = Array.from(e.dataTransfer.files);
+    if (allFiles.length === 0) return;
+
+    if (e.altKey) {
+      insertFilePaths(allFiles);
+      return;
+    }
+
+    const regularFiles: File[] = [];
+    const folderFiles: File[] = [];
+    if (items.length === allFiles.length && items.length > 0) {
+      items.forEach((item, idx) => {
+        const file = allFiles[idx]!;
+        const entry = (
+          item as DataTransferItem & {
+            webkitGetAsEntry?: () => { isDirectory?: boolean } | null;
+          }
+        ).webkitGetAsEntry?.();
+        if (entry?.isDirectory) {
+          folderFiles.push(file);
+        } else {
+          regularFiles.push(file);
+        }
+      });
+    } else {
+      for (const file of allFiles) {
+        if (file.size === 0 && !file.type) {
+          folderFiles.push(file);
+        } else {
+          regularFiles.push(file);
+        }
+      }
+    }
+
+    if (regularFiles.length > 0) {
+      addComposerFiles(regularFiles);
+    }
+    if (folderFiles.length > 0) {
+      insertFilePaths(folderFiles);
+    }
+    textareaRef.current?.focus();
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const clipboardItems = Array.from(e.clipboardData?.items ?? []);
+    const files: File[] = [];
+    for (const item of clipboardItems) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0 && e.clipboardData?.files?.length) {
+      files.push(...Array.from(e.clipboardData.files));
+    }
+    if (files.length === 0) return;
+    e.preventDefault();
+    addComposerFiles(files);
   };
 
   return (
@@ -359,8 +457,18 @@ export function PromptComposer() {
                     </span>
                   )}
                   <span className="truncate">
-                    {qItem.text || (qItem.quote ? `引用：${qItem.quote.snippet}` : "")}
+                    {qItem.text ||
+                      (qItem.attachments && qItem.attachments.length > 0
+                        ? `[${qItem.attachments.length} 个附件] ${qItem.attachments.map((a) => a.name).join("、")}`
+                        : qItem.quote
+                          ? `引用：${qItem.quote.snippet}`
+                          : "")}
                   </span>
+                  {qItem.text && qItem.attachments && qItem.attachments.length > 0 && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      {qItem.attachments.length} 个附件
+                    </span>
+                  )}
                   {qItem.error && (
                     <span className="shrink-0 text-destructive-foreground">
                       （{qItem.error}）
@@ -513,9 +621,26 @@ export function PromptComposer() {
           {isDraggingFile && (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-2 rounded-2xl bg-card/90 text-xs font-medium text-info-foreground">
               <FolderInputIcon className="size-4" />
-              <span>松手将文件或目录路径插入输入框</span>
+              <span>
+                松手添加为图片或文件附件（按住 {isMacPlatform() ? "Option" : "Alt"} 仅插入路径）
+              </span>
             </div>
           )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const selected = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (selected.length > 0) {
+                addComposerFiles(selected);
+                textareaRef.current?.focus();
+              }
+            }}
+          />
 
           {/* Removable quote chip (never overwrites user draft; keeps fullText for sending) */}
           {composerQuote && (
@@ -555,10 +680,88 @@ export function PromptComposer() {
             </div>
           )}
 
+          {/* Pending image & file attachments strip */}
+          {composerAttachments.length > 0 && (
+            <div className="px-3 pt-2.5">
+              <AttachmentGroup className="gap-2 py-0.5">
+                {composerAttachments.map((att) => {
+                  const Icon = getAttachmentIcon(att.name, att.mediaType);
+                  const attState =
+                    att.status === "uploading"
+                      ? "uploading"
+                      : att.status === "error"
+                        ? "error"
+                        : "done";
+                  return (
+                    <Attachment
+                      key={att.localId}
+                      size="sm"
+                      state={attState}
+                      className="max-w-[240px]"
+                    >
+                      {att.kind === "image" && att.previewUrl && (
+                        <AttachmentTrigger
+                          aria-label={`预览图片 ${att.name}`}
+                          onClick={() =>
+                            setPreviewImage({
+                              src: att.previewUrl!,
+                              name: att.name,
+                              size: att.size,
+                            })
+                          }
+                        />
+                      )}
+                      <AttachmentMedia
+                        variant={att.kind === "image" && att.previewUrl ? "image" : "icon"}
+                      >
+                        {att.status === "uploading" ? (
+                          <Spinner className="size-3.5" />
+                        ) : att.kind === "image" && att.previewUrl ? (
+                          <img src={att.previewUrl} alt={att.name} />
+                        ) : (
+                          <Icon />
+                        )}
+                      </AttachmentMedia>
+                      <AttachmentContent>
+                        <AttachmentTitle>{att.name}</AttachmentTitle>
+                        <AttachmentDescription>
+                          {att.status === "uploading"
+                            ? "上传中…"
+                            : att.status === "error"
+                              ? att.error || "上传失败"
+                              : formatFileSize(att.size)}
+                        </AttachmentDescription>
+                      </AttachmentContent>
+                      <AttachmentActions>
+                        {att.status === "error" && att.file && (
+                          <AttachmentAction
+                            aria-label={`重试上传 ${att.name}`}
+                            title="重试上传"
+                            onClick={() => retryComposerAttachment(att.localId)}
+                          >
+                            <RotateCwIcon className="size-3.5" />
+                          </AttachmentAction>
+                        )}
+                        <AttachmentAction
+                          aria-label={`移除附件 ${att.name}`}
+                          title="移除附件"
+                          onClick={() => removeComposerAttachment(att.localId)}
+                        >
+                          <XIcon className="size-3.5" />
+                        </AttachmentAction>
+                      </AttachmentActions>
+                    </Attachment>
+                  );
+                })}
+              </AttachmentGroup>
+            </div>
+          )}
+
           <InputGroupTextarea
             ref={textareaRef}
             rows={1}
             value={composerText}
+            onPaste={handlePaste}
             onChange={(e) => {
               const val = e.target.value;
               setComposerText(val);
@@ -702,6 +905,19 @@ export function PromptComposer() {
                   </Button>
                 )}
 
+                {/* Attach images or files */}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
+                  title="添加图片或文件（也支持直接拖拽或粘贴截图）"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <PaperclipIcon className="size-3.5" />
+                  附件
+                </Button>
+
                 {/* @Member picker */}
                 {workerBots.length > 0 && (
                   <DropdownMenu>
@@ -812,6 +1028,10 @@ export function PromptComposer() {
           </InputGroupAddon>
         </InputGroup>
       </div>
+      <ImageLightboxDialog
+        image={previewImage}
+        onClose={() => setPreviewImage(null)}
+      />
     </div>
   );
 }

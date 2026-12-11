@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ActionCard } from "@/components/chat/action-card";
+import { MessageAttachmentsList } from "@/components/chat/attachment-preview";
 import { DigestSection } from "@/components/chat/digest-section";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { PromptComposer } from "@/components/chat/prompt-composer";
@@ -533,6 +534,8 @@ export function ChatView() {
 
                 if (msg.kind === "user") {
                   const msgTopicObj = space.topics.find((t) => t.id === msg.topic);
+                  const hasText = msg.content.trim().length > 0;
+                  const attachments = msg.attachments ?? [];
                   const lineCount = msg.content.split("\n").length;
                   const isLongUserMsg = lineCount > 12 || msg.content.length > 600;
                   const isExpanded = Boolean(expandedUserMsgs[msg.id]);
@@ -543,65 +546,75 @@ export function ChatView() {
                       scrollAnchor
                     >
                       <Message align="end" id={`msg-${msg.id}`} className="group/msg">
-                        <MessageContent className="gap-1">
-                          <Bubble
-                            variant="tinted"
-                            align="end"
-                            className="max-w-[72%]"
-                          >
-                            <BubbleContent className="select-text rounded-[14px_14px_4px_14px] px-3.5 py-2.5 text-sm leading-[1.65]">
-                              <div
-                                className={cn(
-                                  "whitespace-pre-wrap break-words",
-                                  isLongUserMsg && !isExpanded && "line-clamp-[10]",
-                                )}
-                              >
-                                {msg.content}
-                              </div>
-                              {isLongUserMsg && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedUserMsgs((prev) => ({
-                                      ...prev,
-                                      [msg.id]: !isExpanded,
-                                    }))
-                                  }
-                                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                                >
-                                  {isExpanded ? (
-                                    <>
-                                      <ChevronUpIcon className="size-3" />
-                                      <span>收起内容</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ChevronDownIcon className="size-3" />
-                                      <span>展开全部（共 {lineCount} 行）</span>
-                                    </>
+                        <MessageContent className="gap-1.5">
+                          {attachments.length > 0 && (
+                            <MessageAttachmentsList
+                              attachments={attachments}
+                              align="end"
+                            />
+                          )}
+                          {hasText && (
+                            <Bubble
+                              variant="tinted"
+                              align="end"
+                              className="max-w-[72%]"
+                            >
+                              <BubbleContent className="select-text rounded-[14px_14px_4px_14px] px-3.5 py-2.5 text-sm leading-[1.65]">
+                                <div
+                                  className={cn(
+                                    "whitespace-pre-wrap break-words",
+                                    isLongUserMsg && !isExpanded && "line-clamp-[10]",
                                   )}
-                                </button>
-                              )}
-                            </BubbleContent>
-                          </Bubble>
-                          <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-xs font-normal text-muted-foreground/75 tabular-nums">
-                            <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
-                                aria-label="复制消息"
-                                title="复制消息"
-                                onClick={() => copyMessageText(msg.id, msg.content)}
-                              >
-                                {copiedMsgId === msg.id ? (
-                                  <CheckIcon className="size-3.5 text-success-foreground" />
-                                ) : (
-                                  <CopyIcon className="size-3.5" />
+                                >
+                                  {msg.content}
+                                </div>
+                                {isLongUserMsg && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedUserMsgs((prev) => ({
+                                        ...prev,
+                                        [msg.id]: !isExpanded,
+                                      }))
+                                    }
+                                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                                  >
+                                    {isExpanded ? (
+                                      <>
+                                        <ChevronUpIcon className="size-3" />
+                                        <span>收起内容</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDownIcon className="size-3" />
+                                        <span>展开全部（共 {lineCount} 行）</span>
+                                      </>
+                                    )}
+                                  </button>
                                 )}
-                              </Button>
-                            </span>
+                              </BubbleContent>
+                            </Bubble>
+                          )}
+                          <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-xs font-normal text-muted-foreground/75 tabular-nums">
+                            {hasText && (
+                              <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                  aria-label="复制消息"
+                                  title="复制消息"
+                                  onClick={() => copyMessageText(msg.id, msg.content)}
+                                >
+                                  {copiedMsgId === msg.id ? (
+                                    <CheckIcon className="size-3.5 text-success-foreground" />
+                                  ) : (
+                                    <CopyIcon className="size-3.5" />
+                                  )}
+                                </Button>
+                              </span>
+                            )}
                             {hasMultipleTopics && msgTopicObj && msgTopicObj.id !== "all" && (
                               <DropdownMenu>
                                 <DropdownMenuTrigger

@@ -24,6 +24,10 @@ import {
 } from "../model/gateway.js";
 import type { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
 import type { PluginHost } from "../plugins/plugin-host.js";
+import {
+  toPublicAttachment,
+  type AttachmentRepository,
+} from "../storage/attachments.js";
 import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 
@@ -115,6 +119,7 @@ export function formatConnectorActionToolName(
 
 export interface LeadChatServiceOptions {
   spaces: SpaceRepository;
+  attachments?: AttachmentRepository;
   gateway: ModelGateway;
   contextEngine: ContextEngine;
   orchestrator?: SpaceOrchestrator;
@@ -127,6 +132,7 @@ export interface LeadChatServiceOptions {
 
 export class LeadChatService {
   private readonly spaces: SpaceRepository;
+  private readonly attachments?: AttachmentRepository;
   private readonly gateway: ModelGateway;
   private readonly contextEngine: ContextEngine;
   private readonly orchestrator?: SpaceOrchestrator;
@@ -143,6 +149,7 @@ export class LeadChatService {
 
   constructor(options: LeadChatServiceOptions) {
     this.spaces = options.spaces;
+    this.attachments = options.attachments;
     this.gateway = options.gateway;
     this.contextEngine = options.contextEngine;
     this.orchestrator = options.orchestrator;
@@ -157,13 +164,33 @@ export class LeadChatService {
     spaceId: string;
     topicId?: string | null;
     content: string;
+    attachmentIds?: string[];
   }): { userMessage: SpaceMessage; assistantMessageId: string } {
     const space = this.spaces.get(input.spaceId);
     if (!space) {
       throw new Error(`Space not found: ${input.spaceId}`);
     }
 
+    const resolvedAttachments =
+      input.attachmentIds && input.attachmentIds.length > 0 && this.attachments
+        ? this.attachments.getManyForSpace(input.attachmentIds, input.spaceId)
+        : [];
+    if (
+      input.attachmentIds &&
+      input.attachmentIds.length > 0 &&
+      resolvedAttachments.length === 0
+    ) {
+      throw new Error("未找到有效的附件，请重新上传后再发送。");
+    }
+    if (input.content.trim().length === 0 && resolvedAttachments.length === 0) {
+      throw new Error("消息内容和附件不能同时为空。");
+    }
+
     const leadBot = this.spaces.ensureLeadBot(input.spaceId);
+    const publicAttachments =
+      resolvedAttachments.length > 0
+        ? resolvedAttachments.map(toPublicAttachment)
+        : undefined;
 
     const userMessage = this.spaces.appendMessage({
       spaceId: input.spaceId,
@@ -172,7 +199,16 @@ export class LeadChatService {
       senderBotId: null,
       kind: "chat",
       content: input.content,
+      ...(publicAttachments ? { attachments: publicAttachments } : {}),
     });
+
+    if (resolvedAttachments.length > 0 && this.attachments) {
+      this.attachments.bindToMessage(
+        resolvedAttachments.map((a) => a.id),
+        userMessage.id,
+        input.spaceId,
+      );
+    }
     this.emitEvent({
       kind: "event",
       type: "message.created",
@@ -721,6 +757,7 @@ export class LeadChatService {
       const assembled = this.contextEngine.assembleLeadContext({
         spaceId: params.spaceId,
         excludeMessageId: params.assistantMessageId,
+        providerKind: resolved.provider.kind,
       });
 
       const { tools, writeToolNames } = this.createLeadTools({
@@ -911,7 +948,21 @@ export class LeadChatService {
         return;
       }
 
-      const errorMessage = err instanceof Error ? err.message : String(err);
+      const rawErrorMessage = err instanceof Error ? err.message : String(err);
+      const userMsg = this.spaces.getMessage(params.userMessageId);
+      const hasMediaAttachment = Boolean(
+        userMsg?.attachments?.some(
+          (a) => a.kind === "image" || a.mediaType === "application/pdf",
+        ),
+      );
+      const looksLikeMultimodalUnsupported =
+        hasMediaAttachment &&
+        /(image|vision|multimodal|file|media_type|content.*part|unsupported.*type|invalid.*content)/i.test(
+          rawErrorMessage,
+        );
+      const errorMessage = looksLikeMultimodalUnsupported
+        ? `当前模型（${resolvedMeta?.binding.modelId ?? "主对话模型"}）可能不支持解析图片或 PDF 附件。请在「应用设置 → 模型与路由」切换到支持多模态的模型（如 GPT-4o、Claude 或 Gemini）后重试。\n\n原始错误：${rawErrorMessage}`
+        : rawErrorMessage;
       const errorCode =
         err instanceof MissingModelSecretError ? err.code : "MODEL_EXECUTION_ERROR";
       const persistedContent =

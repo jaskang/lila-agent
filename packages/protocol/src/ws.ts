@@ -151,7 +151,8 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("message.send"),
     spaceId: z.string().min(1),
     topicId: z.string().nullable().optional(),
-    content: z.string().min(1),
+    content: z.string(),
+    attachmentIds: z.array(z.string().min(1)).max(10).optional(),
   }),
   z.object({
     reqId: z.string().min(1),

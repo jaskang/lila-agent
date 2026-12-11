@@ -9,6 +9,7 @@ import type {
   ExecutorStatusResult,
   ExternalEventRecord,
   MemoryCategory,
+  MessageAttachment,
   MessageSummary as CoreMessageSummary,
   ModelProfileKey,
   ModelProviderKind,
@@ -142,10 +143,24 @@ export interface ComposerQuote {
   sourceKind?: "message" | "event" | "memory";
 }
 
+export interface ComposerAttachment {
+  localId: string;
+  attachmentId?: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  kind: "image" | "file";
+  previewUrl?: string;
+  status: "uploading" | "ready" | "error";
+  error?: string;
+  file?: File;
+}
+
 export interface QueuedMessageItem {
   id: string;
   text: string;
   quote?: ComposerQuote | null;
+  attachments?: MessageAttachment[];
   topicId: string | null;
   topicName?: string;
   createdAt: string;
@@ -225,6 +240,7 @@ export type ThreadMessage = { createdAt?: string } & (
       kind: "user";
       time: string;
       content: string;
+      attachments?: MessageAttachment[];
     }
   | {
       id: string;
@@ -588,6 +604,13 @@ function mapCoreMessageToThread(
   }
 
   if (msg.senderType === "user") {
+    const rawAttachments = Array.isArray(msg.attachments)
+      ? msg.attachments
+      : Array.isArray(meta.attachments)
+        ? (meta.attachments as MessageAttachment[])
+        : undefined;
+    const attachments =
+      rawAttachments && rawAttachments.length > 0 ? rawAttachments : undefined;
     return {
       id: msg.id,
       createdAt: msg.createdAt,
@@ -595,6 +618,7 @@ function mapCoreMessageToThread(
       kind: "user",
       time,
       content: msg.content,
+      ...(attachments ? { attachments } : {}),
     };
   }
 
@@ -1076,6 +1100,7 @@ export interface WorkspaceStore {
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
   quoteBySpace: Partial<Record<string, ComposerQuote | null>>;
+  attachmentsBySpace: Partial<Record<string, ComposerAttachment[]>>;
   queuedMessagesBySpace: Partial<Record<string, QueuedMessageItem[]>>;
   sendingBySpace: Partial<Record<string, boolean>>;
   resolvingPendingIds: Partial<Record<string, boolean>>;
@@ -1147,6 +1172,9 @@ export interface WorkspaceStore {
   ) => Promise<void>;
   closeInspectedMessage: () => void;
   queueMessage: (text: string) => void;
+  addComposerFiles: (files: File[]) => void;
+  removeComposerAttachment: (localId: string) => void;
+  retryComposerAttachment: (localId: string) => void;
   removeQueuedMessage: (id: string) => void;
   clearQueuedMessage: () => void;
   popQueuedMessageToDraft: (id?: string) => void;
@@ -1344,6 +1372,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   searchTrigger: null,
   draftsBySpace: INITIAL_DRAFTS,
   quoteBySpace: INITIAL_QUOTES,
+  attachmentsBySpace: {},
   queuedMessagesBySpace: {},
   sendingBySpace: {},
   resolvingPendingIds: {},
@@ -1589,12 +1618,252 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
   closeInspectedMessage: () => set({ inspectedMessage: null }),
+  addComposerFiles: (rawFiles) => {
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const existing = state.attachmentsBySpace[spaceId] ?? [];
+    const maxCount = 10;
+    const maxBytes = 25 * 1024 * 1024;
+    const remainingSlots = Math.max(0, maxCount - existing.length);
+    if (remainingSlots === 0) {
+      toast.add({
+        title: "最多同时添加 10 个附件",
+        type: "warning",
+      });
+      return;
+    }
+
+    const accepted: File[] = [];
+    for (const file of rawFiles) {
+      if (accepted.length >= remainingSlots) {
+        toast.add({
+          title: `单条消息最多 10 个附件，已忽略超出部分`,
+          type: "warning",
+        });
+        break;
+      }
+      if (file.size === 0) {
+        toast.add({
+          title: `无法添加空文件「${file.name}」`,
+          type: "warning",
+        });
+        continue;
+      }
+      if (file.size > maxBytes) {
+        toast.add({
+          title: `「${file.name}」超过 25 MB 上限`,
+          type: "error",
+        });
+        continue;
+      }
+      accepted.push(file);
+    }
+    if (accepted.length === 0) return;
+
+    const isConnected = state.coreStatus === "connected";
+    const imageMimes = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+    ]);
+
+    const newEntries: ComposerAttachment[] = accepted.map((file) => {
+      const localId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const mediaType = file.type || "application/octet-stream";
+      const kind: "image" | "file" = imageMimes.has(mediaType.toLowerCase())
+        ? "image"
+        : "file";
+      const previewUrl =
+        kind === "image" && typeof URL !== "undefined"
+          ? URL.createObjectURL(file)
+          : undefined;
+      return {
+        localId,
+        ...(isConnected ? {} : { attachmentId: localId }),
+        name: file.name || (kind === "image" ? `图片-${Date.now()}.png` : "附件"),
+        mediaType,
+        size: file.size,
+        kind,
+        previewUrl,
+        status: isConnected ? "uploading" : "ready",
+        file,
+      };
+    });
+
+    set((s) => ({
+      attachmentsBySpace: {
+        ...s.attachmentsBySpace,
+        [spaceId]: [...(s.attachmentsBySpace[spaceId] ?? []), ...newEntries],
+      },
+    }));
+
+    if (!isConnected) return;
+
+    for (const entry of newEntries) {
+      if (!entry.file) continue;
+      void coreClient
+        .uploadAttachment(spaceId, entry.file)
+        .then((uploaded) => {
+          set((s) => {
+            const list = s.attachmentsBySpace[spaceId] ?? [];
+            const stillPresent = list.some((a) => a.localId === entry.localId);
+            if (!stillPresent) {
+              void coreClient.deleteAttachment(uploaded.id);
+              return {};
+            }
+            return {
+              attachmentsBySpace: {
+                ...s.attachmentsBySpace,
+                [spaceId]: list.map((a) =>
+                  a.localId === entry.localId
+                    ? {
+                        ...a,
+                        attachmentId: uploaded.id,
+                        name: uploaded.name,
+                        mediaType: uploaded.mediaType,
+                        size: uploaded.size,
+                        kind: uploaded.kind,
+                        status: "ready",
+                        error: undefined,
+                      }
+                    : a,
+                ),
+              },
+            };
+          });
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          set((s) => ({
+            attachmentsBySpace: {
+              ...s.attachmentsBySpace,
+              [spaceId]: (s.attachmentsBySpace[spaceId] ?? []).map((a) =>
+                a.localId === entry.localId
+                  ? { ...a, status: "error", error: msg }
+                  : a,
+              ),
+            },
+          }));
+          toast.add({
+            title: `上传「${entry.name}」失败`,
+            description: msg,
+            type: "error",
+          });
+        });
+    }
+  },
+  removeComposerAttachment: (localId) => {
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const list = state.attachmentsBySpace[spaceId] ?? [];
+    const target = list.find((a) => a.localId === localId);
+    if (!target) return;
+    if (target.previewUrl && target.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+    if (target.attachmentId && state.coreStatus === "connected") {
+      void coreClient.deleteAttachment(target.attachmentId);
+    }
+    set((s) => {
+      const nextList = (s.attachmentsBySpace[spaceId] ?? []).filter(
+        (a) => a.localId !== localId,
+      );
+      const nextMap = { ...s.attachmentsBySpace };
+      if (nextList.length === 0) delete nextMap[spaceId];
+      else nextMap[spaceId] = nextList;
+      return { attachmentsBySpace: nextMap };
+    });
+  },
+  retryComposerAttachment: (localId) => {
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const target = (state.attachmentsBySpace[spaceId] ?? []).find(
+      (a) => a.localId === localId,
+    );
+    if (!target || !target.file || state.coreStatus !== "connected") return;
+
+    set((s) => ({
+      attachmentsBySpace: {
+        ...s.attachmentsBySpace,
+        [spaceId]: (s.attachmentsBySpace[spaceId] ?? []).map((a) =>
+          a.localId === localId
+            ? { ...a, status: "uploading", error: undefined }
+            : a,
+        ),
+      },
+    }));
+
+    void coreClient
+      .uploadAttachment(spaceId, target.file)
+      .then((uploaded) => {
+        set((s) => {
+          const list = s.attachmentsBySpace[spaceId] ?? [];
+          if (!list.some((a) => a.localId === localId)) {
+            void coreClient.deleteAttachment(uploaded.id);
+            return {};
+          }
+          return {
+            attachmentsBySpace: {
+              ...s.attachmentsBySpace,
+              [spaceId]: list.map((a) =>
+                a.localId === localId
+                  ? {
+                      ...a,
+                      attachmentId: uploaded.id,
+                      name: uploaded.name,
+                      mediaType: uploaded.mediaType,
+                      size: uploaded.size,
+                      kind: uploaded.kind,
+                      status: "ready",
+                      error: undefined,
+                    }
+                  : a,
+              ),
+            },
+          };
+        });
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          attachmentsBySpace: {
+            ...s.attachmentsBySpace,
+            [spaceId]: (s.attachmentsBySpace[spaceId] ?? []).map((a) =>
+              a.localId === localId
+                ? { ...a, status: "error", error: msg }
+                : a,
+            ),
+          },
+        }));
+      });
+  },
   queueMessage: (text) => {
     const trimmed = text.trim();
     const state = get();
     const spaceId = state.activeSpaceId;
     const quote = state.quoteBySpace[spaceId] ?? null;
-    if (!trimmed && !quote) return;
+    const composerAttachments = state.attachmentsBySpace[spaceId] ?? [];
+    if (composerAttachments.some((a) => a.status === "uploading")) {
+      toast.add({ title: "附件正在上传，请稍候再发送", type: "warning" });
+      return;
+    }
+    const readyAttachments: MessageAttachment[] = composerAttachments
+      .filter((a) => a.status === "ready" && a.attachmentId)
+      .map((a) => ({
+        id: a.attachmentId!,
+        name: a.name,
+        mediaType: a.mediaType,
+        size: a.size,
+        kind: a.kind,
+      }));
+    if (!trimmed && !quote && readyAttachments.length === 0) return;
+
+    for (const a of composerAttachments) {
+      if (a.previewUrl && a.previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(a.previewUrl);
+      }
+    }
 
     const currentSpace = state.spaces.find((sp) => sp.id === spaceId);
     const topicId = state.activeTopic === "all" ? null : state.activeTopic;
@@ -1607,6 +1876,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       text: trimmed,
       quote,
+      ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
       topicId,
       topicName,
       createdAt: new Date().toISOString(),
@@ -1615,6 +1885,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((s) => {
       const nextDrafts = { ...s.draftsBySpace, [spaceId]: "" };
       const nextQuotes = { ...s.quoteBySpace, [spaceId]: null };
+      const nextAttachments = { ...s.attachmentsBySpace };
+      delete nextAttachments[spaceId];
       persistDrafts(nextDrafts);
       persistQuotes(nextQuotes);
       return {
@@ -1624,12 +1896,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         },
         draftsBySpace: nextDrafts,
         quoteBySpace: nextQuotes,
+        attachmentsBySpace: nextAttachments,
       };
     });
   },
   removeQueuedMessage: (id) =>
     set((s) => {
       const spaceId = s.activeSpaceId;
+      const removed = (s.queuedMessagesBySpace[spaceId] ?? []).find(
+        (item) => item.id === id,
+      );
+      if (removed?.attachments && s.coreStatus === "connected") {
+        for (const att of removed.attachments) {
+          void coreClient.deleteAttachment(att.id);
+        }
+      }
       const list = (s.queuedMessagesBySpace[spaceId] ?? []).filter(
         (item) => item.id !== id,
       );
@@ -1643,8 +1924,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }),
   clearQueuedMessage: () =>
     set((s) => {
+      const spaceId = s.activeSpaceId;
+      if (s.coreStatus === "connected") {
+        for (const item of s.queuedMessagesBySpace[spaceId] ?? []) {
+          for (const att of item.attachments ?? []) {
+            void coreClient.deleteAttachment(att.id);
+          }
+        }
+      }
       const next = { ...s.queuedMessagesBySpace };
-      delete next[s.activeSpaceId];
+      delete next[spaceId];
       return { queuedMessagesBySpace: next };
     }),
   popQueuedMessageToDraft: (id) =>
@@ -1670,12 +1959,38 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ...s.quoteBySpace,
         [spaceId]: target.quote ?? s.quoteBySpace[spaceId] ?? null,
       };
+      const restoredAttachments: ComposerAttachment[] = (
+        target.attachments ?? []
+      ).map((att) => ({
+        localId: `restored-${att.id}`,
+        attachmentId: att.id,
+        name: att.name,
+        mediaType: att.mediaType,
+        size: att.size,
+        kind: att.kind,
+        previewUrl:
+          att.kind === "image"
+            ? (coreClient.getAttachmentUrl(att.id) ?? undefined)
+            : undefined,
+        status: "ready",
+      }));
+      const nextAttachments =
+        restoredAttachments.length > 0
+          ? {
+              ...s.attachmentsBySpace,
+              [spaceId]: [
+                ...(s.attachmentsBySpace[spaceId] ?? []),
+                ...restoredAttachments,
+              ],
+            }
+          : s.attachmentsBySpace;
       persistDrafts(nextDrafts);
       persistQuotes(nextQuotes);
       return {
         queuedMessagesBySpace: nextQueue,
         draftsBySpace: nextDrafts,
         quoteBySpace: nextQuotes,
+        attachmentsBySpace: nextAttachments,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
@@ -1697,12 +2012,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }));
 
     const content = formatQuotedMessageContent(target.quote, target.text);
+    const attachmentIds = target.attachments?.map((a) => a.id);
     void coreClient
       .request({
         type: "message.send",
         spaceId,
         topicId: target.topicId,
         content,
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
       })
       .then(() => {
         set((s) => {
@@ -2733,12 +3050,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             },
           }));
           const content = formatQuotedMessageContent(nextQueued.quote, nextQueued.text);
+          const attachmentIds = nextQueued.attachments?.map((a) => a.id);
           void coreClient
             .request({
               type: "message.send",
               spaceId: event.spaceId,
               topicId: nextQueued.topicId,
               content,
+              ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
             })
             .then(() => {
               set((s) => {
@@ -3358,8 +3677,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const spaceId = state.activeSpaceId;
     const draft = state.draftsBySpace[spaceId] ?? "";
     const quote = state.quoteBySpace[spaceId] ?? null;
+    const composerAttachments = state.attachmentsBySpace[spaceId] ?? [];
     const trimmedDraft = draft.trim();
-    if ((!trimmedDraft && !quote) || state.sendingBySpace[spaceId]) return;
+    if (composerAttachments.some((a) => a.status === "uploading")) {
+      toast.add({ title: "附件正在上传，请稍候再发送", type: "warning" });
+      return;
+    }
+    const readyAttachments = composerAttachments.filter(
+      (a) => a.status === "ready" && a.attachmentId,
+    );
+    if (
+      (!trimmedDraft && !quote && readyAttachments.length === 0) ||
+      state.sendingBySpace[spaceId]
+    ) {
+      return;
+    }
     const text = formatQuotedMessageContent(quote, trimmedDraft);
 
     const currentSpace = state.spaces.find((s) => s.id === spaceId);
@@ -3368,6 +3700,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (state.coreStatus === "connected") {
       if (state.modelSettings && !selectLeadProvider(state)?.hasSecret) return;
       const topicId = state.activeTopic === "all" ? null : state.activeTopic;
+      const attachmentIds = readyAttachments.map((a) => a.attachmentId!);
+      const sentLocalIds = new Set(readyAttachments.map((a) => a.localId));
       set((s) => ({ sendingBySpace: { ...s.sendingBySpace, [spaceId]: true } }));
       void coreClient
         .request({
@@ -3375,8 +3709,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           spaceId,
           topicId,
           content: text,
+          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         })
         .then(() => {
+          for (const att of readyAttachments) {
+            if (att.previewUrl && att.previewUrl.startsWith("blob:")) {
+              URL.revokeObjectURL(att.previewUrl);
+            }
+          }
           set((s) => {
             const clearDraft = s.draftsBySpace[spaceId] === draft;
             const clearQuote = s.quoteBySpace[spaceId] === quote;
@@ -3386,11 +3726,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             const nextQuotes = clearQuote
               ? { ...s.quoteBySpace, [spaceId]: null }
               : s.quoteBySpace;
+            const remainingAtts = (s.attachmentsBySpace[spaceId] ?? []).filter(
+              (a) => !sentLocalIds.has(a.localId),
+            );
+            const nextAtts = { ...s.attachmentsBySpace };
+            if (remainingAtts.length === 0) delete nextAtts[spaceId];
+            else nextAtts[spaceId] = remainingAtts;
             if (clearDraft) persistDrafts(nextDrafts);
             if (clearQuote) persistQuotes(nextQuotes);
             return {
               ...(clearDraft ? { draftsBySpace: nextDrafts } : {}),
               ...(clearQuote ? { quoteBySpace: nextQuotes } : {}),
+              attachmentsBySpace: nextAtts,
             };
           });
         })
@@ -3414,22 +3761,36 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ? currentSpace.topics[1]?.id ?? "all"
         : state.activeTopic;
 
+    const standaloneAttachments: MessageAttachment[] = readyAttachments.map((a) => ({
+      id: a.attachmentId!,
+      name: a.name,
+      mediaType: a.mediaType,
+      size: a.size,
+      kind: a.kind,
+    }));
+
     const userMsg: ThreadMessage = {
       id: `u-${Date.now()}`,
       topic,
       kind: "user",
       time: "刚刚",
       content: text,
+      ...(standaloneAttachments.length > 0
+        ? { attachments: standaloneAttachments }
+        : {}),
     };
 
     set((s) => {
       const nextDrafts = { ...s.draftsBySpace, [spaceId]: "" };
       const nextQuotes = { ...s.quoteBySpace, [spaceId]: null };
+      const nextAtts = { ...s.attachmentsBySpace };
+      delete nextAtts[spaceId];
       persistDrafts(nextDrafts);
       persistQuotes(nextQuotes);
       return {
         draftsBySpace: nextDrafts,
         quoteBySpace: nextQuotes,
+        attachmentsBySpace: nextAtts,
         spaces: updateActiveSpace(s.spaces, spaceId, (sp) => ({
           ...sp,
           messages: [...sp.messages, userMsg],

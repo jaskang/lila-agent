@@ -1,5 +1,6 @@
 import type {
   ClientCommand,
+  MessageAttachment,
   ServerEvent,
   ServerFrame,
 } from "@lila/protocol";
@@ -38,6 +39,64 @@ class CoreClient {
 
   getUrl(): string | null {
     return this.wsUrl;
+  }
+
+  getHttpBaseUrl(): string | null {
+    if (!this.wsUrl) return null;
+    if (this.wsUrl.startsWith("ws://")) {
+      return `http://${this.wsUrl.slice("ws://".length)}`.replace(/\/+$/, "");
+    }
+    if (this.wsUrl.startsWith("wss://")) {
+      return `https://${this.wsUrl.slice("wss://".length)}`.replace(/\/+$/, "");
+    }
+    return this.wsUrl.replace(/\/+$/, "");
+  }
+
+  getAttachmentUrl(
+    attachmentId: string,
+    options?: { download?: boolean },
+  ): string | null {
+    const base = this.getHttpBaseUrl();
+    if (!base || !this.token) return null;
+    const params = new URLSearchParams({ token: this.token });
+    if (options?.download) params.set("download", "1");
+    return `${base}/api/attachments/${encodeURIComponent(attachmentId)}?${params.toString()}`;
+  }
+
+  async uploadAttachment(spaceId: string, file: File): Promise<MessageAttachment> {
+    const base = this.getHttpBaseUrl();
+    if (!base || !this.token) {
+      throw new Error("本地 Core 尚未连接");
+    }
+    const url = `${base}/api/spaces/${encodeURIComponent(spaceId)}/attachments`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": file.type || "application/octet-stream",
+        "X-File-Name": encodeURIComponent(file.name || "attachment"),
+      },
+      body: file,
+    });
+    const payload = (await response.json().catch(() => null)) as
+      | { ok?: boolean; attachment?: MessageAttachment; error?: string }
+      | null;
+    if (!response.ok || !payload?.ok || !payload.attachment) {
+      throw new Error(payload?.error || `上传失败（HTTP ${response.status}）`);
+    }
+    return payload.attachment;
+  }
+
+  async deleteAttachment(attachmentId: string): Promise<void> {
+    const base = this.getHttpBaseUrl();
+    if (!base || !this.token) return;
+    const url = `${base}/api/attachments/${encodeURIComponent(attachmentId)}`;
+    await fetch(url, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+      },
+    }).catch(() => undefined);
   }
 
   onEvent(listener: EventListener): () => void {

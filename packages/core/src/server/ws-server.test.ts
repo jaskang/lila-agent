@@ -11,9 +11,11 @@ import type {
   SpaceSnapshot,
 } from "@lila/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ModelMessage } from "ai";
 import { WebSocket } from "ws";
 import { ModelGateway } from "../model/gateway.js";
 import { CoreSecretStore } from "../secrets/secret-store.js";
+import { AttachmentRepository } from "../storage/attachments.js";
 import { openCoreDatabase } from "../storage/db.js";
 import { ModelSettingsRepository } from "../storage/model-settings.js";
 import { SpaceRepository } from "../storage/spaces.js";
@@ -117,11 +119,13 @@ describe("Core M0 end-to-end flow", () => {
 
   function setupCore(options?: {
     streamChunks?: string[];
+    onStreamMessages?: (messages: ModelMessage[]) => void;
   }) {
     const dir = mkdtempSync(join(tmpdir(), "lila-core-m0-"));
     const db = openCoreDatabase(join(dir, "lila-v2.db"));
     const token = loadOrCreateCoreToken(join(dir, "core-token"));
     const spaces = new SpaceRepository(db);
+    const attachments = new AttachmentRepository(db, join(dir, "attachments"));
     const modelSettings = new ModelSettingsRepository(db);
     const secrets = new CoreSecretStore({ dataDir: dir, preferKeychain: false });
     const gateway = new ModelGateway(secrets);
@@ -138,11 +142,13 @@ describe("Core M0 end-to-end flow", () => {
       port: 0,
       token,
       spaces,
+      attachments,
       connectors,
       modelSettings,
       gateway,
       secrets,
-      streamRunner: async function* () {
+      streamRunner: async function* (params) {
+        options?.onStreamMessages?.(params.messages);
         for (const chunk of options?.streamChunks ?? ["你好，", "我是 Lila。"]) {
           yield chunk;
         }
@@ -333,5 +339,164 @@ describe("Core M0 end-to-end flow", () => {
       spaceId: second.space.id,
     });
     expect(archived.archived).toBe(true);
+  });
+
+  it("uploads image and text file attachments via HTTP, feeds multimodal parts to model, and serves them back", async () => {
+    let capturedMessages: ModelMessage[] = [];
+    const { token, server, defaultSpace } = setupCore({
+      streamChunks: ["已看到截图与配置。"],
+      onStreamMessages: (msgs) => {
+        capturedMessages = msgs;
+      },
+    });
+    const port = await server.ready();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const client = await TestWsClient.connect(port, token);
+    cleanups.push(() => client.close());
+
+    // Configure an OpenAI multimodal provider & bind lead profile
+    await client.command({
+      type: "model.provider.upsert",
+      id: "openai",
+      kind: "openai",
+      name: "OpenAI",
+      apiKey: "sk-openai-vision-test",
+    });
+    await client.command({
+      type: "model.profile.update",
+      profile: "lead",
+      providerId: "openai",
+      modelId: "gpt-4o",
+    });
+
+    // Reject unauthenticated upload
+    const unauthRes = await fetch(
+      `${baseUrl}/api/spaces/${defaultSpace.id}/attachments`,
+      { method: "POST", body: Buffer.from("nope") },
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Upload a tiny valid PNG and a markdown file
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const imgUpload = await fetch(
+      `${baseUrl}/api/spaces/${defaultSpace.id}/attachments`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "image/png",
+          "X-File-Name": encodeURIComponent("ui-截图.png"),
+        },
+        body: pngBytes,
+      },
+    );
+    expect(imgUpload.status).toBe(201);
+    const imgPayload = (await imgUpload.json()) as {
+      ok: boolean;
+      attachment: { id: string; name: string; kind: string; mediaType: string };
+    };
+    expect(imgPayload.ok).toBe(true);
+    expect(imgPayload.attachment.kind).toBe("image");
+    expect(imgPayload.attachment.name).toBe("ui-截图.png");
+
+    const mdContent = "# 发布清单\n- 检查数据库迁移\n";
+    const fileUpload = await fetch(
+      `${baseUrl}/api/spaces/${defaultSpace.id}/attachments`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/octet-stream",
+          "X-File-Name": encodeURIComponent("release.md"),
+        },
+        body: Buffer.from(mdContent, "utf8"),
+      },
+    );
+    expect(fileUpload.status).toBe(201);
+    const filePayload = (await fileUpload.json()) as {
+      ok: boolean;
+      attachment: { id: string; name: string; kind: string; mediaType: string };
+    };
+    expect(filePayload.attachment.kind).toBe("file");
+    expect(filePayload.attachment.mediaType).toBe("text/markdown");
+
+    // Upload and delete an unbound attachment
+    const tempUpload = await fetch(
+      `${baseUrl}/api/spaces/${defaultSpace.id}/attachments`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "text/plain",
+          "X-File-Name": "temp.txt",
+        },
+        body: Buffer.from("temporary", "utf8"),
+      },
+    );
+    const tempPayload = (await tempUpload.json()) as {
+      attachment: { id: string };
+    };
+    const delRes = await fetch(
+      `${baseUrl}/api/attachments/${tempPayload.attachment.id}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+    expect(delRes.status).toBe(200);
+    const afterDelGet = await fetch(
+      `${baseUrl}/api/attachments/${tempPayload.attachment.id}?token=${token}`,
+    );
+    expect(afterDelGet.status).toBe(404);
+
+    // Send a pure-attachment message (empty text content)
+    const sendRes = await client.command<{ assistantMessageId: string }>({
+      type: "message.send",
+      spaceId: defaultSpace.id,
+      content: "",
+      attachmentIds: [imgPayload.attachment.id, filePayload.attachment.id],
+    });
+    await client.waitForEvent(
+      (e) =>
+        e.type === "message.completed" &&
+        e.message.id === sendRes.assistantMessageId,
+    );
+
+    // Verify multimodal content sent to the model
+    const userModelMsg = capturedMessages.find((m) => m.role === "user");
+    expect(userModelMsg).toBeDefined();
+    expect(Array.isArray(userModelMsg?.content)).toBe(true);
+    if (Array.isArray(userModelMsg?.content)) {
+      const textPart = userModelMsg.content.find((p) => p.type === "text");
+      const imagePart = userModelMsg.content.find((p) => p.type === "image");
+      expect(textPart && "text" in textPart ? textPart.text : "").toContain(
+        "检查数据库迁移",
+      );
+      expect(imagePart).toBeDefined();
+    }
+
+    // Verify space snapshot restores attachments & HTTP GET serves image inline
+    const snapshot = await client.command<SpaceSnapshot>({
+      type: "space.open",
+      spaceId: defaultSpace.id,
+    });
+    const userMsg = snapshot.messages.find((m) => m.senderType === "user");
+    expect(userMsg?.attachments).toHaveLength(2);
+    expect(userMsg?.attachments?.map((a) => a.name)).toEqual([
+      "ui-截图.png",
+      "release.md",
+    ]);
+
+    const imgGet = await fetch(
+      `${baseUrl}/api/attachments/${imgPayload.attachment.id}?token=${token}`,
+    );
+    expect(imgGet.status).toBe(200);
+    expect(imgGet.headers.get("content-type")).toBe("image/png");
+    expect(imgGet.headers.get("content-disposition")).toContain("inline");
+    const fetchedBuf = Buffer.from(await imgGet.arrayBuffer());
+    expect(fetchedBuf.equals(pngBytes)).toBe(true);
   });
 });

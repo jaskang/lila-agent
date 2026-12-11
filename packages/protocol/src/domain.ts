@@ -104,6 +104,16 @@ export interface Bot {
 export type MessageSenderType = "user" | "lead" | "worker" | "system";
 export type MessageKind = "chat" | "digest" | "task_report" | "pending_notice";
 
+export type MessageAttachmentKind = "image" | "file";
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  kind: MessageAttachmentKind;
+}
+
 export interface SpaceMessage {
   id: string;
   spaceId: string;
@@ -112,6 +122,7 @@ export interface SpaceMessage {
   senderBotId: string | null;
   kind: MessageKind;
   content: string;
+  attachments?: MessageAttachment[];
   meta: Record<string, unknown> | null;
   archivedInSummaryId: string | null;
   createdAt: string;

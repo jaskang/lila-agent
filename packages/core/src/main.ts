@@ -7,6 +7,7 @@ import { resolveCorePaths } from "./paths.js";
 import { CoreSecretStore } from "./secrets/secret-store.js";
 import { CoreWsServer, loadOrCreateCoreToken } from "./server/ws-server.js";
 import { openCoreDatabase } from "./storage/db.js";
+import { AttachmentRepository } from "./storage/attachments.js";
 import { ModelSettingsRepository } from "./storage/model-settings.js";
 import { PluginRepository } from "./storage/plugins.js";
 import { SpaceRepository } from "./storage/spaces.js";
@@ -19,6 +20,7 @@ async function bootstrap(): Promise<void> {
   const token = loadOrCreateCoreToken(paths.tokenPath);
   const db = openCoreDatabase(paths.dbPath);
   const spaces = new SpaceRepository(db);
+  const attachments = new AttachmentRepository(db, paths.attachmentsDir);
   const tasks = new TaskRepository(db);
   const plugins = new PluginRepository(db);
   const modelSettings = new ModelSettingsRepository(db);
@@ -45,6 +47,7 @@ async function bootstrap(): Promise<void> {
     port: DEFAULT_PORT,
     token,
     spaces,
+    attachments,
     tasks,
     plugins,
     connectors,

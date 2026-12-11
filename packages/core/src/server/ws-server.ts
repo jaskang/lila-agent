@@ -1,6 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse as HttpServerResponse,
+} from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectorRegistry } from "@lila/plugins";
@@ -36,6 +41,12 @@ import { PluginHost } from "../plugins/plugin-host.js";
 import { WhatsAppWorkerManager } from "../plugins/whatsapp-manager.js";
 import { ScheduleService } from "../schedules/schedule-service.js";
 import type { SecretStore } from "../secrets/secret-store.js";
+import {
+  isInlineSafeMediaType,
+  MAX_ATTACHMENT_BYTES,
+  toPublicAttachment,
+  type AttachmentRepository,
+} from "../storage/attachments.js";
 import type { ModelSettingsRepository } from "../storage/model-settings.js";
 import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
@@ -134,6 +145,7 @@ export interface CoreServerOptions {
   port: number;
   token: string;
   spaces: SpaceRepository;
+  attachments?: AttachmentRepository;
   tasks?: TaskRepository;
   plugins?: PluginRepository;
   connectors: ConnectorRegistry;
@@ -152,10 +164,13 @@ export interface CoreServerOptions {
 }
 
 export class CoreWsServer {
+  private readonly httpServer: HttpServer;
   private readonly wss: WebSocketServer;
   private readonly readyPromise: Promise<number>;
   private readonly startedAt = Date.now();
+  private readonly token: string;
   private readonly spaces: SpaceRepository;
+  private readonly attachments?: AttachmentRepository;
   private readonly plugins?: PluginRepository;
   private readonly connectors: ConnectorRegistry;
   private readonly modelSettings: ModelSettingsRepository;
@@ -172,7 +187,9 @@ export class CoreWsServer {
   private readonly providerTester: ProviderTester;
 
   constructor(options: CoreServerOptions) {
+    this.token = options.token;
     this.spaces = options.spaces;
+    this.attachments = options.attachments;
     this.plugins = options.plugins;
     this.connectors = options.connectors;
     this.modelSettings = options.modelSettings;
@@ -236,6 +253,7 @@ export class CoreWsServer {
     }
     this.contextEngine = new ContextEngine({
       spaces: options.spaces,
+      attachments: options.attachments,
       gateway: options.gateway,
       connectors: options.connectors,
       plugins: options.plugins,
@@ -245,6 +263,7 @@ export class CoreWsServer {
     });
     this.leadChat = new LeadChatService({
       spaces: options.spaces,
+      attachments: options.attachments,
       gateway: options.gateway,
       contextEngine: this.contextEngine,
       orchestrator: this.orchestrator,
@@ -256,8 +275,7 @@ export class CoreWsServer {
     });
 
     this.wss = new WebSocketServer({
-      host: "127.0.0.1",
-      port: options.port,
+      noServer: true,
       handleProtocols(protocols) {
         for (const protocol of protocols) {
           if (protocol.startsWith(SUBPROTOCOL_PREFIX)) {
@@ -269,30 +287,41 @@ export class CoreWsServer {
         }
         return false;
       },
-      verifyClient(info, done) {
-        if (!isAllowedOrigin(info.origin)) {
-          done(false, 403, "Forbidden origin");
-          return;
-        }
-        const candidate = extractProtocolToken(info.req);
-        if (!candidate || !tokensEqual(candidate, options.token)) {
-          done(false, 401, "Unauthorized");
-          return;
-        }
-        done(true);
-      },
+    });
+
+    this.httpServer = createServer((req, res) => {
+      void this.handleHttpRequest(req, res);
+    });
+
+    this.httpServer.on("upgrade", (req, socket, head) => {
+      if (!isAllowedOrigin(req.headers.origin)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const candidate = extractProtocolToken(req);
+      if (!candidate || !tokensEqual(candidate, options.token)) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.wss.emit("connection", ws, req);
+      });
     });
 
     this.readyPromise = new Promise<number>((resolve, reject) => {
-      this.wss.once("listening", () => {
+      this.httpServer.once("listening", () => {
         try {
           resolve(this.getPort());
         } catch (err) {
           reject(err);
         }
       });
-      this.wss.once("error", reject);
+      this.httpServer.once("error", reject);
     });
+
+    this.httpServer.listen(options.port, "127.0.0.1");
 
     this.wss.on("connection", (ws) => {
       this.handleConnection(ws);
@@ -304,7 +333,7 @@ export class CoreWsServer {
   }
 
   getPort(): number {
-    const addr = this.wss.address();
+    const addr = this.httpServer.address();
     if (!addr || typeof addr === "string") {
       throw new Error("CoreWsServer is not bound to a TCP port");
     }
@@ -329,10 +358,202 @@ export class CoreWsServer {
     this.scheduleService?.stop();
     await this.whatsappManager?.stopAll();
     await this.spaceMcpServer?.close();
+    for (const client of this.wss.clients) client.terminate();
     await new Promise<void>((resolve, reject) => {
       this.wss.close((err) => (err ? reject(err) : resolve()));
-      for (const client of this.wss.clients) client.terminate();
     });
+    this.httpServer.closeAllConnections?.();
+    await new Promise<void>((resolve, reject) => {
+      this.httpServer.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  private applyCorsHeaders(
+    req: IncomingMessage,
+    res: HttpServerResponse,
+  ): boolean {
+    const origin = req.headers.origin;
+    if (!isAllowedOrigin(origin)) {
+      res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "Forbidden origin" }));
+      return false;
+    }
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type, X-File-Name",
+    );
+    return true;
+  }
+
+  private extractHttpToken(
+    req: IncomingMessage,
+    url: URL,
+    allowQueryToken: boolean,
+  ): string | null {
+    const auth = req.headers.authorization;
+    if (typeof auth === "string" && auth.startsWith("Bearer ")) {
+      return auth.slice("Bearer ".length).trim();
+    }
+    if (allowQueryToken) {
+      const q = url.searchParams.get("token");
+      if (q) return q;
+    }
+    return null;
+  }
+
+  private async readRequestBody(
+    req: IncomingMessage,
+    maxBytes: number,
+  ): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        throw new Error("PAYLOAD_TOO_LARGE");
+      }
+      chunks.push(buf);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  private async handleHttpRequest(
+    req: IncomingMessage,
+    res: HttpServerResponse,
+  ): Promise<void> {
+    if (!this.applyCorsHeaders(req, res)) {
+      return;
+    }
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+
+    // POST /api/spaces/:spaceId/attachments
+    const uploadMatch = pathname.match(/^\/api\/spaces\/([^/]+)\/attachments$/);
+    if (uploadMatch && req.method === "POST") {
+      const token = this.extractHttpToken(req, url, false);
+      if (!token || !tokensEqual(token, this.token)) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
+        return;
+      }
+      if (!this.attachments) {
+        res.writeHead(501, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Attachment storage unavailable" }));
+        return;
+      }
+      const spaceId = decodeURIComponent(uploadMatch[1]!);
+      if (!this.spaces.get(spaceId)) {
+        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: `Space not found: ${spaceId}` }));
+        return;
+      }
+      const rawNameHeader = req.headers["x-file-name"];
+      const encodedName = Array.isArray(rawNameHeader)
+        ? rawNameHeader[0]
+        : rawNameHeader;
+      let fileName = "attachment";
+      if (encodedName) {
+        try {
+          fileName = decodeURIComponent(encodedName);
+        } catch {
+          fileName = encodedName;
+        }
+      }
+      const contentTypeHeader = req.headers["content-type"];
+      const mediaType = Array.isArray(contentTypeHeader)
+        ? contentTypeHeader[0]
+        : contentTypeHeader;
+
+      try {
+        const body = await this.readRequestBody(req, MAX_ATTACHMENT_BYTES);
+        const saved = this.attachments.save({
+          spaceId,
+          name: fileName,
+          mediaType,
+          data: body,
+        });
+        res.writeHead(201, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true, attachment: toPublicAttachment(saved) }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = msg === "PAYLOAD_TOO_LARGE" ? 413 : 400;
+        const userMsg =
+          msg === "PAYLOAD_TOO_LARGE"
+            ? `单个附件不能超过 ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB`
+            : msg;
+        res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: userMsg }));
+      }
+      return;
+    }
+
+    // GET or DELETE /api/attachments/:id
+    const attMatch = pathname.match(/^\/api\/attachments\/([^/]+)$/);
+    if (attMatch && (req.method === "GET" || req.method === "DELETE")) {
+      const allowQueryToken = req.method === "GET";
+      const token = this.extractHttpToken(req, url, allowQueryToken);
+      if (!token || !tokensEqual(token, this.token)) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
+        return;
+      }
+      if (!this.attachments) {
+        res.writeHead(501, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Attachment storage unavailable" }));
+        return;
+      }
+      const attachmentId = decodeURIComponent(attMatch[1]!);
+
+      if (req.method === "DELETE") {
+        const deleted = this.attachments.deleteUnbound(attachmentId);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true, deleted }));
+        return;
+      }
+
+      const record = this.attachments.get(attachmentId);
+      if (!record) {
+        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Attachment not found" }));
+        return;
+      }
+      const data = this.attachments.readBytes(record);
+      if (!data) {
+        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "Attachment file missing" }));
+        return;
+      }
+      const forceDownload = url.searchParams.get("download") === "1";
+      const dispositionType =
+        !forceDownload && isInlineSafeMediaType(record.mediaType)
+          ? "inline"
+          : "attachment";
+      const safeHeaderName = encodeURIComponent(record.name);
+      res.writeHead(200, {
+        "Content-Type": record.mediaType,
+        "Content-Length": String(data.length),
+        "Content-Disposition": `${dispositionType}; filename*=UTF-8''${safeHeaderName}`,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=31536000, immutable",
+      });
+      res.end(data);
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "Not found" }));
   }
 
   private handleConnection(ws: WebSocket): void {
@@ -709,6 +930,7 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           topicId: cmd.topicId ?? null,
           content: cmd.content,
+          attachmentIds: cmd.attachmentIds,
         });
         this.send(ws, {
           kind: "response",

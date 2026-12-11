@@ -9,6 +9,7 @@ import type {
   BotStatus,
   ExternalEventRecord,
   MemoryCategory,
+  MessageAttachment,
   MessageKind,
   MessageSenderType,
   MessageSummary,
@@ -286,7 +287,37 @@ function mapBotRow(row: BotRow): Bot {
   };
 }
 
+function extractMessageAttachments(
+  meta: Record<string, unknown> | null,
+): MessageAttachment[] | undefined {
+  const raw = meta?.attachments;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const list: MessageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id !== "string" ||
+      typeof obj.name !== "string" ||
+      typeof obj.mediaType !== "string" ||
+      typeof obj.size !== "number"
+    ) {
+      continue;
+    }
+    list.push({
+      id: obj.id,
+      name: obj.name,
+      mediaType: obj.mediaType,
+      size: obj.size,
+      kind: obj.kind === "image" ? "image" : "file",
+    });
+  }
+  return list.length > 0 ? list : undefined;
+}
+
 function mapMessageRow(row: MessageRow): SpaceMessage {
+  const meta = safeParseJson<Record<string, unknown> | null>(row.meta_json, null);
+  const attachments = extractMessageAttachments(meta);
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -295,7 +326,8 @@ function mapMessageRow(row: MessageRow): SpaceMessage {
     senderBotId: row.sender_bot_id,
     kind: row.kind,
     content: row.content,
-    meta: safeParseJson<Record<string, unknown> | null>(row.meta_json, null),
+    ...(attachments ? { attachments } : {}),
+    meta,
     archivedInSummaryId: row.archived_in_summary_id,
     createdAt: row.created_at,
   };
@@ -1197,12 +1229,27 @@ export class SpaceRepository {
     senderBotId?: string | null;
     kind?: MessageKind;
     content: string;
+    attachments?: MessageAttachment[];
     meta?: Record<string, unknown> | null;
   }): SpaceMessage {
     const id = randomUUID();
     const now = new Date().toISOString();
     const kind = input.kind ?? "chat";
-    const metaJson = input.meta ? JSON.stringify(input.meta) : null;
+    const attachments =
+      input.attachments && input.attachments.length > 0 ? input.attachments : undefined;
+    const mergedMeta: Record<string, unknown> | null = attachments
+      ? { ...input.meta, attachments }
+      : (input.meta ?? null);
+    const metaJson = mergedMeta ? JSON.stringify(mergedMeta) : null;
+
+    const ftsParts: string[] = [];
+    if (input.content.trim().length > 0) {
+      ftsParts.push(input.content);
+    }
+    if (attachments) {
+      ftsParts.push(attachments.map((att) => att.name).join(" "));
+    }
+    const ftsText = ftsParts.join("\n").trim();
 
     this.db.exec("BEGIN");
     try {
@@ -1223,13 +1270,13 @@ export class SpaceRepository {
           now,
         );
 
-      if (input.content.trim().length > 0) {
+      if (ftsText.length > 0) {
         this.db
           .prepare(
             `INSERT INTO messages_fts (message_id, space_id, content)
              VALUES (?, ?, ?)`,
           )
-          .run(id, input.spaceId, normalizeForFts(input.content));
+          .run(id, input.spaceId, normalizeForFts(ftsText));
       }
       this.db.exec("COMMIT");
     } catch (err) {
@@ -1245,7 +1292,8 @@ export class SpaceRepository {
       senderBotId: input.senderBotId ?? null,
       kind,
       content: input.content,
-      meta: input.meta ?? null,
+      ...(attachments ? { attachments } : {}),
+      meta: mergedMeta,
       archivedInSummaryId: null,
       createdAt: now,
     };
