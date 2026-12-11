@@ -673,7 +673,7 @@ export function DetailFeed({
                 onClick={() =>
                   onQuote(
                     `${ev.source} · ${ev.title}`,
-                    bodyDisplay.slice(0, 140),
+                    bodyDisplay,
                   )
                 }
               >
@@ -715,7 +715,7 @@ export function DetailFeed({
                     onClick={() =>
                       onQuote(
                         `${ev.source} · ${ev.title}`,
-                        bodyDisplay.slice(0, 140),
+                        bodyDisplay,
                       )
                     }
                   >

@@ -27,11 +27,85 @@ export function formatCronHuman(cronExpr: string): string {
   const timeStr = `${hour!.padStart(2, "0")}:${min!.padStart(2, "0")}`;
   if (dom === "*" && month === "*") {
     if (dow === "*") return `每天 ${timeStr}`;
-    if (dow === "1-5") return `工作日 ${timeStr}`;
-    if (dow === "0,6" || dow === "6,0") return `周末 ${timeStr}`;
+    if (dow === "1-5") return `每周一至周五 ${timeStr}`;
+    if (dow === "0,6" || dow === "6,0") return `每周六、周日 ${timeStr}`;
     if (dow && WEEKDAY_LABELS[dow]) return `每${WEEKDAY_LABELS[dow]} ${timeStr}`;
   }
   return trimmed;
+}
+
+const NEXT_RUN_WEEKDAY = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+export function getLocalTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "本地时区";
+  } catch {
+    return "本地时区";
+  }
+}
+
+export function formatNextRunTime(
+  nextRunAt: string | null | undefined,
+  timezone?: string,
+  now = new Date(),
+): string {
+  if (!nextRunAt) return "";
+  const date = new Date(nextRunAt);
+  if (Number.isNaN(date.getTime())) return "";
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const timeStr = `${hh}:${mm}`;
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfTarget - startOfToday) / 86_400_000);
+
+  let dayLabel: string;
+  if (diffDays === 0) {
+    dayLabel = "今天";
+  } else if (diffDays === 1) {
+    dayLabel = "明天";
+  } else if (diffDays > 1 && diffDays < 7) {
+    dayLabel = NEXT_RUN_WEEKDAY[date.getDay()] ?? "";
+  } else {
+    dayLabel = `${date.getMonth() + 1}月${date.getDate()}日（${NEXT_RUN_WEEKDAY[date.getDay()]}）`;
+  }
+
+  const tzSuffix = timezone ? ` · ${timezone}` : "";
+  return `下次 ${dayLabel} ${timeStr}${tzSuffix}`;
+}
+
+export function computePresetNextRun(
+  freq: Exclude<ScheduleFrequency, "custom">,
+  time: string,
+  weekday = "1",
+  now = new Date(),
+): Date {
+  const [hRaw = "09", mRaw = "30"] = time.split(":");
+  const hour = Math.min(23, Math.max(0, Number.parseInt(hRaw, 10) || 9));
+  const minute = Math.min(59, Math.max(0, Number.parseInt(mRaw, 10) || 0));
+  const targetDow = Number.parseInt(weekday, 10) % 7;
+
+  const candidate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hour,
+    minute,
+    0,
+    0,
+  );
+  if (candidate.getTime() <= now.getTime()) {
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  for (let i = 0; i < 8; i++) {
+    const dow = candidate.getDay();
+    if (freq === "daily") return candidate;
+    if (freq === "weekdays" && dow >= 1 && dow <= 5) return candidate;
+    if (freq === "weekly" && dow === targetDow) return candidate;
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  return candidate;
 }
 
 export type ScheduleFrequency = "weekdays" | "daily" | "weekly" | "custom";

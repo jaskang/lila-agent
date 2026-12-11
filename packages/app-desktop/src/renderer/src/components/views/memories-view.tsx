@@ -213,7 +213,7 @@ export function MemoriesView() {
   const upsertMemory = useWorkspaceStore((s) => s.upsertMemory);
   const togglePinMemory = useWorkspaceStore((s) => s.togglePinMemory);
   const deleteMemory = useWorkspaceStore((s) => s.deleteMemory);
-  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
+  const openSourceMessage = useWorkspaceStore((s) => s.openSourceMessage);
 
   const [quickInput, setQuickInput] = useState("");
   const [quickSaving, setQuickSaving] = useState(false);
@@ -416,11 +416,7 @@ export function MemoriesView() {
             {mem.sourceMessageId ? (
               <button
                 type="button"
-                onClick={() =>
-                  jumpToElement(`msg-${mem.sourceMessageId}`, {
-                    clearTopic: true,
-                  })
-                }
+                onClick={() => void openSourceMessage(mem.sourceMessageId!)}
                 className="inline-flex items-center gap-1 text-info-foreground hover:underline"
               >
                 <MessageSquareIcon className="size-3" />

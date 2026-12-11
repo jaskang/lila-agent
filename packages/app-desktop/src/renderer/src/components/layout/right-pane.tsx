@@ -9,7 +9,7 @@ import {
   PlusIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -33,12 +33,26 @@ export function RightPane({
 }) {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
+  const view = useWorkspaceStore((s) => s.view);
+  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
   const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
   const setRightPaneWidth = useWorkspaceStore((s) => s.setRightPaneWidth);
   const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isHidden = rightClosed || view !== "chat";
+
+  useEffect(() => {
+    if (!isHidden) return;
+    const container = containerRef.current;
+    const activeEl = document.activeElement;
+    if (container && activeEl && container.contains(activeEl)) {
+      document.getElementById("toggle-right-pane-btn")?.focus();
+    }
+  }, [isHidden]);
 
   const [showTaskHistory, setShowTaskHistory] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -100,7 +114,12 @@ export function RightPane({
   );
 
   return (
-    <div className="lila-right-pane relative flex min-h-0 min-w-0 flex-col">
+    <div
+      ref={containerRef}
+      inert={isHidden}
+      aria-hidden={isHidden || undefined}
+      className="lila-right-pane relative flex min-h-0 min-w-0 flex-col"
+    >
       {/* Centered drag handle in the 6px gap between center and right panes (double-click resets to 256px) */}
       <div
         role="separator"

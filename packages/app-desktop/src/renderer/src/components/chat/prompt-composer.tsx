@@ -1,4 +1,5 @@
 import {
+  AlertCircleIcon,
   ArrowUpIcon,
   AtSignIcon,
   BookOpenIcon,
@@ -26,8 +27,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import { SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { selectLeadProvider, useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
+import {
+  type QueuedMessageItem,
+  selectLeadProvider,
+  useActiveSpace,
+  useWorkspaceStore,
+} from "@/store/workspace-store";
+
+const EMPTY_QUEUE: QueuedMessageItem[] = [];
+
+function stripSlashTrigger(text: string): string {
+  return /^\/[^\s/]*$/.test(text.trim()) ? "" : text;
+}
 
 interface SlashCommandItem {
   id: string;
@@ -44,23 +57,26 @@ export function PromptComposer() {
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
   const composerQuote = useWorkspaceStore((s) => s.quoteBySpace[s.activeSpaceId] ?? null);
-  const queuedMessage = useWorkspaceStore((s) => s.queuedMessageBySpace[s.activeSpaceId] ?? "");
+  const queuedMessages = useWorkspaceStore(
+    (s) => s.queuedMessagesBySpace[s.activeSpaceId] ?? EMPTY_QUEUE,
+  );
   const sending = useWorkspaceStore((s) => s.sendingBySpace[s.activeSpaceId] ?? false);
   const composerFocusNonce = useWorkspaceStore((s) => s.composerFocusNonce);
   const setComposerText = useWorkspaceStore((s) => s.setComposerText);
   const clearComposerQuote = useWorkspaceStore((s) => s.clearComposerQuote);
-  const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setView = useWorkspaceStore((s) => s.setView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const openSourceMessage = useWorkspaceStore((s) => s.openSourceMessage);
   const hasSettings = useWorkspaceStore((s) => s.modelSettings !== null);
   const leadProvider = useWorkspaceStore(selectLeadProvider);
   const sendMessage = useWorkspaceStore((s) => s.sendMessage);
   const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
   const queueMessage = useWorkspaceStore((s) => s.queueMessage);
-  const clearQueuedMessage = useWorkspaceStore((s) => s.clearQueuedMessage);
+  const removeQueuedMessage = useWorkspaceStore((s) => s.removeQueuedMessage);
   const popQueuedMessageToDraft = useWorkspaceStore((s) => s.popQueuedMessageToDraft);
+  const retryQueuedMessage = useWorkspaceStore((s) => s.retryQueuedMessage);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -103,7 +119,17 @@ export function PromptComposer() {
         label: "汇总近期动态",
         desc: "让 Lila 梳理当前空间最近未读的外部消息",
         icon: RotateCcwIcon,
-        run: () => fillComposer("帮我汇总当前空间最近的外部动态", { mode: "replace" }),
+        run: () => {
+          const existing = stripSlashTrigger(
+            useWorkspaceStore.getState().draftsBySpace[
+              useWorkspaceStore.getState().activeSpaceId
+            ] ?? "",
+          ).trim();
+          const prompt = existing
+            ? `帮我汇总当前空间最近的外部动态，重点关注：${existing}`
+            : "帮我汇总当前空间最近的外部动态";
+          setComposerText(prompt);
+        },
       },
       {
         id: "remember",
@@ -111,16 +137,35 @@ export function PromptComposer() {
         label: "记住一条信息",
         desc: "告诉 Lila 长期牢记的偏好、规则或联系人",
         icon: BookOpenIcon,
-        run: () => fillComposer("请帮我记住：", { mode: "replace" }),
+        run: () => {
+          const existing = stripSlashTrigger(
+            useWorkspaceStore.getState().draftsBySpace[
+              useWorkspaceStore.getState().activeSpaceId
+            ] ?? "",
+          );
+          const trimmed = existing.trim();
+          const next = trimmed
+            ? trimmed.startsWith("请帮我记住：")
+              ? trimmed
+              : `请帮我记住：${trimmed}`
+            : "请帮我记住：";
+          setComposerText(next);
+        },
       },
       {
         id: "search",
         cmd: "/搜索",
         label: "搜索空间记录",
-        desc: "查找历史消息、记忆、外部动态或切换空间（⌘K）",
+        desc: `查找历史消息、记忆、外部动态或切换空间（${SHORTCUTS.search()}）`,
         icon: SearchIcon,
         run: () => {
-          setComposerText("");
+          const current =
+            useWorkspaceStore.getState().draftsBySpace[
+              useWorkspaceStore.getState().activeSpaceId
+            ] ?? "";
+          if (/^\/[^\s/]*$/.test(current.trim())) {
+            setComposerText("");
+          }
           setActiveDialog("cmd");
         },
       },
@@ -131,7 +176,13 @@ export function PromptComposer() {
         desc: "接入 GitHub、Asana、邮箱、WhatsApp 或本地目录",
         icon: PlugIcon,
         run: () => {
-          setComposerText("");
+          const current =
+            useWorkspaceStore.getState().draftsBySpace[
+              useWorkspaceStore.getState().activeSpaceId
+            ] ?? "";
+          if (/^\/[^\s/]*$/.test(current.trim())) {
+            setComposerText("");
+          }
           setView("scopes");
         },
       },
@@ -144,13 +195,21 @@ export function PromptComposer() {
         desc: bot.role || "异步派单给专业成员",
         icon: AtSignIcon,
         run: () => {
-          setComposerText(`@${bot.name} `);
+          const existing = stripSlashTrigger(
+            useWorkspaceStore.getState().draftsBySpace[
+              useWorkspaceStore.getState().activeSpaceId
+            ] ?? "",
+          );
+          const next = existing.trim()
+            ? `@${bot.name} ${existing.replace(/^@\S+\s*/, "")}`
+            : `@${bot.name} `;
+          setComposerText(next);
           textareaRef.current?.focus();
         },
       });
     }
     return base;
-  }, [fillComposer, setActiveDialog, setComposerText, setView, workerBots]);
+  }, [setActiveDialog, setComposerText, setView, workerBots]);
 
   const slashCandidates = useMemo(() => {
     if (slashQuery === null) return [];
@@ -227,9 +286,7 @@ export function PromptComposer() {
   const handleSubmit = () => {
     if (!canSend || needsModel) return;
     if (isStreaming) {
-      if (hasDraft) {
-        queueMessage(composerText);
-      }
+      queueMessage(composerText);
       return;
     }
     sendMessage();
@@ -268,40 +325,87 @@ export function PromptComposer() {
       onDrop={handleDrop}
     >
       <div className="relative mx-auto max-w-[700px]">
-        {/* Queued next message bar when user submits while assistant is streaming */}
-        {queuedMessage && (
-          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-1.5 text-xs ring-1 ring-border">
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
-              <span className="shrink-0 font-medium text-foreground">
-                待发送：
-              </span>
-              <span className="truncate">{queuedMessage}</span>
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="size-7 rounded-md text-muted-foreground hover:text-foreground"
-                aria-label="编辑待发消息"
-                title="拉回输入框编辑"
-                onClick={popQueuedMessageToDraft}
+        {/* Queued messages list when user submits while assistant is streaming */}
+        {queuedMessages.length > 0 && (
+          <div className="mb-1.5 flex flex-col gap-1">
+            {queuedMessages.map((qItem, idx) => (
+              <div
+                key={qItem.id}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-1.5 text-xs ring-1",
+                  qItem.error ? "ring-destructive/40" : "ring-border",
+                )}
               >
-                <PencilIcon className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                aria-label="取消待发消息"
-                title="取消排队"
-                onClick={clearQueuedMessage}
-              >
-                <XIcon className="size-3.5" />
-              </Button>
-            </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  {qItem.sending ? (
+                    <Spinner className="size-3.5 shrink-0 text-info-foreground" />
+                  ) : qItem.error ? (
+                    <AlertCircleIcon className="size-3.5 shrink-0 text-destructive-foreground" />
+                  ) : (
+                    <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
+                  )}
+                  <span className="shrink-0 font-medium text-foreground">
+                    {qItem.sending
+                      ? "发送中："
+                      : qItem.error
+                        ? "发送失败："
+                        : queuedMessages.length > 1
+                          ? `待发 #${idx + 1}：`
+                          : "待发送："}
+                  </span>
+                  {qItem.topicName && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      {qItem.topicName}
+                    </span>
+                  )}
+                  <span className="truncate">
+                    {qItem.text || (qItem.quote ? `引用：${qItem.quote.snippet}` : "")}
+                  </span>
+                  {qItem.error && (
+                    <span className="shrink-0 text-destructive-foreground">
+                      （{qItem.error}）
+                    </span>
+                  )}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  {qItem.error && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 rounded-md px-2 text-xs text-info-foreground hover:text-info-foreground"
+                      onClick={() => retryQueuedMessage(qItem.id)}
+                    >
+                      重试
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={qItem.sending}
+                    className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                    aria-label="编辑待发消息"
+                    title="拉回输入框编辑"
+                    onClick={() => popQueuedMessageToDraft(qItem.id)}
+                  >
+                    <PencilIcon className="size-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={qItem.sending}
+                    className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
+                    aria-label="取消待发消息"
+                    title="移除该条待发消息"
+                    onClick={() => removeQueuedMessage(qItem.id)}
+                  >
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </span>
+              </div>
+            ))}
           </div>
         )}
 
@@ -413,16 +517,31 @@ export function PromptComposer() {
             </div>
           )}
 
-          {/* Removable quote chip (never overwrites user draft) */}
+          {/* Removable quote chip (never overwrites user draft; keeps fullText for sending) */}
           {composerQuote && (
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1.5 text-xs ring-1 ring-border">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                <QuoteIcon className="size-3.5 shrink-0 text-info-foreground" />
-                <span className="shrink-0 font-medium text-foreground">
-                  {composerQuote.label}：
+              {composerQuote.sourceId && composerQuote.sourceKind === "message" ? (
+                <button
+                  type="button"
+                  onClick={() => void openSourceMessage(composerQuote.sourceId!)}
+                  title="点击查看引用原文"
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <QuoteIcon className="size-3.5 shrink-0 text-info-foreground" />
+                  <span className="shrink-0 font-medium text-foreground">
+                    {composerQuote.label}：
+                  </span>
+                  <span className="truncate">{composerQuote.snippet}</span>
+                </button>
+              ) : (
+                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <QuoteIcon className="size-3.5 shrink-0 text-info-foreground" />
+                  <span className="shrink-0 font-medium text-foreground">
+                    {composerQuote.label}：
+                  </span>
+                  <span className="truncate">{composerQuote.snippet}</span>
                 </span>
-                <span className="truncate">{composerQuote.snippet}</span>
-              </span>
+              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -456,6 +575,10 @@ export function PromptComposer() {
               }, 120);
             }}
             onKeyDown={(e) => {
+              // Always let IME composition finish first (Chinese/Japanese/Korean input methods)
+              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                return;
+              }
               if (mentionOpen) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -648,14 +771,14 @@ export function PromptComposer() {
             )}
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {isStreaming && hasDraft && !needsModel && (
+              {isStreaming && canSend && !needsModel && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   className="h-7 gap-1 rounded-lg px-2.5 text-xs"
                   onClick={handleSubmit}
-                  title="当前回复完成后自动发出"
+                  title="加入待发队列，当前回复完成后按顺序自动发出"
                 >
                   <ClockIcon className="size-3.5" />
                   <span>排队</span>

@@ -158,6 +158,15 @@ export interface Task {
 
 export type PendingKind = "question" | "action_approval";
 export type PendingStatus = "pending" | "approved" | "edited_approved" | "rejected" | "expired";
+export type PendingExecutionStatus = "executing" | "succeeded" | "failed";
+
+export interface PendingExecutionResult {
+  status: PendingExecutionStatus;
+  ok?: boolean;
+  output?: unknown;
+  error?: string;
+  updatedAt?: string;
+}
 
 export interface PendingItem {
   id: string;
@@ -169,6 +178,7 @@ export interface PendingItem {
   title: string;
   preview: Record<string, unknown>;
   status: PendingStatus;
+  executionResult?: PendingExecutionResult | null;
   createdAt: string;
 }
 

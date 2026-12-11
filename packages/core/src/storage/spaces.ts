@@ -13,6 +13,7 @@ import type {
   MessageSenderType,
   MessageSummary,
   ModelProfileKey,
+  PendingExecutionResult,
   PendingItem,
   PendingKind,
   PendingStatus,
@@ -109,6 +110,7 @@ interface PendingRow {
   title: string;
   preview_json: string;
   status: PendingStatus;
+  execution_result_json: string | null;
   created_at: string;
 }
 
@@ -330,6 +332,30 @@ function mapTaskRow(row: TaskRow): Task {
   };
 }
 
+function parsePendingExecutionResult(
+  raw: string | null | undefined,
+): PendingExecutionResult | null {
+  const parsed = safeParseJson<Record<string, unknown> | null>(raw ?? null, null);
+  if (!parsed || typeof parsed !== "object") return null;
+  const rawStatus = parsed.status;
+  const status =
+    rawStatus === "executing" || rawStatus === "succeeded" || rawStatus === "failed"
+      ? rawStatus
+      : parsed.ok === false
+        ? "failed"
+        : parsed.ok === true
+          ? "succeeded"
+          : null;
+  if (!status) return null;
+  return {
+    status,
+    ...(typeof parsed.ok === "boolean" ? { ok: parsed.ok } : {}),
+    ...("output" in parsed ? { output: parsed.output } : {}),
+    ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
+    ...(typeof parsed.updatedAt === "string" ? { updatedAt: parsed.updatedAt } : {}),
+  };
+}
+
 function mapPendingRow(row: PendingRow): PendingItem {
   return {
     id: row.id,
@@ -341,6 +367,7 @@ function mapPendingRow(row: PendingRow): PendingItem {
     title: row.title,
     preview: safeParseJson<Record<string, unknown>>(row.preview_json, {}),
     status: row.status,
+    executionResult: parsePendingExecutionResult(row.execution_result_json),
     createdAt: row.created_at,
   };
 }
@@ -1293,6 +1320,54 @@ export class SpaceRepository {
     return row ? mapMessageRow(row) : null;
   }
 
+  getMessageWithContext(
+    spaceId: string,
+    messageId: string,
+    contextCount = 2,
+  ): { message: SpaceMessage; before: SpaceMessage[]; after: SpaceMessage[] } | null {
+    const target = this.db
+      .prepare(
+        `SELECT rowid, id, space_id, topic_id, sender_type, sender_bot_id, kind, content, meta_json, archived_in_summary_id, created_at
+         FROM messages
+         WHERE id = ? AND space_id = ?`,
+      )
+      .get(messageId, spaceId) as unknown as (MessageRow & { rowid: number }) | undefined;
+    if (!target) return null;
+
+    const safeCount = Math.max(0, Math.min(10, Math.floor(contextCount)));
+    const beforeRows =
+      safeCount > 0
+        ? (this.db
+            .prepare(
+              `SELECT id, space_id, topic_id, sender_type, sender_bot_id, kind, content, meta_json, archived_in_summary_id, created_at
+               FROM messages
+               WHERE space_id = ? AND rowid < ?
+               ORDER BY rowid DESC
+               LIMIT ?`,
+            )
+            .all(spaceId, target.rowid, safeCount) as unknown as MessageRow[])
+        : [];
+
+    const afterRows =
+      safeCount > 0
+        ? (this.db
+            .prepare(
+              `SELECT id, space_id, topic_id, sender_type, sender_bot_id, kind, content, meta_json, archived_in_summary_id, created_at
+               FROM messages
+               WHERE space_id = ? AND rowid > ?
+               ORDER BY rowid ASC
+               LIMIT ?`,
+            )
+            .all(spaceId, target.rowid, safeCount) as unknown as MessageRow[])
+        : [];
+
+    return {
+      message: mapMessageRow(target),
+      before: beforeRows.reverse().map(mapMessageRow),
+      after: afterRows.map(mapMessageRow),
+    };
+  }
+
   updateMessageTopic(
     spaceId: string,
     messageId: string,
@@ -1488,17 +1563,32 @@ export class SpaceRepository {
         .all(spaceId) as unknown as TaskRow[]
     ).map(mapTaskRow);
 
-    const pendingItems = (
+    // Always return ALL unresolved pending items so older approvals can never be crowded out,
+    // plus the most recent 50 resolved records for history display.
+    const unresolvedPending = (
       this.db
         .prepare(
-          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, created_at
+          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, execution_result_json, created_at
            FROM pending_items
-           WHERE space_id = ?
+           WHERE space_id = ? AND status = 'pending'
+           ORDER BY created_at DESC`,
+        )
+        .all(spaceId) as unknown as PendingRow[]
+    ).map(mapPendingRow);
+
+    const recentResolvedPending = (
+      this.db
+        .prepare(
+          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, execution_result_json, created_at
+           FROM pending_items
+           WHERE space_id = ? AND status != 'pending'
            ORDER BY created_at DESC
            LIMIT 50`,
         )
         .all(spaceId) as unknown as PendingRow[]
     ).map(mapPendingRow);
+
+    const pendingItems = [...unresolvedPending, ...recentResolvedPending];
 
     const memories = this.listMemories(spaceId);
 

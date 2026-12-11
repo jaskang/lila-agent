@@ -96,6 +96,7 @@ export function ChatView() {
   const resolvingPendingIds = useWorkspaceStore((s) => s.resolvingPendingIds);
   const updatePendingDraft = useWorkspaceStore((s) => s.updatePendingDraft);
   const updatePendingPrTitle = useWorkspaceStore((s) => s.updatePendingPrTitle);
+  const updatePendingField = useWorkspaceStore((s) => s.updatePendingField);
   const resolvePending = useWorkspaceStore((s) => s.resolvePending);
   const retryMessage = useWorkspaceStore((s) => s.retryMessage);
   const updateMessageTopic = useWorkspaceStore((s) => s.updateMessageTopic);
@@ -141,11 +142,14 @@ export function ChatView() {
       .catch(() => undefined);
   };
 
-  const quoteMessage = (label: string, text: string) => {
-    const snippet = text.trim().slice(0, 140).replace(/\n+/g, " ");
+  const quoteMessage = (label: string, text: string, sourceId?: string) => {
+    const trimmed = text.trim();
+    const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
     setComposerQuote({
       label,
-      snippet: `${snippet}${text.trim().length > 140 ? "…" : ""}`,
+      snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+      fullText: trimmed,
+      ...(sourceId ? { sourceId, sourceKind: "message" as const } : {}),
     });
   };
 
@@ -794,6 +798,9 @@ export function ChatView() {
                                     onPrTitleChange={(val) =>
                                       updatePendingPrTitle(pendingItem.id, val)
                                     }
+                                    onFieldChange={(key, val) =>
+                                      updatePendingField(pendingItem.id, key, val)
+                                    }
                                     onOpenDiff={() =>
                                       openTaskSheet(pendingItem.taskId)
                                     }
@@ -876,7 +883,9 @@ export function ChatView() {
                                   className="size-7 rounded-md text-muted-foreground hover:text-foreground"
                                   aria-label="引用追问"
                                   title="引用追问"
-                                  onClick={() => quoteMessage(`${msg.author} 的回复`, displayContent)}
+                                  onClick={() =>
+                                    quoteMessage(`${msg.author} 的回复`, displayContent, msg.id)
+                                  }
                                 >
                                   <QuoteIcon className="size-3.5" />
                                 </Button>
@@ -918,6 +927,9 @@ export function ChatView() {
                           }
                           onPrTitleChange={(val) =>
                             updatePendingPrTitle(pendingItem.id, val)
+                          }
+                          onFieldChange={(key, val) =>
+                            updatePendingField(pendingItem.id, key, val)
                           }
                           onOpenDiff={() => openTaskSheet(pendingItem.taskId)}
                           onResolve={(decision, extra) =>

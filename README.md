@@ -21,7 +21,7 @@ LILA_CORE_PORT=47892 LILA_DATA_DIR=.lila-dev/second pnpm dev
 
 首次启动后，输入栏会引导你设置对话模型。在「应用设置 → 模型与路由」中填写服务商的 API Key，并测试连接。外部账号在应用设置中连接，再到各空间的数据源页面勾选所需范围。
 
-渲染层支持热更新。修改 Core、协议或连接器代码后，在另一个终端运行 `pnpm build:core`，开发 Core 会在编译产物更新后自动重启。
+渲染层支持热更新；`pnpm dev` 同时会监听 `protocol`、`plugins` 与 `core` 的源码变更，自动按依赖顺序增量编译并重启开发 Core。
 
 ## 开发检查
 

@@ -109,6 +109,13 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("space.message.get"),
+    spaceId: z.string().min(1),
+    messageId: z.string().min(1),
+    contextCount: z.number().int().min(0).max(10).optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("topic.upsert"),
     spaceId: z.string().min(1),
     id: z.string().min(1).optional(),

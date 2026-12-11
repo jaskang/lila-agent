@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { type WorkspaceSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -99,7 +100,7 @@ export function TopTitlebar() {
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <span>{leftClosed ? "展开左侧栏" : "收起左侧栏"}</span>
-              <Kbd>⌘B</Kbd>
+              <Kbd>{SHORTCUTS.toggleLeft()}</Kbd>
             </TooltipContent>
           </Tooltip>
         </div>
@@ -129,7 +130,9 @@ export function TopTitlebar() {
                         }}
                         aria-current={active ? "true" : undefined}
                         title={
-                          idx < 9 ? `${space.name}（⌘${idx + 1}）` : space.name
+                          idx < 9
+                            ? `${space.name}（${formatShortcut(String(idx + 1))}）`
+                            : space.name
                         }
                         className={cn(
                           "inline-flex h-7 max-w-[148px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium transition-colors active:scale-[0.98]",
@@ -213,7 +216,7 @@ export function TopTitlebar() {
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <span>搜索与命令</span>
-              <Kbd>⌘K</Kbd>
+              <Kbd>{SHORTCUTS.search()}</Kbd>
             </TooltipContent>
           </Tooltip>
 
@@ -222,6 +225,7 @@ export function TopTitlebar() {
               <TooltipTrigger
                 render={
                   <Button
+                    id="toggle-right-pane-btn"
                     variant="ghost"
                     size="icon-sm"
                     className={cn(
@@ -288,7 +292,7 @@ export function TopTitlebar() {
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <span>应用设置</span>
-              <Kbd>⌘,</Kbd>
+              <Kbd>{SHORTCUTS.settings()}</Kbd>
             </TooltipContent>
           </Tooltip>
         </div>

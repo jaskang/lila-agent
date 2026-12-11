@@ -52,6 +52,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
+import { SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import {
   type AppSettingsTab,
@@ -587,7 +588,7 @@ export function AppSettingsView() {
                     : "预览模式"}
               </span>
             </span>
-            <Kbd>⌘,</Kbd>
+            <Kbd>{SHORTCUTS.settings()}</Kbd>
           </div>
         </nav>
 

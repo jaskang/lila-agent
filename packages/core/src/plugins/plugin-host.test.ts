@@ -209,4 +209,203 @@ describe("M3 PluginHost, EventRouter, action approval gate, and ScheduleService 
     expect(digestRes.message.kind).toBe("digest");
     expect(plugins.listEvents(space.id, { onlyUndigested: true })).toHaveLength(0);
   });
+
+  it("tracks executing -> succeeded / failed transitions, merges multi-field edits, and never crowds out old pending items", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lila-pending-trust-"));
+    const db = openCoreDatabase(join(dir, "lila-v2.db"));
+    const spaces = new SpaceRepository(db);
+    const tasks = new TaskRepository(db);
+    const plugins = new PluginRepository(db);
+    const secrets = new InMemorySecretStore();
+    const events: ServerEvent[] = [];
+
+    cleanups.push(() => {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const createdIssues: Array<{ repo: string; title: string; body: string }> = [];
+    let shouldFail = false;
+    const mockGitHub: ConnectorDefinition = {
+      id: "github",
+      displayName: "GitHub",
+      description: "Test GitHub connector",
+      authMode: "credentials",
+      ingestMode: "poll",
+      auth: {
+        async startAuth() {
+          return { displayName: "GitHub · test", secret: { token: "ghp_test" } };
+        },
+        async testConnection() {
+          return { ok: true };
+        },
+      },
+      async listScopes() {
+        return [{ externalId: "acme/app", name: "acme/app", scopeType: "repo" }];
+      },
+      actions: [
+        {
+          name: "create_issue",
+          description: "创建 Issue",
+          riskLevel: "write",
+          inputSchema: z.object({
+            repo: z.string(),
+            title: z.string(),
+            body: z.string(),
+          }),
+          async formatPreview(input) {
+            const parsed = input as { repo: string; title: string; body: string };
+            return {
+              summary: `在 ${parsed.repo} 创建 Issue`,
+              fields: [
+                { label: "目标仓库", value: parsed.repo },
+                { label: "标题", value: parsed.title, editable: true, fieldKey: "title" },
+                { label: "正文", value: parsed.body, editable: true, fieldKey: "body" },
+              ],
+            };
+          },
+          async execute(input) {
+            if (shouldFail) {
+              throw new Error("GitHub API 502 Bad Gateway");
+            }
+            const parsed = input as { repo: string; title: string; body: string };
+            createdIssues.push(parsed);
+            return { number: 123, url: "https://github.com/acme/app/issues/123" };
+          },
+        },
+      ],
+    };
+
+    const registry = new ConnectorRegistry();
+    registry.register(mockGitHub);
+
+    const pluginHost = new PluginHost({
+      connectors: registry,
+      plugins,
+      spaces,
+      tasks,
+      secrets,
+      emitEvent: (ev) => events.push(ev),
+    });
+
+    const space = spaces.create({ name: "信任测试空间" });
+    const leadBot = spaces.ensureLeadBot(space.id);
+    const { account } = await pluginHost.startAuth({
+      connectorId: "github",
+      params: {},
+    });
+    plugins.bindScope({
+      spaceId: space.id,
+      accountId: account.id,
+      scopeExternalId: "acme/app",
+      scopeName: "acme/app",
+      scopeType: "repo",
+    });
+
+    // 1. Multi-field edits + executing -> succeeded transition with receipt
+    const okProposal = await pluginHost.invokeAction({
+      spaceId: space.id,
+      botId: leadBot.id,
+      connectorId: "github",
+      actionName: "create_issue",
+      input: { repo: "acme/app", title: "原标题", body: "原正文" },
+    });
+    const okId = okProposal.pendingItem!.id;
+    events.length = 0;
+
+    const okRes = await pluginHost.resolveConnectorPending(okId, "edited_approved", {
+      edits: { title: "修改后的标题", body: "修改后的正文内容" },
+    });
+    expect(createdIssues).toEqual([
+      { repo: "acme/app", title: "修改后的标题", body: "修改后的正文内容" },
+    ]);
+    expect(okRes.item.executionResult?.status).toBe("succeeded");
+    expect(okRes.item.executionResult?.output).toEqual({
+      number: 123,
+      url: "https://github.com/acme/app/issues/123",
+    });
+    const okStatuses = events
+      .filter((e) => e.type === "pending.updated" && e.item.id === okId)
+      .map((e) => (e.type === "pending.updated" ? e.item.executionResult?.status : null));
+    expect(okStatuses).toEqual(["executing", "succeeded"]);
+
+    // 2. Failed external call records failed status + error message (never shows succeeded)
+    shouldFail = true;
+    const failProposal = await pluginHost.invokeAction({
+      spaceId: space.id,
+      botId: leadBot.id,
+      connectorId: "github",
+      actionName: "create_issue",
+      input: { repo: "acme/app", title: "会失败的 Issue", body: "正文" },
+    });
+    const failId = failProposal.pendingItem!.id;
+    events.length = 0;
+
+    await expect(
+      pluginHost.resolveConnectorPending(failId, "approved"),
+    ).rejects.toThrow("GitHub API 502 Bad Gateway");
+
+    const persistedFailed = tasks.getPendingItem(failId);
+    expect(persistedFailed?.executionResult?.status).toBe("failed");
+    expect(persistedFailed?.executionResult?.error).toContain("502 Bad Gateway");
+    const failStatuses = events
+      .filter((e) => e.type === "pending.updated" && e.item.id === failId)
+      .map((e) => (e.type === "pending.updated" ? e.item.executionResult?.status : null));
+    expect(failStatuses).toEqual(["executing", "failed"]);
+
+    // 3. Old unresolved pending items remain visible even after 55 newer resolved items
+    const oldPending1 = tasks.createPendingItem({
+      spaceId: space.id,
+      botId: leadBot.id,
+      kind: "action_approval",
+      title: "最早待拍板 1",
+      preview: { summary: "最早待拍板 1" },
+    });
+    const oldPending2 = tasks.createPendingItem({
+      spaceId: space.id,
+      botId: leadBot.id,
+      kind: "action_approval",
+      title: "最早待拍板 2",
+      preview: { summary: "最早待拍板 2" },
+    });
+    for (let i = 0; i < 55; i++) {
+      const p = tasks.createPendingItem({
+        spaceId: space.id,
+        botId: leadBot.id,
+        kind: "action_approval",
+        title: `已处理记录 ${i}`,
+        preview: { summary: `已处理记录 ${i}` },
+      });
+      tasks.resolvePendingAtomic(p.id, "rejected");
+    }
+
+    const snapshot = spaces.openSnapshot(space.id);
+    const unresolvedIds = snapshot!.pendingItems
+      .filter((p) => p.status === "pending")
+      .map((p) => p.id);
+    expect(unresolvedIds).toContain(oldPending1.id);
+    expect(unresolvedIds).toContain(oldPending2.id);
+
+    // 4. getMessageWithContext retrieves older messages outside the recent 200 window
+    const m1 = spaces.appendMessage({
+      spaceId: space.id,
+      senderType: "user",
+      content: "很早之前的背景消息",
+    });
+    const m2 = spaces.appendMessage({
+      spaceId: space.id,
+      senderType: "lead",
+      senderBotId: leadBot.id,
+      content: "记忆来源的原始回复内容",
+    });
+    const m3 = spaces.appendMessage({
+      spaceId: space.id,
+      senderType: "user",
+      content: "紧随其后的追问",
+    });
+    const ctx = spaces.getMessageWithContext(space.id, m2.id, 1);
+    expect(ctx?.message.id).toBe(m2.id);
+    expect(ctx?.before.map((m) => m.id)).toEqual([m1.id]);
+    expect(ctx?.after.map((m) => m.id)).toEqual([m3.id]);
+  });
 });

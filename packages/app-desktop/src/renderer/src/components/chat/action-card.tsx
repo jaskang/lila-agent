@@ -1,9 +1,11 @@
 import {
+  AlertCircleIcon,
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   HelpCircleIcon,
   TerminalIcon,
@@ -15,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { resolveSuccessLabel } from "@/store/pending-mapper";
 import {
   useWorkspaceStore,
   type PendingItem,
@@ -27,11 +30,30 @@ interface ActionCardProps {
   highlighted?: boolean;
   onDraftChange: (draft: string) => void;
   onPrTitleChange: (title: string) => void;
+  onFieldChange?: (fieldKey: string, value: string) => void;
   onOpenDiff: () => void;
   onResolve: (
     decision: "approved" | "rejected" | "answered",
     extra?: { answer?: string; note?: string },
   ) => void;
+}
+
+function isSingleLineField(fieldKey?: string, label?: string): boolean {
+  if (fieldKey && /^(title|subject|name|to|cc|repo|dueOn|head|base)$/i.test(fieldKey)) {
+    return true;
+  }
+  if (label && /标题|主题|收件人|名称|日期/.test(label)) {
+    return true;
+  }
+  return false;
+}
+
+function openExternalUrl(url: string): void {
+  if (window.lila?.openExternal) {
+    void window.lila.openExternal(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 export function ActionCard({
@@ -40,19 +62,31 @@ export function ActionCard({
   highlighted = false,
   onDraftChange,
   onPrTitleChange,
+  onFieldChange,
   onOpenDiff,
   onResolve,
 }: ActionCardProps) {
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const resolved = item.status !== "pending";
+  const isExecuting =
+    item.status === "approved" && item.executionStatus === "executing";
+  const isExecutionFailed =
+    item.status === "approved" && item.executionStatus === "failed";
   const isPr = item.kind === "pr";
   const isCommand = item.kind === "command";
   const isQuestion = item.kind === "question";
+  const hasStructuredFields = Boolean(
+    !isCommand && !isQuestion && item.fields && item.fields.length > 0,
+  );
 
   const [commandNote, setCommandNote] = useState("");
   const [answerText, setAnswerText] = useState("");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(isExecutionFailed);
   const draftRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (isExecutionFailed) setExpanded(true);
+  }, [isExecutionFailed]);
 
   useEffect(() => {
     const el = draftRef.current;
@@ -92,33 +126,33 @@ export function ActionCard({
           : null
         : item.target || null;
 
-  const dotTone: Tone =
-    item.status === "approved"
-      ? "success"
-      : item.status === "rejected"
-        ? "muted"
-        : isCommand
-          ? "destructive"
-          : "warning";
-
-  const statusLabel =
-    item.status === "approved"
-      ? isPr
-        ? "已创建 PR"
-        : isCommand
-          ? "已批准执行"
-          : isQuestion
-            ? "已回复"
-            : "已发送"
-      : item.status === "rejected"
-        ? isQuestion
-          ? "暂未回答"
-          : "已驳回"
-        : isQuestion
-          ? "待回答"
+  const dotTone: Tone = isExecuting
+    ? "info"
+    : isExecutionFailed
+      ? "destructive"
+      : item.status === "approved"
+        ? "success"
+        : item.status === "rejected"
+          ? "muted"
           : isCommand
-            ? "高风险确认"
-            : "待确认";
+            ? "destructive"
+            : "warning";
+
+  const statusLabel = isExecuting
+    ? "已批准，正在提交…"
+    : isExecutionFailed
+      ? "提交失败"
+      : item.status === "approved"
+        ? resolveSuccessLabel(item)
+        : item.status === "rejected"
+          ? isQuestion
+            ? "暂未回答"
+            : "已驳回"
+          : isQuestion
+            ? "待回答"
+            : isCommand
+              ? "高风险确认"
+              : "待确认";
 
   const resolvedTime = item.createdAt
     ? new Date(item.createdAt).toLocaleTimeString("zh-CN", {
@@ -129,13 +163,31 @@ export function ActionCard({
     : "";
   const disabled = resolved || submitting;
 
+  const getFieldValue = (fieldKey: string | undefined, fallback: string) =>
+    fieldKey ? (item.fieldEdits?.[fieldKey] ?? fallback) : fallback;
+
+  const handleStructuredFieldChange = (fieldKey: string, value: string) => {
+    if (onFieldChange) {
+      onFieldChange(fieldKey, value);
+    } else if (fieldKey === "title") {
+      onPrTitleChange(value);
+    } else {
+      onDraftChange(value);
+    }
+  };
+
   // Resolved cards render a lightweight read-only record (collapsed 1-line or expanded detail panel)
   if (resolved) {
     return (
       <div
         id={`card-${item.id}`}
         className={cn(
-          "rounded-xl bg-surface text-xs ring-1 ring-border/70 transition-colors",
+          "rounded-xl bg-surface text-xs ring-1 transition-colors",
+          isExecutionFailed
+            ? "ring-destructive/40"
+            : isExecuting
+              ? "ring-info/40"
+              : "ring-border/70",
           !expanded && "hover:bg-muted/60",
           highlighted && "lila-arrive-highlight",
         )}
@@ -149,18 +201,37 @@ export function ActionCard({
             <span
               className={cn(
                 "inline-flex size-5 shrink-0 items-center justify-center rounded-md",
-                item.status === "approved"
-                  ? "bg-success/10 text-success-foreground"
-                  : "bg-muted text-muted-foreground",
+                isExecuting
+                  ? "bg-info/10 text-info-foreground"
+                  : isExecutionFailed
+                    ? "bg-destructive/10 text-destructive-foreground"
+                    : item.status === "approved"
+                      ? "bg-success/10 text-success-foreground"
+                      : "bg-muted text-muted-foreground",
               )}
             >
-              {item.status === "approved" ? (
+              {isExecuting ? (
+                <Spinner className="size-3" />
+              ) : isExecutionFailed ? (
+                <AlertCircleIcon className="size-3" />
+              ) : item.status === "approved" ? (
                 <CheckIcon className="size-3" />
               ) : (
                 <XIcon className="size-3" />
               )}
             </span>
-            <span className="shrink-0 font-medium text-foreground">{statusLabel}</span>
+            <span
+              className={cn(
+                "shrink-0 font-medium",
+                isExecutionFailed
+                  ? "text-destructive-foreground"
+                  : isExecuting
+                    ? "text-info-foreground"
+                    : "text-foreground",
+              )}
+            >
+              {statusLabel}
+            </span>
             <span className="min-w-0 truncate text-muted-foreground">
               {item.title}
               {!item.connectorId && item.target
@@ -175,25 +246,98 @@ export function ActionCard({
               </span>
             )}
           </button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            <span>{expanded ? "收起" : "详情"}</span>
-            {expanded ? (
-              <ChevronUpIcon className="size-3.5" />
-            ) : (
-              <ChevronDownIcon className="size-3.5" />
+          <div className="flex shrink-0 items-center gap-1">
+            {item.receiptUrl && item.executionStatus === "succeeded" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 shrink-0 gap-1 px-2 text-xs text-info-foreground hover:text-info-foreground"
+                onClick={() => openExternalUrl(item.receiptUrl!)}
+              >
+                <span>{item.receiptLabel || "查看结果"}</span>
+                <ExternalLinkIcon className="size-3" />
+              </Button>
             )}
-          </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              <span>{expanded ? "收起" : "详情"}</span>
+              {expanded ? (
+                <ChevronUpIcon className="size-3.5" />
+              ) : (
+                <ChevronDownIcon className="size-3.5" />
+              )}
+            </Button>
+          </div>
         </div>
 
         {expanded && (
-          <div className="border-t border-border/70 px-3 py-2.5">
-            {isPr ? (
+          <div className="flex flex-col gap-2.5 border-t border-border/70 px-3 py-2.5">
+            {isExecutionFailed && (
+              <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-xs leading-relaxed text-destructive-foreground">
+                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">外部系统提交未成功，请核对后决定是否重新发起</div>
+                  {item.executionError && (
+                    <div className="mt-0.5 select-text break-words opacity-90">
+                      {item.executionError}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {hasStructuredFields ? (
+              <div className="flex flex-col gap-2">
+                {item.fields!.map((field, idx) => {
+                  const val = getFieldValue(field.fieldKey, field.value);
+                  return (
+                    <div key={`${field.label}-${idx}`} className="flex flex-col gap-0.5">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        {field.label}
+                      </span>
+                      <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
+                        {val || "（空）"}
+                      </p>
+                    </div>
+                  );
+                })}
+                {item.diffFile && (
+                  <button
+                    type="button"
+                    onClick={onOpenDiff}
+                    className="mt-1 flex min-h-8 w-full items-center justify-between gap-2 rounded-lg bg-background/70 px-2.5 py-1.5 text-left text-xs text-muted-foreground ring-1 ring-border/70 transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <FileDiffIcon className="size-3.5 shrink-0" />
+                      <span className="font-mono text-xs text-foreground">
+                        {item.diffFile}
+                      </span>
+                      {item.diffAdd !== undefined && (
+                        <span className="font-medium text-success-foreground tabular-nums">
+                          +{item.diffAdd}
+                        </span>
+                      )}
+                      {item.diffDel !== undefined && (
+                        <span className="font-medium text-destructive-foreground tabular-nums">
+                          -{item.diffDel}
+                        </span>
+                      )}
+                      {item.diffTests && <span>· {item.diffTests}</span>}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium">
+                      查看变更
+                      <ChevronRightIcon className="size-3.5" />
+                    </span>
+                  </button>
+                )}
+              </div>
+            ) : isPr ? (
               <div className="flex flex-col gap-1.5">
                 {item.prTitle && (
                   <p className="select-text text-sm font-semibold tracking-tight text-foreground">
@@ -342,7 +486,101 @@ export function ActionCard({
 
       {/* Pure Inset Surface */}
       <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border shadow-2xs transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
-        {isPr ? (
+        {hasStructuredFields ? (
+          <div className="divide-y divide-border/70">
+            {item.fields!.some((f) => !f.editable) && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 bg-surface/60 px-3.5 py-2.5 text-xs">
+                {item.fields!
+                  .filter((f) => !f.editable)
+                  .map((field, idx) => (
+                    <div
+                      key={`ro-${field.label}-${idx}`}
+                      className="flex min-w-0 items-baseline gap-1.5"
+                    >
+                      <span className="shrink-0 text-muted-foreground">
+                        {field.label}：
+                      </span>
+                      <span className="select-text break-all font-medium text-foreground">
+                        {field.value}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {item.fields!
+              .filter((f) => f.editable)
+              .map((field, idx) => {
+                const key = field.fieldKey ?? `field-${idx}`;
+                const val = getFieldValue(field.fieldKey, field.value);
+                const singleLine = isSingleLineField(field.fieldKey, field.label);
+                return (
+                  <div key={`ed-${key}`} className="flex flex-col gap-1 px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+                      <span>{field.label}</span>
+                      <span className="opacity-75">可编辑</span>
+                    </div>
+                    {singleLine ? (
+                      <input
+                        type="text"
+                        value={val}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          handleStructuredFieldChange(key, e.target.value)
+                        }
+                        aria-label={field.label}
+                        className="w-full border-0 bg-transparent text-sm font-medium tracking-tight text-foreground outline-none disabled:opacity-75"
+                      />
+                    ) : (
+                      <textarea
+                        rows={Math.min(8, Math.max(2, val.split("\n").length))}
+                        value={val}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          handleStructuredFieldChange(key, e.target.value)
+                        }
+                        aria-label={field.label}
+                        className={cn(
+                          "block max-h-[240px] w-full resize-y border-0 bg-transparent text-sm leading-relaxed text-foreground outline-none disabled:opacity-75",
+                          field.fieldKey === "arguments" && "font-mono text-xs",
+                        )}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+
+            {item.diffFile && (
+              <button
+                type="button"
+                onClick={onOpenDiff}
+                className="flex min-h-9 w-full items-center justify-between gap-2.5 bg-surface px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <FileDiffIcon className="size-3.5 shrink-0" />
+                  <span className="font-mono text-xs text-foreground">
+                    {item.diffFile}
+                  </span>
+                  {item.diffAdd !== undefined && (
+                    <span className="font-medium text-success-foreground tabular-nums">
+                      +{item.diffAdd}
+                    </span>
+                  )}
+                  {item.diffDel !== undefined && (
+                    <span className="font-medium text-destructive-foreground tabular-nums">
+                      -{item.diffDel}
+                    </span>
+                  )}
+                  {item.diffTests && <span>· {item.diffTests}</span>}
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium">
+                  查看变更
+                  <ChevronRightIcon className="size-3.5" />
+                </span>
+              </button>
+            )}
+          </div>
+        ) : isPr ? (
           <>
             <div className="px-3.5 pt-2.5 pb-1">
               <input
@@ -534,7 +772,8 @@ export function ActionCard({
                 >
                   {submitting && <Spinner className="size-3" />}
                   <span>
-                    {isPr ? "推送并创建 PR" : isCommand ? "确认执行命令" : "确认发送"}
+                    {item.confirmLabel ??
+                      (isPr ? "创建 PR" : isCommand ? "确认执行命令" : "确认发送")}
                   </span>
                 </Button>
               </>

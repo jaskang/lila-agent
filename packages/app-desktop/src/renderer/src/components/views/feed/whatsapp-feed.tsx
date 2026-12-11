@@ -890,7 +890,7 @@ export function WhatsAppFeed({
                             onClick={() =>
                               onQuote(
                                 `WhatsApp · ${activeThread.name} (${msg.senderName})`,
-                                msg.displayBody.slice(0, 140),
+                                msg.displayBody,
                               )
                             }
                           >

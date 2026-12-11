@@ -29,6 +29,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import { formatShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 type HistoryResponse = {
@@ -108,7 +109,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
     { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
     { label: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
     { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
-    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, shortcut: "⌘,", run: () => openAppSettings("models") },
+    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, shortcut: SHORTCUTS.settings(), run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
     { label: "应用设置 · 工具与技能", icon: PlugIcon, run: () => openAppSettings("tools") },
     ...(taskId
@@ -178,11 +179,15 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                 size="xs"
                 className="h-7 gap-1 rounded-md px-2.5 text-xs"
                 onClick={() => {
-                  const snippet = message.content.trim().slice(0, 140).replace(/\n+/g, " ");
+                  const trimmed = message.content.trim();
+                  const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
                   close();
                   setComposerQuote({
                     label: `${sender} 的历史消息`,
-                    snippet: `${snippet}${message.content.trim().length > 140 ? "…" : ""}`,
+                    snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+                    fullText: trimmed,
+                    sourceId: message.id,
+                    sourceKind: "message",
                   });
                 }}
               >
@@ -271,10 +276,20 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     key={ev.id}
                     value={`event-${ev.id}`}
                     onSelect={() => {
+                      const fullText = [ev.title, ev.body]
+                        .filter((v): v is string => Boolean(v && v.trim()))
+                        .join("\n\n");
+                      const snippet = (ev.title ?? ev.body)
+                        .trim()
+                        .slice(0, 140)
+                        .replace(/\n+/g, " ");
                       close();
                       setComposerQuote({
                         label: `${ev.connectorId} · ${ev.author}`,
-                        snippet: (ev.title ?? ev.body).trim().slice(0, 140),
+                        snippet: `${snippet}${(ev.title ?? ev.body).trim().length > 140 ? "…" : ""}`,
+                        fullText,
+                        sourceId: ev.id,
+                        sourceKind: "event",
                       });
                     }}
                   >
@@ -305,7 +320,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                       <LayoutGridIcon />
                       <span className="flex-1 truncate">切换到「{sp.name}」空间</span>
                       {spaceIndex >= 0 && spaceIndex < 9 && (
-                        <Kbd>⌘{spaceIndex + 1}</Kbd>
+                        <Kbd>{formatShortcut(String(spaceIndex + 1))}</Kbd>
                       )}
                     </CommandItem>
                   );
@@ -333,15 +348,15 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
             {!query && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
-                  <Kbd>⌘B</Kbd>
+                  <Kbd>{SHORTCUTS.toggleLeft()}</Kbd>
                   <span>收起左栏</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Kbd>⌘,</Kbd>
+                  <Kbd>{SHORTCUTS.settings()}</Kbd>
                   <span>应用设置</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Kbd>⌘1–9</Kbd>
+                  <Kbd>{SHORTCUTS.switchSpace()}</Kbd>
                   <span>切换空间</span>
                 </span>
                 <span className="inline-flex items-center gap-1">

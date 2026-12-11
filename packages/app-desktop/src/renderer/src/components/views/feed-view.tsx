@@ -274,7 +274,16 @@ export function FeedView() {
           contactNames={contactNames}
           workerBots={workerBots}
           onRenameContact={setWhatsAppContactAlias}
-          onQuote={(label, snippet) => setComposerQuote({ label, snippet })}
+          onQuote={(label, rawText) => {
+            const trimmed = rawText.trim();
+            const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
+            setComposerQuote({
+              label,
+              snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+              fullText: trimmed,
+              sourceKind: "event",
+            });
+          }}
           onAskLila={(prompt) => fillComposer(prompt)}
           onAssignBot={(_botName, prompt) => fillComposer(prompt)}
         />
@@ -286,7 +295,16 @@ export function FeedView() {
           contactNames={contactNames}
           workerBots={workerBots}
           onOpenExternal={openOriginalUrl}
-          onQuote={(label, snippet) => setComposerQuote({ label, snippet })}
+          onQuote={(label, rawText) => {
+            const trimmed = rawText.trim();
+            const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
+            setComposerQuote({
+              label,
+              snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+              fullText: trimmed,
+              sourceKind: "event",
+            });
+          }}
           onAskLila={(prompt) => fillComposer(prompt)}
           onAssignBot={(_botName, prompt) => fillComposer(prompt)}
         />

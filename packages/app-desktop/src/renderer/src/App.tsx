@@ -5,6 +5,7 @@ import { StatusDot } from "@/components/icons/brand-icons";
 import { LeftNav } from "@/components/layout/left-nav";
 import { RightPane } from "@/components/layout/right-pane";
 import { TopTitlebar } from "@/components/layout/top-titlebar";
+import { SourceMessageDialog } from "@/components/overlays/source-message-dialog";
 import { TaskTraceSheet } from "@/components/overlays/task-trace-sheet";
 import { WorkspaceDialogs } from "@/components/overlays/workspace-dialogs";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,8 @@ export function App() {
   const isDesktop = window.lila !== undefined;
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const coreSynced = useWorkspaceStore((s) => s.coreSynced);
+  const hasHydratedOnce = useWorkspaceStore((s) => s.hasHydratedOnce);
+  const lastCoreSyncAt = useWorkspaceStore((s) => s.lastCoreSyncAt);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setCoreStatus = useWorkspaceStore((s) => s.setCoreStatus);
   const setCoreUrl = useWorkspaceStore((s) => s.setCoreUrl);
@@ -54,7 +57,18 @@ export function App() {
   const [narrowWindow, setNarrowWindow] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 1120 : false,
   );
-  const workspaceReady = !isDesktop || (coreStatus === "connected" && coreSynced);
+  // Keep already-loaded workspace visible on subsequent Core disconnects so users never lose reading/draft context
+  const workspaceReady =
+    !isDesktop || hasHydratedOnce || (coreStatus === "connected" && coreSynced);
+  const showDisconnectedBanner =
+    isDesktop && hasHydratedOnce && coreStatus !== "connected";
+  const lastSyncClock = lastCoreSyncAt
+    ? new Date(lastCoreSyncAt).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : null;
 
   useEffect(() => {
     const onResize = () => setNarrowWindow(window.innerWidth <= 1120);
@@ -265,6 +279,39 @@ export function App() {
     <div className="lila-shell flex h-screen w-screen flex-col overflow-hidden text-foreground">
       <TopTitlebar />
 
+      {showDisconnectedBanner && (
+        <div
+          role="status"
+          className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-xl bg-warning/10 px-3.5 py-1.5 text-xs text-warning-foreground ring-1 ring-warning/25"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {coreStatus === "reconnecting" || coreStatus === "connecting" ? (
+              <Spinner className="size-3.5 shrink-0" />
+            ) : (
+              <StatusDot tone="warning" />
+            )}
+            <span className="truncate">
+              {coreStatus === "reconnecting"
+                ? "本地 Core 已断开，正在自动重连…"
+                : coreStatus === "connecting"
+                  ? "正在重新连接本地 Core…"
+                  : "本地 Core 当前未连接"}
+              {lastSyncClock ? ` · 上次同步 ${lastSyncClock}` : ""}
+              {" · 可继续阅读与撰写草稿，连接恢复后即可发送"}
+            </span>
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="h-6 shrink-0 rounded-md px-2 text-xs"
+            onClick={() => setConnectionAttempt((attempt) => attempt + 1)}
+          >
+            重试连接
+          </Button>
+        </div>
+      )}
+
       {appSettingsOpen ? (
         <AppSettingsView />
       ) : (
@@ -324,6 +371,7 @@ export function App() {
       )}
 
       <TaskTraceSheet />
+      <SourceMessageDialog />
       <WorkspaceDialogs />
     </div>
   );

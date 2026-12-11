@@ -15,6 +15,7 @@ import type {
   ModelProviderModelsResult,
   ModelProviderTestResult,
   ModelSettingsSnapshot,
+  PendingExecutionStatus,
   PendingItem as CorePendingItem,
   ScopeDescriptor,
   ServerEvent,
@@ -34,6 +35,18 @@ import type {
 import { create } from "zustand";
 import { toast } from "@/components/ui/toast";
 import { coreClient, type CoreConnectionState } from "@/lib/core-client";
+import {
+  INITIAL_CONNECTORS,
+  INITIAL_DRAWER_STEPS,
+  INITIAL_SPACES,
+  MODEL_PROFILES,
+} from "./demo-data";
+import {
+  buildPendingResolvePayload,
+  connectorIdToIcon,
+  mapCorePendingToUiPending,
+  resolveSuccessLabel,
+} from "./pending-mapper";
 
 export type ViewMode =
   | "chat"
@@ -94,6 +107,9 @@ export interface SpaceSchedule {
   id: string;
   name: string;
   cron: string;
+  timezone?: string;
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
   desc: string;
   enabled: boolean;
 }
@@ -121,6 +137,37 @@ export interface SpaceBot {
 export interface ComposerQuote {
   label: string;
   snippet: string;
+  fullText?: string;
+  sourceId?: string;
+  sourceKind?: "message" | "event" | "memory";
+}
+
+export interface QueuedMessageItem {
+  id: string;
+  text: string;
+  quote?: ComposerQuote | null;
+  topicId: string | null;
+  topicName?: string;
+  createdAt: string;
+  sending?: boolean;
+  error?: string;
+}
+
+export interface InspectedMessageState {
+  spaceId: string;
+  messageId: string;
+  loading: boolean;
+  error?: string;
+  message?: CoreSpaceMessage;
+  before: CoreSpaceMessage[];
+  after: CoreSpaceMessage[];
+}
+
+export interface PendingPreviewField {
+  label: string;
+  value: string;
+  editable?: boolean;
+  fieldKey?: string;
 }
 
 export interface SpaceArtifact {
@@ -230,12 +277,21 @@ export interface PendingItem {
   command?: string;
   options?: string[];
   draft: string;
+  fields?: PendingPreviewField[];
+  fieldEdits?: Record<string, string>;
+  actionName?: string;
+  confirmLabel?: string;
   diffFile?: string;
   diffAdd?: number;
   diffDel?: number;
   diffTests?: string;
   warning: string;
   status: "pending" | "approved" | "rejected";
+  executionStatus?: PendingExecutionStatus;
+  executionOutput?: unknown;
+  executionError?: string;
+  receiptUrl?: string;
+  receiptLabel?: string;
   hasDiff?: boolean;
   connectorId?: string;
   accountId?: string;
@@ -301,230 +357,6 @@ export interface ModelProfile {
 }
 
 export type ActiveDialog = null | "cmd" | "add-bot" | "new-space" | "qr";
-
-const INITIAL_SPACES: WorkspaceSpace[] = [
-  {
-    id: "work",
-    name: "工作",
-    icon: "space",
-    description: "统筹日常多项目事务、跨系统消息汇总与本地研发任务。",
-    topics: [
-      { id: "all", name: "全部主题", dot: "muted" },
-      { id: "mall", name: "商城改版", dot: "warning" },
-      { id: "bi", name: "数据看板", dot: "info" },
-      { id: "general", name: "日常通用", dot: "muted" },
-    ],
-    scopes: [
-      { id: "sc-1", icon: "whatsapp", name: "WhatsApp · 客户对接群", detail: "高优穿透：陈总（VIP）", dot: "success", enabled: true },
-      { id: "sc-2", icon: "github", name: "GitHub · acme/commerce-app", detail: "增量同步 PR / Issue / CI", dot: "info", enabled: true },
-      { id: "sc-3", icon: "asana", name: "Asana · Q4 产品研发总看板", detail: "每 10 分钟同步任务变更", dot: "warning", enabled: true },
-      { id: "sc-4", icon: "mail", name: "工作邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
-      { id: "sc-5", icon: "folder", name: "本地工作区 · ~/code/commerce-app", detail: "OS 沙箱写保护", dot: "muted", enabled: true },
-    ],
-    events: [
-      { id: "ev-1", source: "WhatsApp", icon: "whatsapp", time: "10:02", author: "陈总（VIP）", urgent: true, topicName: "商城改版", title: "测试环境并发刷新偶尔掉登录态", body: "刚测试同事反馈多开标签页刷新会踢回登录页，今天下午前能修复上线吗？" },
-      { id: "ev-2", source: "GitHub", icon: "github", time: "09:46", author: "ci-bot", urgent: false, topicName: "商城改版", title: "PR #418 CI Checks Passed", body: "acme/commerce-app 分支构建与 42 项集成测试通过，等待合入登录后置修复。" },
-      { id: "ev-3", source: "Asana", icon: "asana", time: "09:20", author: "周磊", urgent: false, topicName: "商城改版", title: "任务「支付回调压测」截止时间更新", body: "截止时间由周五调整为明天 18:00，与数据看板导出接口共用同一后端小组排期。" },
-      { id: "ev-4", source: "Email", icon: "mail", time: "09:05", author: "林楠", urgent: false, topicName: "数据看板", title: "新版 Q4 核心指标口径表格（请确认）", body: "附件更新了复购率与留存率 SQL 口径，请确认对外看板是否统一剔除内部测试单。" },
-      { id: "ev-5", source: "Asana", icon: "asana", time: "昨天 19:15", author: "张明", urgent: false, topicName: "数据看板", title: "周报导出接口移至「待评审」", body: "已完成 CSV 流式导出改造，百万行耗时从 28s 降至 4.2s。" },
-      { id: "ev-6", source: "WhatsApp", icon: "whatsapp", time: "昨天 17:40", author: "客户对接群 · 小吴", urgent: false, topicName: "日常通用", title: "周五下午例行对账会议时间确认", body: "暂定周五 15:00 腾讯会议同步上线清单，已静默归档。" },
-    ],
-    schedules: [
-      { id: "s1", name: "工作日早报", cron: "09:30", desc: "汇总昨晚至今 WhatsApp / Email / Asana / GitHub 增量，按项目分组呈现", enabled: true },
-      { id: "s2", name: "下班前晚报", cron: "18:00", desc: "盘点当日未处理待拍板项、即将逾期的 Asana 任务与当日代码提交", enabled: true },
-      { id: "s3", name: "高优联系人即时提醒", cron: "实时触发", desc: "仅当陈总等标记的高优联系人发来 WhatsApp 或邮件时立刻提醒，其余静默入库", enabled: true },
-    ],
-    bots: [
-      { id: "lead", name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null },
-      { id: "eng", name: "工程师", role: "pi-coding-agent · 沙箱", status: "待确认 PR", tone: "warning", busy: true, taskTitle: "修复商城登录态刷新超时 Bug", taskDesc: "单测通过 14/14 · 等待确认推送 PR", avatar: "工", progress: 88 },
-      { id: "ops", name: "事务专员", role: "DeepSeek-R1 · 梳理", status: "空闲", tone: "muted", busy: false, avatar: "事", progress: null },
-    ],
-    artifacts: [
-      { id: "art-1", topic: "mall", title: "src/auth/token-refresh.ts", diffAdd: 4, diffDel: 2, action: "sheet" },
-      { id: "art-2", topic: "all", title: "今日跨系统事务简报", meta: "09:30", action: "jump:msg-m-digest" },
-    ],
-    messages: [
-      {
-        id: "m-digest",
-        topic: "all",
-        kind: "digest",
-        author: "Lila",
-        tag: "定时早报",
-        time: "09:30",
-        archivedCount: 14,
-        sources: [
-          { icon: "whatsapp", label: "WhatsApp", count: 3 },
-          { icon: "asana", label: "Asana", count: 2 },
-          { icon: "mail", label: "Email", count: 2 },
-          { icon: "github", label: "GitHub", count: 1 },
-        ],
-        sections: [
-          {
-            topic: "mall",
-            topicName: "商城改版",
-            items: [
-              { icon: "whatsapp", label: "WhatsApp", urgent: true, lead: "陈总", text: "测试环境并发刷新偶尔掉登录态，希望确认今天能否修复上线。" },
-              { icon: "github", label: "GitHub", lead: "#418", code: "commerce-app", text: "", afterCode: "CI 通过，等待合入登录后置修复分支。" },
-              { icon: "asana", label: "Asana", text: "「支付回调压测」截止时间提前至明天 18:00，与看板导出共用后端排期。" },
-            ],
-          },
-          {
-            topic: "bi",
-            topicName: "数据看板",
-            items: [
-              { icon: "mail", label: "Email", lead: "林楠", text: "发来新版指标口径表格，需确认「复购率」是否剔除测试单。" },
-              { icon: "asana", label: "Asana", text: "周报导出接口状态已更新为「待评审」。" },
-            ],
-          },
-        ],
-      },
-      {
-        id: "m-u1",
-        topic: "mall",
-        kind: "user",
-        time: "10:08",
-        content: "让工程师先查一下商城登录掉线的问题并修复跑完测试；同时起草一条 WhatsApp 回给陈总，说明今天 16:00 前修复上线。",
-      },
-      {
-        id: "m-l1",
-        topic: "mall",
-        kind: "lead",
-        author: "Lila",
-        tag: "已派单",
-        time: "10:08",
-        paragraphs: [
-          "已同步安排两件事：",
-          "1. 派发后台任务给工程师排查 commerce-app 的并发刷新逻辑并跑完单测；",
-          "2. 已起草给陈总的 WhatsApp 回复，你可以在下方直接微调文字后一键发送。",
-        ],
-        trace: {
-          bot: "工程师",
-          title: "修复商城登录态刷新超时 Bug",
-          desc: "单测通过 14/14 · 待确认创建 PR",
-          tone: "warning",
-        },
-        memoryNote: {
-          memoryId: "mem-1",
-          text: "已命中空间记忆：陈总（VIP 客户）对外同步优先给明确上线节点",
-        },
-      },
-      { id: "m-p1", topic: "mall", kind: "approval", pendingId: "p-wa-1" },
-      { id: "m-p2", topic: "mall", kind: "approval", pendingId: "p-gh-1" },
-    ],
-    pendingItems: [
-      {
-        id: "p-wa-1",
-        topic: "mall",
-        kind: "message",
-        icon: "whatsapp",
-        channel: "WhatsApp（个人号）",
-        title: "回复陈总（VIP）",
-        shortTitle: "回复陈总（VIP）",
-        shortMeta: "客户对接群",
-        target: "客户对接群",
-        draft: "陈总您好，测试环境并发刷新掉登录态的原因已定位，正在修复并回归测试，预计今天 16:00 前上线，上线后我第一时间在群里同步您。",
-        warning: "发出后不可撤回",
-        status: "pending",
-      },
-      {
-        id: "p-gh-1",
-        topic: "mall",
-        kind: "pr",
-        icon: "github",
-        channel: "GitHub（gh CLI）",
-        title: "创建 Pull Request",
-        shortTitle: "推送登录修复并创建 PR",
-        shortMeta: "commerce-app",
-        target: "acme/commerce-app",
-        branch: "fix/session-refresh-race",
-        baseBranch: "main",
-        prTitle: "fix(auth): deduplicate concurrent token refresh",
-        draft: "合并并发刷新请求并修正缓存过期偏移，14 项单测全部通过。",
-        diffFile: "src/auth/token-refresh.ts",
-        diffAdd: 4,
-        diffDel: 2,
-        diffTests: "14/14 单测通过",
-        warning: "acme/commerce-app",
-        status: "pending",
-        hasDiff: true,
-      },
-    ],
-    memories: [
-      { id: "mem-1", topic: "mall", catLabel: "高优联系人", tone: "info", title: "陈总（VIP 客户）", content: "WhatsApp 来信命中高优实时提醒；对外同步进度优先给明确时间节点。", pinned: true },
-      { id: "mem-2", topic: "mall", catLabel: "关键决策", tone: "muted", title: "双项目后端耦合", content: "商城改版与数据看板共用同一后端小组与 Asana/GitHub 仓库，故障优先保商城链路。", pinned: true },
-      { id: "mem-3", topic: "bi", catLabel: "口径规则", tone: "muted", title: "复购率统计口径", content: "老板周报及对外数据看板中的复购率均需剔除内部测试账号订单。", pinned: false },
-    ],
-  },
-  {
-    id: "personal",
-    name: "个人",
-    icon: "user",
-    description: "处理个人邮箱、出行行程与日常阅读笔记，与公司工作空间完全隔离。",
-    topics: [
-      { id: "all", name: "全部主题", dot: "muted" },
-      { id: "life", name: "生活行程", dot: "success" },
-      { id: "read", name: "阅读笔记", dot: "info" },
-    ],
-    scopes: [
-      { id: "sc-p1", icon: "mail", name: "个人邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
-    ],
-    events: [
-      { id: "ev-p1", source: "Email", icon: "mail", time: "昨晚 22:10", author: "东方航空", urgent: false, topicName: "生活行程", title: "MU5120 航班值机提醒（明晚 19:20）", body: "上海虹桥 T2 -> 北京首都 T2，已开放线上值机选座。" },
-    ],
-    schedules: [
-      { id: "sp-1", name: "每日晨间行程提醒", cron: "08:30", desc: "梳理今日航班、账单与个人邮箱重要来信", enabled: true },
-    ],
-    bots: [
-      { id: "lead-p", name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null },
-    ],
-    artifacts: [],
-    messages: [
-      {
-        id: "mp-1",
-        topic: "life",
-        kind: "lead",
-        author: "Lila",
-        tag: "每日简报",
-        time: "08:30",
-        paragraphs: [
-          "早安。个人邮箱昨晚收到 1 封值机提醒（明晚 19:20 航班），已记入行程；本空间数据与公司「工作」空间完全隔离，不会互通上下文。",
-        ],
-        memoryNote: {
-          memoryId: "mem-p1",
-          text: "已应用空间记忆：航班优先靠过道座位，提前 24 小时提醒",
-        },
-      },
-    ],
-    pendingItems: [],
-    memories: [
-      { id: "mem-p1", topic: "life", catLabel: "个人偏好", tone: "muted", title: "出行习惯", content: "航班优先靠过道座位；出发前 24 小时提醒值机。", pinned: true },
-    ],
-  },
-];
-
-const INITIAL_DRAWER_STEPS: DrawerStep[] = [
-  { done: true, text: "加载仓库上下文 AGENTS.md 与绑定目录 ~/code/commerce-app" },
-  { done: true, text: "定位 src/auth/token-refresh.ts：并发请求同时触发刷新导致旧令牌失效" },
-  { done: true, text: "修改 refreshSession 合并 in-flight Promise，并提前 60s 过期缓存" },
-  { done: true, text: "在沙箱内运行 pnpm test auth — 14/14 全部通过" },
-  { done: false, text: "等待用户确认：推送分支并创建 Pull Request" },
-];
-
-const INITIAL_CONNECTORS: GlobalConnector[] = [
-  { id: "whatsapp", name: "WhatsApp（个人号）", icon: "whatsapp", tone: "success", statusLabel: "长连接在线", mode: "Baileys 独立子进程 · 扫码授权", scopes: "已授权给：工作空间（客户对接群、陈总）" },
-  { id: "github", name: "GitHub", icon: "github", tone: "success", statusLabel: "双轨就绪", mode: "轻量 Octokit + 工程师 gh CLI", scopes: "已授权给：工作空间（acme/commerce-app）" },
-  { id: "asana", name: "Asana", icon: "asana", tone: "info", statusLabel: "每 10 分钟同步", mode: "增量轮询 · modified_since", scopes: "已授权给：工作空间（Q4 产品研发总看板）" },
-  { id: "email", name: "Email 邮箱", icon: "mail", tone: "success", statusLabel: "IMAP 已连接", mode: "imapflow + nodemailer", scopes: "已授权给：工作空间、个人空间" },
-  { id: "local", name: "本地工作区", icon: "folder", tone: "muted", statusLabel: "OS 沙箱保护", mode: "macOS Seatbelt 目录限制", scopes: "已授权给：工作空间（~/code/commerce-app）" },
-  { id: "mcp-bridge", name: "MCP 桥接", icon: "plug", tone: "muted", statusLabel: "未配置", mode: "标准 stdio / HTTP MCP Server", scopes: "可按需挂载企业内部或社区 MCP 工具" },
-];
-
-const MODEL_PROFILES: ModelProfile[] = [
-  { label: "Lila 主对话", model: "DeepSeek-V3 (deepseek-chat)", desc: "日常对话、轻查询直办与任务调度" },
-  { label: "深度分析（Reasoning）", model: "DeepSeek-R1 (deepseek-reasoner)", desc: "跨项目排期分析与复杂文档梳理" },
-  { label: "工程师（Coding）", model: "DeepSeek-V3 · pi-coding-agent", desc: "本地仓库排查、编辑与沙箱测试" },
-  { label: "后台归档（Utility）", model: "DeepSeek-V3 / 兼容网关", desc: "滚动摘要压缩与定时早报初筛" },
-];
 
 const PROFILE_META: Record<
   ModelProfileKey,
@@ -667,15 +499,6 @@ function mapCoreArtifactToSpaceArtifact(art: CoreSpaceArtifact): SpaceArtifact {
   };
 }
 
-function connectorIdToIcon(connectorId: string): ChannelIcon {
-  if (connectorId === "github") return "github";
-  if (connectorId === "asana") return "asana";
-  if (connectorId === "email") return "mail";
-  if (connectorId === "whatsapp") return "whatsapp";
-  if (connectorId === "local-workspace") return "folder";
-  return "plug";
-}
-
 function connectorIdToLabel(connectorId: string): string {
   if (connectorId === "github") return "GitHub";
   if (connectorId === "asana") return "Asana";
@@ -716,79 +539,11 @@ function mapCoreScheduleToSpaceSchedule(sc: SpaceScheduleRecord): SpaceSchedule 
     id: sc.id,
     name: sc.name,
     cron: sc.cronExpr,
+    timezone: sc.timezone,
+    nextRunAt: sc.nextRunAt,
+    lastRunAt: sc.lastRunAt,
     desc: sc.promptTemplate,
     enabled: sc.enabled,
-  };
-}
-
-function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
-  const preview = item.preview ?? {};
-  const summary =
-    typeof preview.summary === "string" ? preview.summary : item.title;
-  const command =
-    typeof preview.command === "string" ? preview.command : undefined;
-  const warning =
-    typeof preview.warning === "string"
-      ? preview.warning
-      : "请确认是否允许执行该操作。";
-  const botName =
-    typeof preview.botName === "string" ? preview.botName : "Lila";
-  const workspaceDir =
-    typeof preview.workspaceDir === "string" ? preview.workspaceDir : "";
-  const connectorId =
-    typeof preview.connectorId === "string" ? preview.connectorId : undefined;
-  const connectorName =
-    typeof preview.connectorName === "string" ? preview.connectorName : undefined;
-  const previewDraft =
-    typeof preview.draft === "string" ? preview.draft : undefined;
-  const accountId =
-    typeof preview.accountId === "string" ? preview.accountId : undefined;
-  const accountDisplayName =
-    typeof preview.accountDisplayName === "string"
-      ? preview.accountDisplayName
-      : typeof preview.senderAccount === "string"
-        ? preview.senderAccount
-        : undefined;
-
-  const mappedStatus: "pending" | "approved" | "rejected" =
-    item.status === "pending"
-      ? "pending"
-      : item.status === "rejected" || item.status === "expired"
-        ? "rejected"
-        : "approved";
-
-  const isQuestion = item.kind === "question";
-  const isConnectorAction = Boolean(connectorId);
-  const options = Array.isArray(preview.options)
-    ? preview.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0)
-    : undefined;
-  return {
-    id: item.id,
-    topic: item.topicId ?? "all",
-    taskId: item.taskId,
-    kind: isQuestion ? "question" : isConnectorAction ? "message" : "command",
-    icon: connectorId ? connectorIdToIcon(connectorId) : "folder",
-    channel: isQuestion
-      ? `${botName} · 阻塞提问`
-      : connectorName
-        ? `${connectorName} · 确认`
-        : `${botName} · 审批`,
-    title: item.title,
-    shortTitle: item.title,
-    shortMeta: command ?? summary.slice(0, 60),
-    target: connectorName || workspaceDir || botName,
-    command,
-    options,
-    draft: previewDraft ?? (command ? summary : summary),
-    warning: isQuestion
-      ? "回答后任务将继续；暂不回答将结束等待"
-      : warning,
-    status: mappedStatus,
-    connectorId,
-    accountId,
-    accountDisplayName,
-    workspaceDir: workspaceDir || undefined,
-    createdAt: item.createdAt,
   };
 }
 
@@ -1131,6 +886,101 @@ function deriveModelProfiles(settings: ModelSettingsSnapshot): ModelProfile[] {
 
 const THEME_STORAGE_KEY = "lila:theme-mode";
 const RIGHT_PANE_WIDTH_KEY = "lila:right-pane-width";
+const DRAFTS_STORAGE_KEY = "lila:drafts-by-space:v1";
+const QUOTES_STORAGE_KEY = "lila:quotes-by-space:v1";
+const MAX_QUOTED_FULL_TEXT_CHARS = 6000;
+
+function readStoredDrafts(): Partial<Record<string, string>> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const result: Partial<Record<string, string>> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.length > 0) {
+        result[k] = v;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function persistDrafts(drafts: Partial<Record<string, string>>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const compact: Record<string, string> = {};
+    for (const [k, v] of Object.entries(drafts)) {
+      if (typeof v === "string" && v.length > 0) {
+        compact[k] = v;
+      }
+    }
+    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readStoredQuotes(): Partial<Record<string, ComposerQuote | null>> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(QUOTES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const result: Partial<Record<string, ComposerQuote | null>> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        v &&
+        typeof v === "object" &&
+        typeof (v as ComposerQuote).label === "string" &&
+        typeof (v as ComposerQuote).snippet === "string"
+      ) {
+        result[k] = v as ComposerQuote;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function persistQuotes(quotes: Partial<Record<string, ComposerQuote | null>>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const compact: Record<string, ComposerQuote> = {};
+    for (const [k, v] of Object.entries(quotes)) {
+      if (v) compact[k] = v;
+    }
+    window.localStorage.setItem(QUOTES_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function formatQuotedMessageContent(
+  quote: ComposerQuote | null | undefined,
+  draft: string,
+): string {
+  const trimmedDraft = draft.trim();
+  if (!quote) return trimmedDraft;
+  const rawBody = (quote.fullText ?? quote.snippet).trim();
+  const body =
+    rawBody.length > MAX_QUOTED_FULL_TEXT_CHARS
+      ? `${rawBody.slice(0, MAX_QUOTED_FULL_TEXT_CHARS)}…（原文过长，已截取前 ${MAX_QUOTED_FULL_TEXT_CHARS} 字）`
+      : rawBody;
+  const quotedBlock = body
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return `> 引用（${quote.label}）：\n${quotedBlock}\n\n${trimmedDraft || "请结合这条引用展开说明"}`;
+}
+
+const INITIAL_DRAFTS = readStoredDrafts();
+const INITIAL_QUOTES = readStoredQuotes();
 
 function readInitialRightPaneWidth(): number {
   if (typeof window === "undefined") return 256;
@@ -1215,7 +1065,10 @@ export interface WorkspaceStore {
   rightClosedUserOverride: boolean;
   rightPaneWidth: number;
   lastViewBySpace: Partial<Record<string, ViewMode>>;
+  lastTopicBySpace: Partial<Record<string, string>>;
+  lastFeedFilterBySpace: Partial<Record<string, string>>;
   highlightedElementId: string | null;
+  inspectedMessage: InspectedMessageState | null;
   sheetOpen: boolean;
   loadingTaskDetail: boolean;
   taskDetailError: string | null;
@@ -1223,7 +1076,7 @@ export interface WorkspaceStore {
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
   quoteBySpace: Partial<Record<string, ComposerQuote | null>>;
-  queuedMessageBySpace: Partial<Record<string, string>>;
+  queuedMessagesBySpace: Partial<Record<string, QueuedMessageItem[]>>;
   sendingBySpace: Partial<Record<string, boolean>>;
   resolvingPendingIds: Partial<Record<string, boolean>>;
   draftMemory: { topicId: string | null } | null;
@@ -1233,6 +1086,8 @@ export interface WorkspaceStore {
   coreStatus: CoreConnectionState;
   coreUrl: string;
   coreSynced: boolean;
+  hasHydratedOnce: boolean;
+  lastCoreSyncAt: string | null;
   spaces: WorkspaceSpace[];
   drawerSteps: DrawerStep[];
   connectors: GlobalConnector[];
@@ -1286,9 +1141,16 @@ export interface WorkspaceStore {
     elementId: string,
     options?: { spaceId?: string; clearTopic?: boolean },
   ) => void;
+  openSourceMessage: (
+    messageId: string,
+    options?: { spaceId?: string },
+  ) => Promise<void>;
+  closeInspectedMessage: () => void;
   queueMessage: (text: string) => void;
+  removeQueuedMessage: (id: string) => void;
   clearQueuedMessage: () => void;
-  popQueuedMessageToDraft: () => void;
+  popQueuedMessageToDraft: (id?: string) => void;
+  retryQueuedMessage: (id: string) => void;
   setSheetOpen: (open: boolean) => void;
   openTaskSheet: (taskId?: string | null) => void;
   cancelActiveTask: () => void;
@@ -1307,7 +1169,12 @@ export interface WorkspaceStore {
     apiKey: string;
     modelId: string;
     skipTest?: boolean;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{
+    ok: boolean;
+    tested?: boolean;
+    failedProfiles?: ModelProfileKey[];
+    error?: string;
+  }>;
   cancelConnectorAuth: (connectorId?: string) => Promise<void>;
   clearConnectorAuthProgress: () => void;
   connectWhatsApp: (resetAuth?: boolean) => Promise<void>;
@@ -1395,6 +1262,7 @@ export interface WorkspaceStore {
   updateMessageTopic: (messageId: string, topicId: string | null) => void;
   updatePendingDraft: (pid: string, draft: string) => void;
   updatePendingPrTitle: (pid: string, prTitle: string) => void;
+  updatePendingField: (pid: string, fieldKey: string, value: string) => void;
   resolvePending: (
     pid: string,
     decision: "approved" | "rejected" | "answered",
@@ -1465,15 +1333,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   rightClosedUserOverride: false,
   rightPaneWidth: INITIAL_RIGHT_PANE_WIDTH,
   lastViewBySpace: {},
+  lastTopicBySpace: {},
+  lastFeedFilterBySpace: {},
   highlightedElementId: null,
+  inspectedMessage: null,
   sheetOpen: false,
   loadingTaskDetail: false,
   taskDetailError: null,
   activeDialog: null,
   searchTrigger: null,
-  draftsBySpace: {},
-  quoteBySpace: {},
-  queuedMessageBySpace: {},
+  draftsBySpace: INITIAL_DRAFTS,
+  quoteBySpace: INITIAL_QUOTES,
+  queuedMessagesBySpace: {},
   sendingBySpace: {},
   resolvingPendingIds: {},
   draftMemory: null,
@@ -1483,6 +1354,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   coreStatus: typeof window !== "undefined" && window.lila ? "connecting" : "standalone",
   coreUrl: "ws://127.0.0.1:47890",
   coreSynced: false,
+  hasHydratedOnce: false,
+  lastCoreSyncAt: null,
   spaces: INITIAL_SPACES,
   drawerSteps: INITIAL_DRAWER_STEPS,
   connectors: INITIAL_CONNECTORS,
@@ -1533,28 +1406,59 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setSpaceSettingsTab: (spaceSettingsTab) => set({ spaceSettingsTab }),
   setAppSettingsOpen: (appSettingsOpen) => set({ appSettingsOpen }),
   setAppSettingsTab: (appSettingsTab) => set({ appSettingsTab }),
-  setFeedFilter: (feedFilter) => set({ feedFilter }),
+  setFeedFilter: (feedFilter) =>
+    set((s) => ({
+      feedFilter,
+      lastFeedFilterBySpace: {
+        ...s.lastFeedFilterBySpace,
+        [s.activeSpaceId]: feedFilter,
+      },
+    })),
   setActiveSpace: (activeSpaceId) => {
     const state = get();
-    const rememberedView =
-      state.activeSpaceId === activeSpaceId
-        ? state.appSettingsOpen
-          ? state.view
-          : "chat"
-        : (state.lastViewBySpace[activeSpaceId] ?? "chat");
-    set({
+    const sameSpace = state.activeSpaceId === activeSpaceId;
+    const rememberedView = sameSpace
+      ? state.appSettingsOpen
+        ? state.view
+        : "chat"
+      : (state.lastViewBySpace[activeSpaceId] ?? "chat");
+    const targetSpace = state.spaces.find((sp) => sp.id === activeSpaceId);
+    const savedTopic = state.lastTopicBySpace[activeSpaceId] ?? "all";
+    const validTopic =
+      savedTopic === "all" ||
+      targetSpace?.topics.some((t) => t.id === savedTopic)
+        ? savedTopic
+        : "all";
+    const savedFeedFilter = state.lastFeedFilterBySpace[activeSpaceId] ?? "all";
+
+    set((s) => ({
       activeSpaceId,
-      activeTopic: "all",
+      activeTopic: sameSpace ? s.activeTopic : validTopic,
       view: rememberedView,
       appSettingsOpen: false,
-      feedFilter: "all",
+      feedFilter: sameSpace ? s.feedFilter : savedFeedFilter,
       draftMemory: null,
-    });
+      lastTopicBySpace: {
+        ...s.lastTopicBySpace,
+        [state.activeSpaceId]: state.activeTopic,
+      },
+      lastFeedFilterBySpace: {
+        ...s.lastFeedFilterBySpace,
+        [state.activeSpaceId]: state.feedFilter,
+      },
+    }));
     if (get().coreStatus === "connected") {
       void get().openSpaceFromCore(activeSpaceId);
     }
   },
-  setActiveTopic: (activeTopic) => set({ activeTopic }),
+  setActiveTopic: (activeTopic) =>
+    set((s) => ({
+      activeTopic,
+      lastTopicBySpace: {
+        ...s.lastTopicBySpace,
+        [s.activeSpaceId]: activeTopic,
+      },
+    })),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
   toggleRight: () =>
     set((s) => ({
@@ -1580,7 +1484,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
     set((s) => ({
       view: "chat",
-      ...(options?.clearTopic ? { activeTopic: "all" } : {}),
+      ...(options?.clearTopic
+        ? {
+            activeTopic: "all",
+            lastTopicBySpace: { ...s.lastTopicBySpace, [targetSpaceId]: "all" },
+          }
+        : {}),
       lastViewBySpace: { ...s.lastViewBySpace, [targetSpaceId]: "chat" },
     }));
 
@@ -1604,46 +1513,225 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     window.setTimeout(scrollAndPulse, options?.clearTopic || state.view !== "chat" ? 90 : 16);
   },
+  openSourceMessage: async (messageId, options) => {
+    const state = get();
+    const targetSpaceId = options?.spaceId ?? state.activeSpaceId;
+    const targetSpace = state.spaces.find((sp) => sp.id === targetSpaceId);
+    const loadedInView = targetSpace?.messages.some((m) => m.id === messageId);
+
+    if (loadedInView) {
+      state.jumpToElement(`msg-${messageId}`, {
+        spaceId: targetSpaceId,
+        clearTopic: true,
+      });
+      return;
+    }
+
+    if (state.coreStatus !== "connected") {
+      set({
+        inspectedMessage: {
+          spaceId: targetSpaceId,
+          messageId,
+          loading: false,
+          error: "当前未连接本地 Core，无法读取更早的历史原文。",
+          before: [],
+          after: [],
+        },
+      });
+      return;
+    }
+
+    set({
+      inspectedMessage: {
+        spaceId: targetSpaceId,
+        messageId,
+        loading: true,
+        before: [],
+        after: [],
+      },
+    });
+
+    try {
+      const data = await coreClient.request<{
+        message: CoreSpaceMessage;
+        before: CoreSpaceMessage[];
+        after: CoreSpaceMessage[];
+      }>({
+        type: "space.message.get",
+        spaceId: targetSpaceId,
+        messageId,
+        contextCount: 2,
+      });
+      set({
+        inspectedMessage: {
+          spaceId: targetSpaceId,
+          messageId,
+          loading: false,
+          message: data.message,
+          before: data.before,
+          after: data.after,
+        },
+      });
+    } catch (err) {
+      set({
+        inspectedMessage: {
+          spaceId: targetSpaceId,
+          messageId,
+          loading: false,
+          error:
+            err instanceof Error
+              ? `未能获取该条历史原文：${err.message}`
+              : "未能找到该条历史原文，可能已被清理。",
+          before: [],
+          after: [],
+        },
+      });
+    }
+  },
+  closeInspectedMessage: () => set({ inspectedMessage: null }),
   queueMessage: (text) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
-    const quote = get().quoteBySpace[get().activeSpaceId];
-    const combined = quote
-      ? `> 引用（${quote.label}）：${quote.snippet}\n\n${trimmed}`
-      : trimmed;
-    set((s) => ({
-      queuedMessageBySpace: {
-        ...s.queuedMessageBySpace,
-        [s.activeSpaceId]: combined,
-      },
-      draftsBySpace: {
-        ...s.draftsBySpace,
-        [s.activeSpaceId]: "",
-      },
-      quoteBySpace: {
-        ...s.quoteBySpace,
-        [s.activeSpaceId]: null,
-      },
-    }));
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const quote = state.quoteBySpace[spaceId] ?? null;
+    if (!trimmed && !quote) return;
+
+    const currentSpace = state.spaces.find((sp) => sp.id === spaceId);
+    const topicId = state.activeTopic === "all" ? null : state.activeTopic;
+    const topicName =
+      topicId && currentSpace
+        ? currentSpace.topics.find((t) => t.id === topicId)?.name
+        : undefined;
+
+    const item: QueuedMessageItem = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      text: trimmed,
+      quote,
+      topicId,
+      topicName,
+      createdAt: new Date().toISOString(),
+    };
+
+    set((s) => {
+      const nextDrafts = { ...s.draftsBySpace, [spaceId]: "" };
+      const nextQuotes = { ...s.quoteBySpace, [spaceId]: null };
+      persistDrafts(nextDrafts);
+      persistQuotes(nextQuotes);
+      return {
+        queuedMessagesBySpace: {
+          ...s.queuedMessagesBySpace,
+          [spaceId]: [...(s.queuedMessagesBySpace[spaceId] ?? []), item],
+        },
+        draftsBySpace: nextDrafts,
+        quoteBySpace: nextQuotes,
+      };
+    });
   },
+  removeQueuedMessage: (id) =>
+    set((s) => {
+      const spaceId = s.activeSpaceId;
+      const list = (s.queuedMessagesBySpace[spaceId] ?? []).filter(
+        (item) => item.id !== id,
+      );
+      const next = { ...s.queuedMessagesBySpace };
+      if (list.length === 0) {
+        delete next[spaceId];
+      } else {
+        next[spaceId] = list;
+      }
+      return { queuedMessagesBySpace: next };
+    }),
   clearQueuedMessage: () =>
     set((s) => {
-      const next = { ...s.queuedMessageBySpace };
+      const next = { ...s.queuedMessagesBySpace };
       delete next[s.activeSpaceId];
-      return { queuedMessageBySpace: next };
+      return { queuedMessagesBySpace: next };
     }),
-  popQueuedMessageToDraft: () =>
+  popQueuedMessageToDraft: (id) =>
     set((s) => {
-      const queued = s.queuedMessageBySpace[s.activeSpaceId];
-      if (!queued) return {};
-      const nextQueue = { ...s.queuedMessageBySpace };
-      delete nextQueue[s.activeSpaceId];
+      const spaceId = s.activeSpaceId;
+      const list = s.queuedMessagesBySpace[spaceId] ?? [];
+      if (list.length === 0) return {};
+      const target = id ? list.find((item) => item.id === id) : list[0];
+      if (!target) return {};
+      const remaining = list.filter((item) => item.id !== target.id);
+      const nextQueue = { ...s.queuedMessagesBySpace };
+      if (remaining.length === 0) {
+        delete nextQueue[spaceId];
+      } else {
+        nextQueue[spaceId] = remaining;
+      }
+      const existingDraft = s.draftsBySpace[spaceId] ?? "";
+      const nextDraftText = existingDraft.trim()
+        ? `${target.text}\n${existingDraft}`
+        : target.text;
+      const nextDrafts = { ...s.draftsBySpace, [spaceId]: nextDraftText };
+      const nextQuotes = {
+        ...s.quoteBySpace,
+        [spaceId]: target.quote ?? s.quoteBySpace[spaceId] ?? null,
+      };
+      persistDrafts(nextDrafts);
+      persistQuotes(nextQuotes);
       return {
-        queuedMessageBySpace: nextQueue,
-        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: queued },
+        queuedMessagesBySpace: nextQueue,
+        draftsBySpace: nextDrafts,
+        quoteBySpace: nextQuotes,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
+  retryQueuedMessage: (id) => {
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const target = (state.queuedMessagesBySpace[spaceId] ?? []).find(
+      (item) => item.id === id,
+    );
+    if (!target || target.sending || state.coreStatus !== "connected") return;
+
+    set((s) => ({
+      queuedMessagesBySpace: {
+        ...s.queuedMessagesBySpace,
+        [spaceId]: (s.queuedMessagesBySpace[spaceId] ?? []).map((q) =>
+          q.id === id ? { ...q, sending: true, error: undefined } : q,
+        ),
+      },
+    }));
+
+    const content = formatQuotedMessageContent(target.quote, target.text);
+    void coreClient
+      .request({
+        type: "message.send",
+        spaceId,
+        topicId: target.topicId,
+        content,
+      })
+      .then(() => {
+        set((s) => {
+          const remaining = (s.queuedMessagesBySpace[spaceId] ?? []).filter(
+            (q) => q.id !== id,
+          );
+          const nextQueue = { ...s.queuedMessagesBySpace };
+          if (remaining.length === 0) delete nextQueue[spaceId];
+          else nextQueue[spaceId] = remaining;
+          return { queuedMessagesBySpace: nextQueue };
+        });
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          queuedMessagesBySpace: {
+            ...s.queuedMessagesBySpace,
+            [spaceId]: (s.queuedMessagesBySpace[spaceId] ?? []).map((q) =>
+              q.id === id ? { ...q, sending: false, error: msg } : q,
+            ),
+          },
+        }));
+        toast.add({
+          title: "排队消息发送失败，已保留在队列中",
+          description: msg,
+          type: "error",
+        });
+      });
+  },
   setSheetOpen: (sheetOpen) =>
     set(() => ({
       sheetOpen,
@@ -1913,6 +2001,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         "worker_coding",
         "utility",
       ];
+      const failedProfiles: ModelProfileKey[] = [];
       for (const profile of profiles) {
         try {
           latestSettings = await coreClient.request<ModelSettingsSnapshot>({
@@ -1922,7 +2011,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             modelId: input.modelId,
           });
         } catch {
-          // continue updating other profiles
+          failedProfiles.push(profile);
         }
       }
 
@@ -1930,8 +2019,36 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         modelSettings: latestSettings,
         modelProfiles: deriveModelProfiles(latestSettings),
       });
-      toast.add({ title: `已连接 ${input.name}，可以开始对话了`, type: "success" });
-      return { ok: true };
+
+      const tested = !input.skipTest;
+      if (failedProfiles.length > 0) {
+        const failedLabels = failedProfiles
+          .map((p) => PROFILE_META[p]?.label ?? p)
+          .join("、");
+        toast.add({
+          title: tested
+            ? `已保存 ${input.name}，但部分模型用途配置失败`
+            : `已保存 ${input.name} 凭据（未测试连通性），部分用途配置失败`,
+          description: `以下用途未绑定成功：${failedLabels}。请前往「高级模型设置」检查。`,
+          type: "warning",
+        });
+      } else if (tested) {
+        toast.add({
+          title: `${input.name} 连通性测试通过，可以开始对话了`,
+          type: "success",
+        });
+      } else {
+        toast.add({
+          title: `已保存 ${input.name} 凭据（未测试连通性）`,
+          description: "若首条对话失败，可随时在「模型设置」中重新测试连接。",
+          type: "info",
+        });
+      }
+      return {
+        ok: true,
+        tested,
+        ...(failedProfiles.length > 0 ? { failedProfiles } : {}),
+      };
     } catch (err) {
       return {
         ok: false,
@@ -2339,17 +2456,27 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         : {}),
     })),
   setComposerText: (text) =>
-    set((s) => ({ draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: text } })),
+    set((s) => {
+      const nextDrafts = { ...s.draftsBySpace, [s.activeSpaceId]: text };
+      persistDrafts(nextDrafts);
+      return { draftsBySpace: nextDrafts };
+    }),
   setComposerQuote: (quote) =>
-    set((s) => ({
-      view: "chat",
-      quoteBySpace: { ...s.quoteBySpace, [s.activeSpaceId]: quote },
-      composerFocusNonce: s.composerFocusNonce + 1,
-    })),
+    set((s) => {
+      const nextQuotes = { ...s.quoteBySpace, [s.activeSpaceId]: quote };
+      persistQuotes(nextQuotes);
+      return {
+        view: "chat",
+        quoteBySpace: nextQuotes,
+        composerFocusNonce: s.composerFocusNonce + 1,
+      };
+    }),
   clearComposerQuote: () =>
-    set((s) => ({
-      quoteBySpace: { ...s.quoteBySpace, [s.activeSpaceId]: null },
-    })),
+    set((s) => {
+      const nextQuotes = { ...s.quoteBySpace, [s.activeSpaceId]: null };
+      persistQuotes(nextQuotes);
+      return { quoteBySpace: nextQuotes };
+    }),
   fillComposer: (text, options) =>
     set((s) => {
       const existing = s.draftsBySpace[s.activeSpaceId] ?? "";
@@ -2357,9 +2484,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         options?.mode === "replace" || !existing.trim()
           ? text
           : `${existing.trimEnd()}\n${text}`;
+      const nextDrafts = { ...s.draftsBySpace, [s.activeSpaceId]: nextText };
+      persistDrafts(nextDrafts);
       return {
         view: "chat",
-        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: nextText },
+        draftsBySpace: nextDrafts,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
@@ -2370,9 +2499,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         name !== "Lila"
           ? `@${name} ${draft.replace(/^@\S+\s*/, "")}`
           : draft;
+      const nextDrafts = { ...s.draftsBySpace, [s.activeSpaceId]: nextText };
+      persistDrafts(nextDrafts);
       return {
         view: "chat",
-        draftsBySpace: { ...s.draftsBySpace, [s.activeSpaceId]: nextText },
+        draftsBySpace: nextDrafts,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
@@ -2429,6 +2560,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       set((s) => ({
         coreSynced: true,
+        hasHydratedOnce: true,
+        lastCoreSyncAt: new Date().toISOString(),
         modelSettings,
         modelProfiles: deriveModelProfiles(modelSettings),
         executorStatuses: execStatusRes.executors,
@@ -2461,7 +2594,24 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? s.spaces.map((sp) => (sp.id === spaceId ? hydrated : sp))
           : [...s.spaces, hydrated];
         syncDesktopBadge(nextSpaces);
-        return { spaces: nextSpaces };
+        const rememberedTopic = s.lastTopicBySpace[spaceId];
+        const shouldResetTopic =
+          s.activeSpaceId === spaceId &&
+          s.activeTopic !== "all" &&
+          !hydrated.topics.some((t) => t.id === s.activeTopic);
+        return {
+          spaces: nextSpaces,
+          lastCoreSyncAt: new Date().toISOString(),
+          ...(shouldResetTopic
+            ? {
+                activeTopic: "all",
+                lastTopicBySpace: {
+                  ...s.lastTopicBySpace,
+                  [spaceId]: rememberedTopic && hydrated.topics.some((t) => t.id === rememberedTopic) ? rememberedTopic : "all",
+                },
+              }
+            : {}),
+        };
       });
     } catch (err) {
       toast.add({
@@ -2571,25 +2721,54 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             };
           }),
         }));
-        const queued = get().queuedMessageBySpace[event.spaceId];
-        if (queued && get().coreStatus === "connected") {
-          set((s) => {
-            const nextQueue = { ...s.queuedMessageBySpace };
-            delete nextQueue[event.spaceId];
-            return { queuedMessageBySpace: nextQueue };
-          });
-          const topicId =
-            get().activeSpaceId === event.spaceId && get().activeTopic !== "all"
-              ? get().activeTopic
-              : null;
+        const queue = get().queuedMessagesBySpace[event.spaceId] ?? [];
+        const nextQueued = queue.find((item) => !item.sending && !item.error);
+        if (nextQueued && get().coreStatus === "connected") {
+          set((s) => ({
+            queuedMessagesBySpace: {
+              ...s.queuedMessagesBySpace,
+              [event.spaceId]: (s.queuedMessagesBySpace[event.spaceId] ?? []).map((q) =>
+                q.id === nextQueued.id ? { ...q, sending: true, error: undefined } : q,
+              ),
+            },
+          }));
+          const content = formatQuotedMessageContent(nextQueued.quote, nextQueued.text);
           void coreClient
             .request({
               type: "message.send",
               spaceId: event.spaceId,
-              topicId,
-              content: queued,
+              topicId: nextQueued.topicId,
+              content,
             })
-            .catch(() => undefined);
+            .then(() => {
+              set((s) => {
+                const remaining = (s.queuedMessagesBySpace[event.spaceId] ?? []).filter(
+                  (q) => q.id !== nextQueued.id,
+                );
+                const nextQueueMap = { ...s.queuedMessagesBySpace };
+                if (remaining.length === 0) delete nextQueueMap[event.spaceId];
+                else nextQueueMap[event.spaceId] = remaining;
+                return { queuedMessagesBySpace: nextQueueMap };
+              });
+            })
+            .catch((err) => {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              set((s) => ({
+                queuedMessagesBySpace: {
+                  ...s.queuedMessagesBySpace,
+                  [event.spaceId]: (s.queuedMessagesBySpace[event.spaceId] ?? []).map((q) =>
+                    q.id === nextQueued.id
+                      ? { ...q, sending: false, error: errMsg }
+                      : q,
+                  ),
+                },
+              }));
+              toast.add({
+                title: "排队消息未能自动发出，已保留在队列中",
+                description: errMsg,
+                type: "error",
+              });
+            });
         }
         return;
       }
@@ -2888,7 +3067,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               ...sp,
               pendingItems: exists
                 ? sp.pendingItems.map((p) =>
-                    p.id === mapped.id ? mapped : p,
+                    p.id === mapped.id
+                      ? {
+                          ...mapped,
+                          // Keep the user's edited field values visible after submission
+                          ...(p.fieldEdits ? { fieldEdits: p.fieldEdits } : {}),
+                        }
+                      : p,
                   )
                 : [mapped, ...sp.pendingItems],
             };
@@ -3175,9 +3360,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const quote = state.quoteBySpace[spaceId] ?? null;
     const trimmedDraft = draft.trim();
     if ((!trimmedDraft && !quote) || state.sendingBySpace[spaceId]) return;
-    const text = quote
-      ? `> 引用（${quote.label}）：${quote.snippet}\n\n${trimmedDraft || "请结合这条引用展开说明"}`
-      : trimmedDraft;
+    const text = formatQuotedMessageContent(quote, trimmedDraft);
 
     const currentSpace = state.spaces.find((s) => s.id === spaceId);
     if (!currentSpace) return;
@@ -3194,14 +3377,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           content: text,
         })
         .then(() => {
-          set((s) => ({
-            ...(s.draftsBySpace[spaceId] === draft
-              ? { draftsBySpace: { ...s.draftsBySpace, [spaceId]: "" } }
-              : {}),
-            ...(s.quoteBySpace[spaceId] === quote
-              ? { quoteBySpace: { ...s.quoteBySpace, [spaceId]: null } }
-              : {}),
-          }));
+          set((s) => {
+            const clearDraft = s.draftsBySpace[spaceId] === draft;
+            const clearQuote = s.quoteBySpace[spaceId] === quote;
+            const nextDrafts = clearDraft
+              ? { ...s.draftsBySpace, [spaceId]: "" }
+              : s.draftsBySpace;
+            const nextQuotes = clearQuote
+              ? { ...s.quoteBySpace, [spaceId]: null }
+              : s.quoteBySpace;
+            if (clearDraft) persistDrafts(nextDrafts);
+            if (clearQuote) persistQuotes(nextQuotes);
+            return {
+              ...(clearDraft ? { draftsBySpace: nextDrafts } : {}),
+              ...(clearQuote ? { quoteBySpace: nextQuotes } : {}),
+            };
+          });
         })
         .catch((err) => {
           toast.add({
@@ -3231,13 +3422,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       content: text,
     };
 
-    set({
-      draftsBySpace: { ...state.draftsBySpace, [spaceId]: "" },
-      quoteBySpace: { ...state.quoteBySpace, [spaceId]: null },
-      spaces: updateActiveSpace(state.spaces, spaceId, (s) => ({
-        ...s,
-        messages: [...s.messages, userMsg],
-      })),
+    set((s) => {
+      const nextDrafts = { ...s.draftsBySpace, [spaceId]: "" };
+      const nextQuotes = { ...s.quoteBySpace, [spaceId]: null };
+      persistDrafts(nextDrafts);
+      persistQuotes(nextQuotes);
+      return {
+        draftsBySpace: nextDrafts,
+        quoteBySpace: nextQuotes,
+        spaces: updateActiveSpace(s.spaces, spaceId, (sp) => ({
+          ...sp,
+          messages: [...sp.messages, userMsg],
+        })),
+      };
     });
 
     const isDispatch = text.includes("工程师") || text.includes("排查");
@@ -3329,9 +3526,20 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
-        pendingItems: sp.pendingItems.map((p) =>
-          p.id === pid ? { ...p, draft } : p,
-        ),
+        pendingItems: sp.pendingItems.map((p) => {
+          if (p.id !== pid) return p;
+          const primaryKey =
+            p.fields?.find((f) => f.editable && f.fieldKey === "body")?.fieldKey ??
+            p.fields?.find((f) => f.editable && f.fieldKey === "text")?.fieldKey ??
+            p.fields?.find((f) => f.editable && f.fieldKey)?.fieldKey;
+          return {
+            ...p,
+            draft,
+            ...(primaryKey
+              ? { fieldEdits: { ...p.fieldEdits, [primaryKey]: draft } }
+              : {}),
+          };
+        }),
       })),
     })),
 
@@ -3340,8 +3548,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
         pendingItems: sp.pendingItems.map((p) =>
-          p.id === pid ? { ...p, prTitle } : p,
+          p.id === pid
+            ? {
+                ...p,
+                prTitle,
+                fieldEdits: { ...p.fieldEdits, title: prTitle },
+              }
+            : p,
         ),
+      })),
+    })),
+
+  updatePendingField: (pid, fieldKey, value) =>
+    set((s) => ({
+      spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
+        ...sp,
+        pendingItems: sp.pendingItems.map((p) => {
+          if (p.id !== pid) return p;
+          return {
+            ...p,
+            fieldEdits: { ...p.fieldEdits, [fieldKey]: value },
+            ...(fieldKey === "title" ? { prTitle: value } : {}),
+            ...(fieldKey === "body" || fieldKey === "text" || fieldKey === "notes"
+              ? { draft: value }
+              : {}),
+          };
+        }),
       })),
     })),
 
@@ -3356,41 +3588,40 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       set((s) => ({
         resolvingPendingIds: { ...s.resolvingPendingIds, [pid]: true },
       }));
-      const responsePayload: Record<string, unknown> = {};
-      if (pending.kind === "message" || pending.kind === "pr") {
-        responsePayload.draft = pending.draft;
-        if (pending.prTitle) {
-          responsePayload.prTitle = pending.prTitle;
-        }
-      }
-      if (extra?.answer !== undefined) {
-        responsePayload.answer = extra.answer;
-      }
-      if (extra?.note !== undefined) {
-        responsePayload.note = extra.note;
-      }
+      const { decisionSuffix, payload: responsePayload } =
+        buildPendingResolvePayload(pending, extra);
+      const effectiveDecision =
+        decision === "approved" && decisionSuffix === "edited"
+          ? "edited_approved"
+          : decision;
 
       void coreClient
-        .request({
+        .request<{ item?: CorePendingItem; output?: unknown }>({
           type: "pending.resolve",
           pendingId: pid,
-          decision,
+          decision: effectiveDecision,
           response: responsePayload,
         })
-        .then(() => {
+        .then((res) => {
+          const updatedItem = res?.item
+            ? mapCorePendingToUiPending(res.item)
+            : pending;
           toast.add({
             title:
               decision === "answered"
                 ? `已回复：${pending.title}`
                 : decision === "approved"
-                  ? `已批准执行：${pending.title}`
+                  ? `${resolveSuccessLabel(updatedItem)}：${pending.title}`
                   : "已驳回该动作，未产生外部写入",
             type: decision === "rejected" ? "info" : "success",
           });
         })
         .catch((err) => {
           toast.add({
-            title: `处理待拍板项失败：${err instanceof Error ? err.message : String(err)}`,
+            title:
+              decision === "approved"
+                ? `外部操作提交失败：${err instanceof Error ? err.message : String(err)}`
+                : `处理待拍板项失败：${err instanceof Error ? err.message : String(err)}`,
             type: "error",
           });
         })
@@ -3419,7 +3650,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       const nextSpaces = updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
         const nextPending = sp.pendingItems.map((p) =>
-          p.id === pid ? { ...p, status: mappedDecision } : p,
+          p.id === pid
+            ? {
+                ...p,
+                status: mappedDecision,
+                executionStatus:
+                  mappedDecision === "approved" ? ("succeeded" as const) : undefined,
+              }
+            : p,
         );
 
         if (pid === "p-gh-1" && mappedDecision === "approved") {

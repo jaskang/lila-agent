@@ -682,61 +682,100 @@ export class PluginHost {
       throw new Error("该外部写操作已处理，已拦截重复执行。");
     }
 
-    this.emitEvent({
-      kind: "event",
-      type: "pending.updated",
-      spaceId: item.spaceId,
-      item,
-    });
-
     if (decision === "rejected") {
+      this.emitEvent({
+        kind: "event",
+        type: "pending.updated",
+        spaceId: item.spaceId,
+        item,
+      });
       return { item };
     }
 
-    const accountId = String(payload.accountId ?? "");
-    const connectorId = String(payload.connectorId ?? "");
-    const actionName = String(payload.actionName ?? "");
-    const baseInput = (payload.input ?? {}) as Record<string, unknown>;
-
-    const connector = this.connectors.get(connectorId);
-    const action = connector?.actions.find((a) => a.name === actionName);
-    const account = this.plugins.getAccount(accountId);
-    if (!connector || !action || !account) {
-      throw new Error("关联插件或外部账号已失效，无法执行动作");
-    }
-
-    // Merge user-edited preview fields when provided
-    const mergedInput: Record<string, unknown> = { ...baseInput };
-    if (response?.edits && typeof response.edits === "object") {
-      Object.assign(mergedInput, response.edits as Record<string, unknown>);
-    } else if (
-      typeof response?.draft === "string" &&
-      typeof item.preview.editableFieldKey === "string"
-    ) {
-      mergedInput[item.preview.editableFieldKey] = response.draft;
-    }
-
-    const secret = await this.loadAccountSecret(account.secretRef);
-    const beforeSnapshot = JSON.stringify(secret);
-    const boundScopes = this.plugins
-      .listBoundScopesForSpace(item.spaceId)
-      .filter((s) => s.enabled && s.connectorId === connectorId);
-
-    const parsed = action.inputSchema.parse(mergedInput);
-    const output = await action.execute(parsed, {
-      accountId: account.id,
-      spaceId: item.spaceId,
-      secret,
-      boundScopes,
-    });
-    await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
-
+    // Mark as executing BEFORE broadcasting so the UI never prematurely claims "sent/succeeded"
     this.tasks.savePendingExecutionResult(pendingId, {
-      ok: true,
-      output,
+      status: "executing",
+      updatedAt: new Date().toISOString(),
+    });
+    const executingItem = this.tasks.getPendingItem(pendingId) ?? item;
+    this.emitEvent({
+      kind: "event",
+      type: "pending.updated",
+      spaceId: executingItem.spaceId,
+      item: executingItem,
     });
 
-    return { item, output };
+    try {
+      const accountId = String(payload.accountId ?? "");
+      const connectorId = String(payload.connectorId ?? "");
+      const actionName = String(payload.actionName ?? "");
+      const baseInput = (payload.input ?? {}) as Record<string, unknown>;
+
+      const connector = this.connectors.get(connectorId);
+      const action = connector?.actions.find((a) => a.name === actionName);
+      const account = this.plugins.getAccount(accountId);
+      if (!connector || !action || !account) {
+        throw new Error("关联插件或外部账号已失效，无法执行动作");
+      }
+
+      // Merge user-edited preview fields when provided
+      const mergedInput: Record<string, unknown> = { ...baseInput };
+      if (response?.edits && typeof response.edits === "object") {
+        Object.assign(mergedInput, response.edits as Record<string, unknown>);
+      } else if (
+        typeof response?.draft === "string" &&
+        typeof item.preview.editableFieldKey === "string"
+      ) {
+        mergedInput[item.preview.editableFieldKey] = response.draft;
+      }
+
+      const secret = await this.loadAccountSecret(account.secretRef);
+      const beforeSnapshot = JSON.stringify(secret);
+      const boundScopes = this.plugins
+        .listBoundScopesForSpace(item.spaceId)
+        .filter((s) => s.enabled && s.connectorId === connectorId);
+
+      const parsed = action.inputSchema.parse(mergedInput);
+      const output = await action.execute(parsed, {
+        accountId: account.id,
+        spaceId: item.spaceId,
+        secret,
+        boundScopes,
+      });
+      await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
+
+      this.tasks.savePendingExecutionResult(pendingId, {
+        status: "succeeded",
+        ok: true,
+        output,
+        updatedAt: new Date().toISOString(),
+      });
+      const succeededItem = this.tasks.getPendingItem(pendingId) ?? executingItem;
+      this.emitEvent({
+        kind: "event",
+        type: "pending.updated",
+        spaceId: succeededItem.spaceId,
+        item: succeededItem,
+      });
+
+      return { item: succeededItem, output };
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      this.tasks.savePendingExecutionResult(pendingId, {
+        status: "failed",
+        ok: false,
+        error: errorMessage,
+        updatedAt: new Date().toISOString(),
+      });
+      const failedItem = this.tasks.getPendingItem(pendingId) ?? executingItem;
+      this.emitEvent({
+        kind: "event",
+        type: "pending.updated",
+        spaceId: failedItem.spaceId,
+        item: failedItem,
+      });
+      throw err;
+    }
   }
 
   private async loadAccountSecret(secretRef: string): Promise<DecryptedSecret> {

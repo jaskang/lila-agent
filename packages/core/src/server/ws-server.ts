@@ -542,6 +542,39 @@ export class CoreWsServer {
         return;
       }
 
+      case "space.message.get": {
+        if (!this.spaces.get(cmd.spaceId)) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Space not found: ${cmd.spaceId}` },
+          });
+          return;
+        }
+        const result = this.spaces.getMessageWithContext(
+          cmd.spaceId,
+          cmd.messageId,
+          cmd.contextCount ?? 2,
+        );
+        if (!result) {
+          this.send(ws, {
+            kind: "response",
+            reqId: cmd.reqId,
+            ok: false,
+            error: { code: "NOT_FOUND", message: `Message not found: ${cmd.messageId}` },
+          });
+          return;
+        }
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
+
       case "topic.upsert": {
         if (!this.spaces.get(cmd.spaceId)) {
           this.send(ws, {

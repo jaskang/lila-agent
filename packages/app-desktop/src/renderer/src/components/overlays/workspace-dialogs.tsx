@@ -73,6 +73,45 @@ const BOT_PRESETS: BotPreset[] = [
   },
 ];
 
+interface SpaceTemplateOption {
+  id: string;
+  defaultName: string;
+  label: string;
+  desc: string;
+  defaultsMeta: string;
+}
+
+const SPACE_TEMPLATE_OPTIONS: SpaceTemplateOption[] = [
+  {
+    id: "work-default",
+    defaultName: "工作项目",
+    label: "通用工作",
+    desc: "适合综合项目协作、外部信息跟进与日常助理工作",
+    defaultsMeta: "成员：Lila · 主题：日常通用",
+  },
+  {
+    id: "client-delivery",
+    defaultName: "客户交付",
+    label: "客户交付",
+    desc: "聚焦客户需求跟进、排期同步与对外沟通边界",
+    defaultsMeta: "成员：Lila + 事务专员 · 主题：需求跟进、交付排期",
+  },
+  {
+    id: "deep-tech",
+    defaultName: "技术攻坚",
+    label: "技术攻坚",
+    desc: "聚焦代码仓库改造、架构排查与测试验证",
+    defaultsMeta: "成员：Lila + 工程师 · 主题：架构改造、缺陷排查",
+  },
+  {
+    id: "personal",
+    defaultName: "个人",
+    label: "个人生活",
+    desc: "个人行程、阅读笔记与私密事务，与工作空间彻底隔离",
+    defaultsMeta: "成员：Lila · 主题：日常事务、学习与笔记",
+  },
+];
+
 export function WorkspaceDialogs() {
   const space = useActiveSpace();
   const activeDialog = useWorkspaceStore((s) => s.activeDialog);
@@ -85,6 +124,8 @@ export function WorkspaceDialogs() {
   const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
   const [customSpaceName, setCustomSpaceName] = useState("");
+  const [selectedSpaceTemplate, setSelectedSpaceTemplate] =
+    useState<string>("work-default");
   const [selectedPreset, setSelectedPreset] = useState<BotPreset | null>(null);
   const [customBotName, setCustomBotName] = useState("");
   const [selectedExecutor, setSelectedExecutor] =
@@ -298,89 +339,123 @@ export function WorkspaceDialogs() {
         open={activeDialog === "new-space"}
         onOpenChange={(open) => {
           setActiveDialog(open ? "new-space" : null);
-          if (!open) setCustomSpaceName("");
+          if (!open) {
+            setCustomSpaceName("");
+            setSelectedSpaceTemplate("work-default");
+          }
         }}
       >
         <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="text-base">新建空间</DialogTitle>
             <DialogDescription className="text-xs">
-              不同工作领域或私密事务可建独立空间隔离。
+              为不同项目或个人事务建独立空间，可先选模板并自由命名。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex gap-2 pb-1">
-              <Input
-                value={customSpaceName}
-                onChange={(e) => setCustomSpaceName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing && customSpaceName.trim()) {
-                    e.preventDefault();
-                    createSpace(customSpaceName.trim(), "work-default");
-                    setCustomSpaceName("");
-                  }
-                }}
-                placeholder="输入自定义空间名称…"
-                className="h-9 flex-1 text-sm"
-              />
-              <Button
-                size="sm"
-                disabled={!customSpaceName.trim()}
-                className="h-9 rounded-lg px-3.5 text-xs"
-                onClick={() => {
-                  if (!customSpaceName.trim()) return;
-                  createSpace(customSpaceName.trim(), "work-default");
-                  setCustomSpaceName("");
-                }}
-              >
-                创建
-              </Button>
-            </div>
+          {(() => {
+            const activeTemplate =
+              SPACE_TEMPLATE_OPTIONS.find((t) => t.id === selectedSpaceTemplate) ??
+              SPACE_TEMPLATE_OPTIONS[0]!;
+            const resolvedName = customSpaceName.trim() || activeTemplate.defaultName;
+            const handleCreateSpace = () => {
+              if (!resolvedName) return;
+              createSpace(resolvedName, activeTemplate.id);
+              setCustomSpaceName("");
+              setSelectedSpaceTemplate("work-default");
+            };
+            const isDefaultTemplateName = (val: string) =>
+              !val.trim() ||
+              SPACE_TEMPLATE_OPTIONS.some((t) => t.defaultName === val.trim());
 
-            <div className="text-xs font-medium text-muted-foreground">
-              或从内置模板快速创建
-            </div>
+            return (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="new-space-name" className="text-xs">
+                    空间名称
+                  </Label>
+                  <Input
+                    id="new-space-name"
+                    autoFocus
+                    value={customSpaceName}
+                    onChange={(e) => setCustomSpaceName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && resolvedName) {
+                        e.preventDefault();
+                        handleCreateSpace();
+                      }
+                    }}
+                    placeholder={`输入空间名称（留空则使用「${activeTemplate.defaultName}」）`}
+                    className="h-9 text-sm"
+                  />
+                </div>
 
-            <button
-              type="button"
-              onClick={() => createSpace("个人", "personal")}
-              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
-            >
-              <div className="text-sm font-semibold text-foreground">
-                个人
-              </div>
-              <div className="text-xs text-muted-foreground">
-                个人生活、学习笔记与私密事务，与工作空间彻底隔离
-              </div>
-            </button>
+                <div className="flex flex-col gap-1.5">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    选择预设模板（包含初始成员与主题）
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {SPACE_TEMPLATE_OPTIONS.map((tpl) => {
+                      const selected = tpl.id === selectedSpaceTemplate;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedSpaceTemplate(tpl.id);
+                            if (isDefaultTemplateName(customSpaceName)) {
+                              setCustomSpaceName(tpl.defaultName);
+                            }
+                          }}
+                          className={cn(
+                            "flex items-start justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-colors",
+                            selected
+                              ? "bg-accent/70 ring-1 ring-ring"
+                              : "bg-surface hover:bg-accent/40",
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-foreground">
+                              {tpl.label}
+                            </div>
+                            <div className="mt-0.5 text-xs text-muted-foreground">
+                              {tpl.desc}
+                            </div>
+                            <div className="mt-1 text-[11px] text-muted-foreground/85">
+                              {tpl.defaultsMeta}
+                            </div>
+                          </div>
+                          {selected && (
+                            <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => createSpace("客户交付", "client-delivery")}
-              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
-            >
-              <div className="text-sm font-semibold text-foreground">
-                客户交付
+                <DialogFooter className="pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setActiveDialog(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!resolvedName}
+                    onClick={handleCreateSpace}
+                  >
+                    创建「{resolvedName}」
+                  </Button>
+                </DialogFooter>
               </div>
-              <div className="text-xs text-muted-foreground">
-                预设 Lila + 事务专员，隔离外部客户沟通与邮件边界
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => createSpace("技术攻坚", "deep-tech")}
-              className="flex flex-col gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-accent"
-            >
-              <div className="text-sm font-semibold text-foreground">
-                技术攻坚
-              </div>
-              <div className="text-xs text-muted-foreground">
-                免打扰模式，预设 Lila + 工程师，聚焦单仓库改造
-              </div>
-            </button>
-          </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

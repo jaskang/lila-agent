@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  PendingExecutionResult,
   PendingItem,
   PendingKind,
   PendingStatus,
@@ -98,6 +99,30 @@ function mapStepRow(row: TaskStepRow): TaskStep {
   };
 }
 
+export function parsePendingExecutionResult(
+  raw: string | null | undefined,
+): PendingExecutionResult | null {
+  const parsed = safeParseJson<Record<string, unknown> | null>(raw ?? null, null);
+  if (!parsed || typeof parsed !== "object") return null;
+  const rawStatus = parsed.status;
+  const status =
+    rawStatus === "executing" || rawStatus === "succeeded" || rawStatus === "failed"
+      ? rawStatus
+      : parsed.ok === false
+        ? "failed"
+        : parsed.ok === true
+          ? "succeeded"
+          : null;
+  if (!status) return null;
+  return {
+    status,
+    ...(typeof parsed.ok === "boolean" ? { ok: parsed.ok } : {}),
+    ...("output" in parsed ? { output: parsed.output } : {}),
+    ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
+    ...(typeof parsed.updatedAt === "string" ? { updatedAt: parsed.updatedAt } : {}),
+  };
+}
+
 function mapPendingRow(row: PendingRow): PendingItem {
   return {
     id: row.id,
@@ -109,6 +134,7 @@ function mapPendingRow(row: PendingRow): PendingItem {
     title: row.title,
     preview: safeParseJson<Record<string, unknown>>(row.preview_json, {}),
     status: row.status,
+    executionResult: parsePendingExecutionResult(row.execution_result_json),
     createdAt: row.created_at,
   };
 }

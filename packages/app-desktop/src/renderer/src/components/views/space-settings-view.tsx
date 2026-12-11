@@ -27,8 +27,11 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   buildCronFromPreset,
+  computePresetNextRun,
   EXECUTOR_DISPLAY_NAMES,
   formatCronHuman,
+  formatNextRunTime,
+  getLocalTimezone,
   type ScheduleFrequency,
 } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -500,11 +503,20 @@ export function SpaceSettingsView() {
                           </span>
                           <Badge
                             variant="secondary"
-                            title={sc.cron}
                             className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border tabular-nums"
                           >
                             {formatCronHuman(sc.cron)}
                           </Badge>
+                          {sc.enabled && sc.nextRunAt && (
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              {formatNextRunTime(sc.nextRunAt, sc.timezone)}
+                            </span>
+                          )}
+                          {!sc.enabled && (
+                            <span className="text-xs text-muted-foreground/75">
+                              已暂停
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-sm text-muted-foreground">
                           {sc.desc}
@@ -563,7 +575,7 @@ export function SpaceSettingsView() {
                       }
                       className="w-[124px] bg-background text-xs"
                     >
-                      <NativeSelectOption value="weekdays">每个工作日</NativeSelectOption>
+                      <NativeSelectOption value="weekdays">每周一至周五</NativeSelectOption>
                       <NativeSelectOption value="daily">每天</NativeSelectOption>
                       <NativeSelectOption value="weekly">每周固定日</NativeSelectOption>
                       <NativeSelectOption value="custom">高级（Cron）</NativeSelectOption>
@@ -620,11 +632,26 @@ export function SpaceSettingsView() {
                       + 添加
                     </Button>
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    当前触发计划：{formatCronHuman(effectiveCron)}
-                    <span className="ml-2 font-mono text-muted-foreground/75">
-                      ({effectiveCron})
-                    </span>
+                  <div className="text-xs text-muted-foreground tabular-nums">
+                    {schedFreq === "custom" ? (
+                      <>
+                        当前计划：{formatCronHuman(effectiveCron)}
+                        <span className="ml-2 font-mono text-muted-foreground/75">
+                          ({effectiveCron})
+                        </span>
+                        <span className="ml-2 text-muted-foreground/75">
+                          · {getLocalTimezone()}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        当前计划：{formatCronHuman(effectiveCron)} ·{" "}
+                        {formatNextRunTime(
+                          computePresetNextRun(schedFreq, schedTime, schedWeekday).toISOString(),
+                          getLocalTimezone(),
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
               )}

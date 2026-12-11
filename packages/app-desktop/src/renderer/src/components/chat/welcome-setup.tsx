@@ -269,6 +269,10 @@ export function WelcomeSetup() {
           )}
         </div>
 
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          历史记录与密钥保存在本机；发起对话时，所需上下文会发送给你选择的模型服务商（当前：{preset.name}）。
+        </p>
+
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <button
             type="button"
@@ -309,7 +313,7 @@ export function WelcomeSetup() {
         </div>
         <div className="flex items-center gap-1.5">
           <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
-          <span>全部数据保存在本机</span>
+          <span>历史记录保存在本机</span>
         </div>
       </div>
     </div>
