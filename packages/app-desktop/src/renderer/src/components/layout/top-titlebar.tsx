@@ -116,14 +116,17 @@ export function TopTitlebar() {
               const pendingCount = space.pendingItems.filter(
                 (p) => p.status === "pending",
               ).length;
-              const active = activeSpaceId === space.id;
+              const active = !appSettingsOpen && activeSpaceId === space.id;
               return (
                 <ContextMenu key={space.id}>
                   <ContextMenuTrigger
                     render={
                       <button
                         type="button"
-                        onClick={() => setActiveSpace(space.id)}
+                        onClick={() => {
+                          setActiveSpace(space.id);
+                          if (appSettingsOpen) setAppSettingsOpen(false);
+                        }}
                         aria-current={active ? "true" : undefined}
                         title={
                           idx < 9 ? `${space.name}（⌘${idx + 1}）` : space.name
@@ -151,6 +154,7 @@ export function TopTitlebar() {
                     <ContextMenuItem
                       onClick={() => {
                         setActiveSpace(space.id);
+                        setAppSettingsOpen(false);
                         openSpaceSettings("general");
                       }}
                       className="gap-2 text-xs"
@@ -213,7 +217,7 @@ export function TopTitlebar() {
             </TooltipContent>
           </Tooltip>
 
-          {view === "chat" && (
+          {!appSettingsOpen && view === "chat" && (
             <Tooltip>
               <TooltipTrigger
                 render={

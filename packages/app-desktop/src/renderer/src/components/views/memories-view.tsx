@@ -194,7 +194,7 @@ function MemoryEditorCard({
           className="h-7 rounded-lg px-3 text-xs"
           onClick={() => void commit()}
         >
-          {saving ? "保存中…" : isNew ? "创建并生效" : "保存并立即生效"}
+          {saving ? "保存中…" : isNew ? "创建" : "保存"}
         </Button>
       </div>
     </div>
@@ -440,17 +440,7 @@ export function MemoriesView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <div className="flex items-center gap-2">
-          <span className="text-base font-semibold tracking-tight">
-            记忆
-          </span>
-          <Badge
-            variant="secondary"
-            className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
-          >
-            长期记住 · 随时可改
-          </Badge>
-        </div>
+        <span className="text-base font-semibold tracking-tight">记忆</span>
         <div className="flex items-center gap-1.5">
           {summaryTotal > 0 && (
             <Button
@@ -471,7 +461,7 @@ export function MemoriesView() {
             onClick={addMemory}
           >
             <PlusIcon className="size-3.5" />
-            <span>详细录入</span>
+            <span>新建</span>
           </Button>
         </div>
       </div>
@@ -489,7 +479,7 @@ export function MemoriesView() {
             <Input
               value={quickInput}
               onChange={(e) => setQuickInput(e.target.value)}
-              placeholder="告诉 Lila 要长期记住什么，例如：发给陈总的邮件一律先给我确认…"
+              placeholder="记一条规则、偏好或联系人，Enter 保存…"
               className="h-8 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
             />
             <Button
@@ -509,7 +499,7 @@ export function MemoriesView() {
               <span className="flex items-center gap-2">
                 <SparklesIcon className="size-3.5 shrink-0" />
                 <span>
-                  Lila 自动提炼了 <strong>{aiMemories.length}</strong> 条记忆，确认一下是否准确？
+                  AI 新提炼 <strong>{aiMemories.length}</strong> 条记忆
                 </span>
               </span>
               <Button
@@ -582,7 +572,7 @@ export function MemoriesView() {
           <div className="flex flex-col gap-5">
             {grouped.length === 0 && !draftMemory ? (
               <div className="rounded-xl bg-surface/60 py-10 text-center text-sm text-muted-foreground">
-                暂无匹配的记忆条目。在上方输入一句话即可让 Lila 长期记住，对话中交代的决策也会自动沉淀。
+                暂无记忆，在上方输入一句话即可添加。
               </div>
             ) : (
               grouped.map((sec) => (
@@ -614,7 +604,7 @@ export function MemoriesView() {
               历史归档摘要
             </SheetTitle>
             <SheetDescription className="text-xs text-muted-foreground">
-              随着对话变长，Lila 会自动把较早的聊天整理成摘要，既不拖慢速度，也不会忘记关键决策。
+              较早对话自动整理的阶段摘要
             </SheetDescription>
           </SheetHeader>
 

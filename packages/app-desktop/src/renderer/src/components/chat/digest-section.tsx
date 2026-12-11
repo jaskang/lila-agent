@@ -228,8 +228,8 @@ export function DigestSection({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground/75 tabular-nums">
         <span>
           {totalCount !== undefined
-            ? `本次共汇总 ${totalCount} 条新增动态（含 ${archivedCount} 条非紧急动态已归档）`
-            : `已列出 ${renderedItemCount} 条要点，另有 ${archivedCount} 条非紧急动态已归档`}
+            ? `共汇总 ${totalCount} 条（已归档 ${archivedCount} 条）`
+            : `已列出 ${renderedItemCount} 条（已归档 ${archivedCount} 条）`}
         </span>
         {onViewFeed && (archivedCount > 0 || (totalCount ?? 0) > 0) && (
           <button

@@ -1,14 +1,18 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ConnectorRegistry, whatsappConnector } from "@lila/plugins";
 import type { ServerEvent } from "@lila/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { LeadChatService } from "../chat/lead-chat.js";
 import { ModelGateway } from "../model/gateway.js";
+import { PluginHost } from "../plugins/plugin-host.js";
 import { InMemorySecretStore } from "../secrets/secret-store.js";
 import { openCoreDatabase } from "../storage/db.js";
 import { ModelSettingsRepository } from "../storage/model-settings.js";
+import { PluginRepository } from "../storage/plugins.js";
 import { SpaceRepository } from "../storage/spaces.js";
+import { TaskRepository } from "../storage/tasks.js";
 import { ContextEngine } from "./context-engine.js";
 
 describe("M1 ContextEngine: 60+ turns rolling compaction, L3 memory, and FTS5 recall", () => {
@@ -24,6 +28,8 @@ describe("M1 ContextEngine: 60+ turns rolling compaction, L3 memory, and FTS5 re
     const dir = mkdtempSync(join(tmpdir(), "lila-m1-"));
     const db = openCoreDatabase(join(dir, "lila-v2.db"));
     const spaces = new SpaceRepository(db);
+    const plugins = new PluginRepository(db);
+    const tasks = new TaskRepository(db);
     const modelSettings = new ModelSettingsRepository(db);
     const secrets = new InMemorySecretStore();
     const gateway = new ModelGateway(secrets);
@@ -37,7 +43,7 @@ describe("M1 ContextEngine: 60+ turns rolling compaction, L3 memory, and FTS5 re
       rmSync(dir, { recursive: true, force: true });
     });
 
-    return { spaces, secrets, gateway, events };
+    return { spaces, plugins, tasks, secrets, gateway, events };
   }
 
   it("handles 64 interleaved multi-topic turns with rolling compaction, manual memory correction, and archived FTS5 recall", async () => {
@@ -199,5 +205,151 @@ describe("M1 ContextEngine: 60+ turns rolling compaction, L3 memory, and FTS5 re
     expect(result?.usedFallback).toBe(true);
     expect(result?.archivedCount).toBe(8);
     expect(spaces.listUnarchivedMessages(space.id)).toHaveLength(4);
+  });
+
+  it("exposes connector action parameter signatures and open pending cards in lead context", () => {
+    const { spaces, plugins, tasks, gateway, events } = createHarness();
+    const space = spaces.create({ name: "工作" });
+    const lead = spaces.ensureLeadBot(space.id);
+
+    const account = plugins.upsertAccount({
+      connectorId: "whatsapp",
+      displayName: "WhatsApp（个人号）",
+      authState: "connected",
+    });
+    plugins.bindScope({
+      spaceId: space.id,
+      accountId: account.id,
+      scopeExternalId: "111163014643803@lid",
+      scopeName: "李超伟",
+      scopeType: "chat",
+    });
+
+    const pending = tasks.createPendingItem({
+      spaceId: space.id,
+      botId: lead.id,
+      kind: "action_approval",
+      title: "发送 WhatsApp 消息给 李超伟 (111163014643803@lid)",
+      preview: { summary: "发送 WhatsApp 消息给 李超伟 (111163014643803@lid)" },
+    });
+    spaces.appendMessage({
+      spaceId: space.id,
+      senderType: "lead",
+      senderBotId: lead.id,
+      kind: "pending_notice",
+      content: pending.title,
+      meta: { pendingId: pending.id },
+    });
+
+    const registry = new ConnectorRegistry();
+    registry.register(whatsappConnector);
+    const engine = new ContextEngine({
+      spaces,
+      gateway,
+      connectors: registry,
+      plugins,
+      emitEvent: (e) => events.push(e),
+    });
+
+    const ctx = engine.assembleLeadContext({ spaceId: space.id });
+    expect(ctx.system).toContain("whatsapp_send_message({ jid, text })");
+    expect(ctx.system).toContain("必须实际调用对应的写入/预览卡片工具");
+    expect(ctx.system).toContain(`[pending id:${pending.id}] ${pending.title}`);
+    expect(ctx.messages).toContainEqual({
+      role: "assistant",
+      content: `[系统确认卡片 · 待用户点击确认] ${pending.title}`,
+    });
+  });
+
+  it("registers typed connector tools and auto-corrects hallucinated preview-card replies", async () => {
+    const { spaces, plugins, tasks, secrets, gateway, events } = createHarness();
+    await secrets.set("model:provider:deepseek", "sk-test-key");
+
+    const space = spaces.create({ name: "工作" });
+    const account = plugins.upsertAccount({
+      connectorId: "whatsapp",
+      displayName: "WhatsApp（个人号）",
+      authState: "connected",
+    });
+    await secrets.set(account.secretRef, JSON.stringify({ accountId: account.id }));
+    plugins.bindScope({
+      spaceId: space.id,
+      accountId: account.id,
+      scopeExternalId: "8618673178776@s.whatsapp.net",
+      scopeName: "良知",
+      scopeType: "chat",
+    });
+
+    const registry = new ConnectorRegistry();
+    registry.register(whatsappConnector);
+    const pluginHost = new PluginHost({
+      connectors: registry,
+      plugins,
+      spaces,
+      tasks,
+      secrets,
+      emitEvent: (e) => events.push(e),
+    });
+    const contextEngine = new ContextEngine({
+      spaces,
+      gateway,
+      connectors: registry,
+      plugins,
+      emitEvent: (e) => events.push(e),
+    });
+
+    let callCount = 0;
+    const leadChat = new LeadChatService({
+      spaces,
+      gateway,
+      contextEngine,
+      connectors: registry,
+      plugins,
+      pluginHost,
+      emitEvent: (e) => events.push(e),
+      streamRunner: async function* ({ tools, messages, forceFirstStepTools }) {
+        callCount += 1;
+        expect(tools.whatsapp_send_message).toBeDefined();
+        if (callCount === 1) {
+          expect(forceFirstStepTools).toBeUndefined();
+          // Simulate model hallucinating a preview card with quoted button label without calling any tool
+          yield "请确认：\n\n- **收件人**：李良知（`8618673178776@s.whatsapp.net`）\n- **内容**：你好\n\n点下方卡片的「确认发送」即发出。";
+          return;
+        }
+        // Corrective retry must force Step 0 to invoke a write tool
+        expect(forceFirstStepTools).toContain("whatsapp_send_message");
+        expect(messages.at(-1)?.content).toContain("系统纠偏");
+        const exec = (
+          tools.whatsapp_send_message as unknown as {
+            execute?: (
+              input: Record<string, unknown>,
+              opts: Record<string, unknown>,
+            ) => Promise<unknown>;
+          }
+        )?.execute;
+        expect(exec).toBeDefined();
+        await exec!(
+          { jid: "8618673178776@s.whatsapp.net", text: "你好" },
+          { toolCallId: "tc-1", messages },
+        );
+        yield "已生成预览卡片，请点击下方确认发送。";
+      },
+    });
+
+    leadChat.sendUserMessage({
+      spaceId: space.id,
+      content: "给李良知发送你好",
+    });
+    await leadChat.waitForIdle(space.id);
+
+    expect(callCount).toBe(2);
+    const openPending = spaces.listOpenPendingItems(space.id);
+    expect(openPending).toHaveLength(1);
+    expect(openPending[0]?.title).toContain("8618673178776@s.whatsapp.net");
+    expect(
+      spaces
+        .listRecentMessages(space.id, 10)
+        .some((m) => m.kind === "pending_notice"),
+    ).toBe(true);
   });
 });

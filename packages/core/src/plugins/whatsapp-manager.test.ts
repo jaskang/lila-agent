@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDefaultConnectorRegistry } from "@lila/plugins";
+import {
+  createDefaultConnectorRegistry,
+  WhatsAppIdentityStore,
+} from "@lila/plugins";
 import type { ServerEvent } from "@lila/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { InMemorySecretStore } from "../secrets/secret-store.js";
@@ -401,5 +404,230 @@ describe("M4 WhatsApp isolated worker, scope isolation, send gate, and crash res
       }
     }
     expect(recovered).toBe(true);
+  });
+
+  it("deduplicates same-contact LID and phone chats and consolidates duplicate bound scopes", async () => {
+    const identity = new WhatsAppIdentityStore();
+    identity.linkLidAndPn("152132808384762@lid", "8618673178776@s.whatsapp.net");
+    expect(identity.resolveCanonicalJid("152132808384762@lid")).toBe(
+      "8618673178776@s.whatsapp.net",
+    );
+    expect(identity.buildCanonicalAliasMap()).toEqual({
+      "152132808384762@lid": "8618673178776@s.whatsapp.net",
+    });
+
+    const deduped = identity.dedupeChats(
+      [
+        { externalId: "152132808384762@lid", name: "李良知", scopeType: "chat" },
+        {
+          externalId: "8618673178776@s.whatsapp.net",
+          name: "8618673178776",
+          scopeType: "chat",
+        },
+        { externalId: "client-group@g.us", name: "项目群", scopeType: "group" },
+      ],
+      (jid) => (jid.includes("8618673178776") ? "李良知" : null),
+    );
+    expect(deduped).toHaveLength(2);
+    expect(deduped.find((c) => c.scopeType === "chat")).toMatchObject({
+      externalId: "8618673178776@s.whatsapp.net",
+      name: "李良知",
+      meta: { isGroup: false, aliasJids: ["152132808384762@lid"] },
+    });
+
+    // Verify Core consolidates both duplicate scopes & lone LID scope on contacts_updated
+    const dir = mkdtempSync(join(tmpdir(), "lila-m4-dedupe-"));
+    const aliasWorkerPath = join(dir, "mock-alias-worker.mjs");
+    writeFileSync(
+      aliasWorkerPath,
+      `
+      process.on("message", (msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "ping") {
+          process.send({ type: "pong", ts: msg.ts });
+          return;
+        }
+        if (msg.type === "start") {
+          setTimeout(() => {
+            process.send({ type: "status", authState: "connected", displayName: "WhatsApp · 测试号" });
+            process.send({
+              type: "contacts_updated",
+              contactNames: {
+                "8618673178776": "李良知",
+                "152132808384762": "李良知",
+                "8613800138000": "李超伟",
+                "111163014643803": "李超伟",
+              },
+              canonicalAliases: {
+                "152132808384762@lid": "8618673178776@s.whatsapp.net",
+                "111163014643803@lid": "8613800138000@s.whatsapp.net",
+              },
+            });
+          }, 20);
+          return;
+        }
+        if (msg.type === "rpc" && msg.method === "send_message") {
+          process.send({
+            type: "rpc_response",
+            reqId: msg.reqId,
+            ok: true,
+            data: { jid: msg.params.jid, messageId: "sent-canonical-1" },
+          });
+          return;
+        }
+        if (msg.type === "stop") process.exit(0);
+      });
+      process.send({ type: "ready" });
+      `,
+      "utf8",
+    );
+
+    const db = openCoreDatabase(join(dir, "lila-v2.db"));
+    const spaces = new SpaceRepository(db);
+    const tasks = new TaskRepository(db);
+    const plugins = new PluginRepository(db);
+    const secrets = new InMemorySecretStore();
+    const connectors = createDefaultConnectorRegistry();
+    const events: ServerEvent[] = [];
+
+    const pluginHost = new PluginHost({
+      connectors,
+      plugins,
+      spaces,
+      tasks,
+      secrets,
+      emitEvent: (ev) => events.push(ev),
+    });
+    const manager = new WhatsAppWorkerManager({
+      dataDir: dir,
+      plugins,
+      pluginHost,
+      secrets,
+      emitEvent: (ev) => events.push(ev),
+      workerEntryPath: aliasWorkerPath,
+      heartbeatIntervalMs: 1000,
+      heartbeatTimeoutMs: 5000,
+    });
+    cleanups.push(async () => {
+      await manager.stopAll();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const workSpace = spaces.create({ name: "工作", templateId: "work-default" });
+    const leadBot = spaces.ensureLeadBot(workSpace.id);
+    const { account } = await manager.connect();
+
+    // Seed duplicate scopes for 李良知 (both LID and PN) and lone LID scope for 李超伟
+    const lidScope = plugins.bindScope({
+      spaceId: workSpace.id,
+      accountId: account.id,
+      scopeExternalId: "152132808384762@lid",
+      scopeName: "李良知",
+      scopeType: "chat",
+      urgentRules: { keywords: ["紧急"] },
+    });
+    const pnScope = plugins.bindScope({
+      spaceId: workSpace.id,
+      accountId: account.id,
+      scopeExternalId: "8618673178776@s.whatsapp.net",
+      scopeName: "8618673178776",
+      scopeType: "chat",
+    });
+    plugins.bindScope({
+      spaceId: workSpace.id,
+      accountId: account.id,
+      scopeExternalId: "111163014643803@lid",
+      scopeName: "李超伟",
+      scopeType: "chat",
+    });
+
+    // Seed events on both scopes, including one duplicate messageId across LID and PN
+    plugins.ingestEvents({
+      accountId: account.id,
+      spaceId: workSpace.id,
+      scopeId: lidScope.id,
+      topicId: null,
+      connectorId: "whatsapp",
+      events: [
+        {
+          externalId: "wa:152132808384762@lid:m-dup",
+          scopeExternalId: "152132808384762@lid",
+          eventType: "message",
+          author: "李良知",
+          body: "重复同步的消息",
+          occurredAt: "2026-12-11T01:00:00.000Z",
+        },
+        {
+          externalId: "wa:152132808384762@lid:m-only-lid",
+          scopeExternalId: "152132808384762@lid",
+          eventType: "message",
+          author: "李良知",
+          body: "只在 LID 上的旧消息",
+          occurredAt: "2026-12-11T01:05:00.000Z",
+        },
+      ],
+    });
+    plugins.ingestEvents({
+      accountId: account.id,
+      spaceId: workSpace.id,
+      scopeId: pnScope.id,
+      topicId: null,
+      connectorId: "whatsapp",
+      events: [
+        {
+          externalId: "wa:8618673178776@s.whatsapp.net:m-dup",
+          scopeExternalId: "8618673178776@s.whatsapp.net",
+          eventType: "message",
+          author: "李良知",
+          body: "重复同步的消息",
+          occurredAt: "2026-12-11T01:00:00.000Z",
+        },
+      ],
+    });
+
+    // Wait for contacts_updated consolidation
+    for (let i = 0; i < 40; i += 1) {
+      if (plugins.listBoundScopesForSpace(workSpace.id).length === 2) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const boundAfter = plugins.listBoundScopesForSpace(workSpace.id);
+    expect(boundAfter).toHaveLength(2);
+    const liLiangzhi = boundAfter.find(
+      (s) => s.externalId === "8618673178776@s.whatsapp.net",
+    );
+    const liChaowei = boundAfter.find(
+      (s) => s.externalId === "8613800138000@s.whatsapp.net",
+    );
+    expect(liLiangzhi).toMatchObject({
+      name: "李良知",
+      urgentRules: { keywords: ["紧急"] },
+    });
+    expect(liChaowei).toMatchObject({ name: "李超伟" });
+    expect(events.some((e) => e.type === "scope.removed" && e.scopeId === lidScope.id)).toBe(true);
+
+    // Migrated events remain intact and duplicate messageId was collapsed
+    const storedEvents = plugins.listEvents(workSpace.id, { connectorId: "whatsapp" });
+    expect(storedEvents).toHaveLength(2);
+    expect(storedEvents.every((e) => e.scopeId === pnScope.id)).toBe(true);
+
+    // Sending using a legacy LID still resolves cleanly to canonical PN and succeeds
+    const proposal = await pluginHost.invokeAction({
+      spaceId: workSpace.id,
+      botId: leadBot.id,
+      connectorId: "whatsapp",
+      actionName: "send_message",
+      input: { jid: "152132808384762@lid", text: "你好" },
+    });
+    expect(proposal.pendingItem?.title).toContain("8618673178776@s.whatsapp.net");
+    const approved = await pluginHost.resolveConnectorPending(
+      proposal.pendingItem!.id,
+      "approved",
+    );
+    expect(approved.output).toEqual({
+      jid: "8618673178776@s.whatsapp.net",
+      messageId: "sent-canonical-1",
+    });
   });
 });

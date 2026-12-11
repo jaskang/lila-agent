@@ -27,6 +27,16 @@ export type {
   WorkerAuthState,
   WorkerToParentMessage,
 } from "./workers/ipc-protocol.js";
+export {
+  extractBareWhatsAppId,
+  formatPhoneFallback,
+  isGroupJid,
+  isPureNumericDisplayName,
+  normalizeDirectJid,
+  pickPreferredChatName,
+  WhatsAppIdentityStore,
+  type WhatsAppIdKind,
+} from "./workers/whatsapp-jid.js";
 
 import { builtinConnectors } from "./builtins.js";
 import { ConnectorRegistry } from "./registry.js";

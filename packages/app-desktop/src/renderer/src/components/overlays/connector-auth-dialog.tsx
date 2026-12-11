@@ -1076,7 +1076,7 @@ export function ConnectorAuthDialog({
             {connectorId ? getConnectorAuthTitle(connectorId) : "授权连接"}
           </DialogTitle>
           <DialogDescription>
-            支持浏览器 OAuth 一键授权或本机登录态导入，凭据仅加密保存在系统钥匙串中。
+            凭据仅加密保存在本机钥匙串中。
           </DialogDescription>
         </DialogHeader>
 

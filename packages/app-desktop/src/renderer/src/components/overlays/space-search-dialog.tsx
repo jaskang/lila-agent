@@ -110,6 +110,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
     { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
     { label: "应用设置 · 模型与 API Key", icon: LayersIcon, shortcut: "⌘,", run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
+    { label: "应用设置 · 工具与技能", icon: PlugIcon, run: () => openAppSettings("tools") },
     ...(taskId
       ? [{ label: "查看任务轨迹", icon: TerminalIcon, run: () => openTaskSheet(taskId) }]
       : []),

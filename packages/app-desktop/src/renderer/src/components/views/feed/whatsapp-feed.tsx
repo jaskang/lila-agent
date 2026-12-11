@@ -351,17 +351,30 @@ export function WhatsAppFeed({
 
     for (const ev of events) {
       const scope = ev.scopeId ? scopeById.get(ev.scopeId) : undefined;
-      const scopeName = scope?.name
-        ? resolveContactIdsInText(scope.name, effectiveContactNames)
-        : undefined;
+      const isWildcardScope =
+        scope?.detail === "*" || scope?.scopeType === "all";
+      const extractedJid = (() => {
+        if (!ev.externalId?.startsWith("wa:")) return null;
+        const secondColon = ev.externalId.indexOf(":", 3);
+        return secondColon > 3 ? ev.externalId.slice(3, secondColon) : null;
+      })();
+      const scopeName =
+        !isWildcardScope && scope?.name
+          ? resolveContactIdsInText(scope.name, effectiveContactNames)
+          : undefined;
       const { chatLabel, senderName, rawSenderId, isGroupAuthor } =
         parseWhatsAppAuthor(ev.author, effectiveContactNames, scopeName);
       const isGroup =
-        Boolean(scope?.detail?.endsWith("@g.us")) ||
+        Boolean(extractedJid?.endsWith("@g.us")) ||
+        Boolean(!isWildcardScope && scope?.detail?.endsWith("@g.us")) ||
         isGroupAuthor ||
         Boolean(ev.title && ev.title !== ev.body.slice(0, 60));
 
-      const threadId = ev.scopeId || `wa-chat:${chatLabel}`;
+      const threadId = extractedJid
+        ? `wa:${extractedJid}`
+        : !isWildcardScope && ev.scopeId
+          ? ev.scopeId
+          : `wa-chat:${chatLabel}`;
       const threadName =
         scopeName ||
         (isGroup && ev.title
@@ -711,7 +724,7 @@ export function WhatsAppFeed({
             <div className="flex shrink-0 items-center gap-2">
               {hasUnresolvedNumericSenders && onRenameContact && (
                 <span className="hidden text-xs text-muted-foreground lg:inline">
-                  点击数字号码可备注姓名
+                  点号码可备注
                 </span>
               )}
               <Button
@@ -955,7 +968,7 @@ export function WhatsAppFeed({
             <Input
               value={replyIntent}
               onChange={(e) => setReplyIntent(e.target.value)}
-              placeholder={`输入要点，让 Lila 为「${activeThread.name}」起草回复（发出前需你确认）…`}
+              placeholder="输入要点，让 Lila 起草回复…"
               className="h-9 flex-1 rounded-lg bg-surface text-sm"
             />
             <Button

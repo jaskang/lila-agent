@@ -3,6 +3,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   FileDiffIcon,
   HelpCircleIcon,
   TerminalIcon,
@@ -60,22 +61,36 @@ export function ActionCard({
     el.style.height = `${Math.min(240, Math.max(60, el.scrollHeight))}px`;
   }, [item.draft, expanded]);
 
-  // Resolve sender identity (account displayName) for outbound actions
-  const senderIdentity = (() => {
-    if (isQuestion || isCommand) return null;
-    if (item.accountDisplayName) return item.accountDisplayName;
-    if (item.accountId) {
-      const matched = connectorAccounts.find((a) => a.id === item.accountId);
-      if (matched) return matched.displayName;
-    }
-    if (item.connectorId) {
-      const matched = connectorAccounts.find(
-        (a) => a.connectorId === item.connectorId && a.authState === "connected",
-      );
-      if (matched) return matched.displayName;
-    }
-    return null;
+  // Only show sender identity when the user has multiple accounts for the same connector
+  const hasMultipleAccountsForConnector = Boolean(
+    item.connectorId &&
+      connectorAccounts.filter((a) => a.connectorId === item.connectorId).length > 1,
+  );
+  const cleanSenderIdentity = (() => {
+    if (isQuestion || isCommand || !hasMultipleAccountsForConnector) return null;
+    const raw =
+      item.accountDisplayName ||
+      (item.accountId
+        ? connectorAccounts.find((a) => a.id === item.accountId)?.displayName
+        : undefined) ||
+      (item.connectorId
+        ? connectorAccounts.find(
+            (a) => a.connectorId === item.connectorId && a.authState === "connected",
+          )?.displayName
+        : undefined) ||
+      null;
+    if (!raw) return null;
+    return raw.replace(/^(?:WhatsApp|Email|GitHub|Asana)\s*·\s*/i, "").trim() || raw;
   })();
+
+  const headerSubtitle =
+    isQuestion || isCommand
+      ? item.target || null
+      : item.connectorId
+        ? cleanSenderIdentity
+          ? `通过 ${cleanSenderIdentity}`
+          : null
+        : item.target || null;
 
   const dotTone: Tone =
     item.status === "approved"
@@ -114,56 +129,139 @@ export function ActionCard({
     : "";
   const disabled = resolved || submitting;
 
-  // Resolved cards collapse into a compact 1-line summary (click to inspect details)
-  if (resolved && !expanded) {
+  // Resolved cards render a lightweight read-only record (collapsed 1-line or expanded detail panel)
+  if (resolved) {
     return (
       <div
         id={`card-${item.id}`}
         className={cn(
-          "flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 text-xs ring-1 ring-border/70 transition-colors hover:bg-muted/60",
+          "rounded-xl bg-surface text-xs ring-1 ring-border/70 transition-colors",
+          !expanded && "hover:bg-muted/60",
           highlighted && "lila-arrive-highlight",
         )}
       >
-        <button
-          type="button"
-          onClick={() => setExpanded(true)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-        >
-          <span
-            className={cn(
-              "inline-flex size-5 shrink-0 items-center justify-center rounded-md",
-              item.status === "approved"
-                ? "bg-success/10 text-success-foreground"
-                : "bg-muted text-muted-foreground",
-            )}
+        <div className="flex items-center justify-between gap-2 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
-            {item.status === "approved" ? (
-              <CheckIcon className="size-3" />
-            ) : (
-              <XIcon className="size-3" />
-            )}
-          </span>
-          <span className="shrink-0 font-medium text-foreground">{statusLabel}</span>
-          <span className="min-w-0 truncate text-muted-foreground">
-            {item.title}
-            {item.target ? ` · ${item.target}` : ""}
-          </span>
-          {resolvedTime && (
-            <span className="shrink-0 text-muted-foreground/75 tabular-nums">
-              {resolvedTime}
+            <span
+              className={cn(
+                "inline-flex size-5 shrink-0 items-center justify-center rounded-md",
+                item.status === "approved"
+                  ? "bg-success/10 text-success-foreground"
+                  : "bg-muted text-muted-foreground",
+              )}
+            >
+              {item.status === "approved" ? (
+                <CheckIcon className="size-3" />
+              ) : (
+                <XIcon className="size-3" />
+              )}
             </span>
-          )}
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
-          onClick={() => setExpanded(true)}
-        >
-          <span>查看详情</span>
-          <ChevronDownIcon className="size-3.5" />
-        </Button>
+            <span className="shrink-0 font-medium text-foreground">{statusLabel}</span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              {item.title}
+              {!item.connectorId && item.target
+                ? ` · ${item.target}`
+                : cleanSenderIdentity
+                  ? ` · ${cleanSenderIdentity}`
+                  : ""}
+            </span>
+            {resolvedTime && (
+              <span className="shrink-0 text-muted-foreground/75 tabular-nums">
+                {resolvedTime}
+              </span>
+            )}
+          </button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            <span>{expanded ? "收起" : "详情"}</span>
+            {expanded ? (
+              <ChevronUpIcon className="size-3.5" />
+            ) : (
+              <ChevronDownIcon className="size-3.5" />
+            )}
+          </Button>
+        </div>
+
+        {expanded && (
+          <div className="border-t border-border/70 px-3 py-2.5">
+            {isPr ? (
+              <div className="flex flex-col gap-1.5">
+                {item.prTitle && (
+                  <p className="select-text text-sm font-semibold tracking-tight text-foreground">
+                    {item.prTitle}
+                  </p>
+                )}
+                {item.draft && (
+                  <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+                    {item.draft}
+                  </p>
+                )}
+                {item.diffFile && (
+                  <button
+                    type="button"
+                    onClick={onOpenDiff}
+                    className="mt-1 flex min-h-8 w-full items-center justify-between gap-2 rounded-lg bg-background/70 px-2.5 py-1.5 text-left text-xs text-muted-foreground ring-1 ring-border/70 transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <FileDiffIcon className="size-3.5 shrink-0" />
+                      <span className="font-mono text-xs text-foreground">
+                        {item.diffFile}
+                      </span>
+                      {item.diffAdd !== undefined && (
+                        <span className="font-medium text-success-foreground tabular-nums">
+                          +{item.diffAdd}
+                        </span>
+                      )}
+                      {item.diffDel !== undefined && (
+                        <span className="font-medium text-destructive-foreground tabular-nums">
+                          -{item.diffDel}
+                        </span>
+                      )}
+                      {item.diffTests && <span>· {item.diffTests}</span>}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium">
+                      查看变更
+                      <ChevronRightIcon className="size-3.5" />
+                    </span>
+                  </button>
+                )}
+              </div>
+            ) : isCommand ? (
+              <div className="flex flex-col gap-2">
+                {item.draft && (
+                  <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
+                    {item.draft}
+                  </p>
+                )}
+                {item.command && (
+                  <pre className="select-text overflow-x-auto rounded-lg bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground ring-1 ring-border/70">
+                    <code>$ {item.command}</code>
+                  </pre>
+                )}
+              </div>
+            ) : (
+              <p
+                className={cn(
+                  "select-text whitespace-pre-wrap break-words text-sm leading-relaxed",
+                  item.status === "rejected"
+                    ? "text-muted-foreground"
+                    : "text-foreground/90",
+                )}
+              >
+                {item.draft}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -209,11 +307,11 @@ export function ActionCard({
             <span className="inline-flex h-5 items-center rounded-sm bg-background px-1.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
               {item.branch} → {item.baseBranch}
             </span>
-          ) : (
+          ) : headerSubtitle ? (
             <span className="text-xs text-muted-foreground">
-              {senderIdentity ? `以 ${senderIdentity} 发送 · ${item.target}` : item.target}
+              {headerSubtitle}
             </span>
-          )}
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">

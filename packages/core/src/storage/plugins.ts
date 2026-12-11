@@ -258,12 +258,26 @@ export class PluginRepository {
       throw new Error(`外部账号不存在：${input.accountId}`);
     }
 
+    let resolvedExternalId = input.scopeExternalId;
+    if (
+      account.connectorId === "whatsapp" &&
+      account.meta &&
+      typeof account.meta.canonicalAliases === "object" &&
+      account.meta.canonicalAliases !== null
+    ) {
+      const aliasMap = account.meta.canonicalAliases as Record<string, unknown>;
+      const mapped = aliasMap[input.scopeExternalId];
+      if (typeof mapped === "string" && mapped.trim()) {
+        resolvedExternalId = mapped.trim();
+      }
+    }
+
     const existing = this.db
       .prepare(
         `SELECT id FROM space_scopes
          WHERE space_id = ? AND account_id = ? AND scope_external_id = ?`,
       )
-      .get(input.spaceId, input.accountId, input.scopeExternalId) as unknown as
+      .get(input.spaceId, input.accountId, resolvedExternalId) as unknown as
       | { id: string }
       | undefined;
 
@@ -289,7 +303,7 @@ export class PluginRepository {
         accountId: input.accountId,
         connectorId: account.connectorId,
         topicId: input.topicId ?? null,
-        scopeExternalId: input.scopeExternalId,
+        scopeExternalId: resolvedExternalId,
         scopeName: input.scopeName.trim(),
         scopeType: input.scopeType,
         enabled: true,
@@ -313,7 +327,7 @@ export class PluginRepository {
         input.spaceId,
         input.accountId,
         input.topicId ?? null,
-        input.scopeExternalId,
+        resolvedExternalId,
         input.scopeName.trim(),
         input.scopeType,
         JSON.stringify({ enabled: true }),
@@ -326,7 +340,7 @@ export class PluginRepository {
       accountId: input.accountId,
       connectorId: account.connectorId,
       topicId: input.topicId ?? null,
-      scopeExternalId: input.scopeExternalId,
+      scopeExternalId: resolvedExternalId,
       scopeName: input.scopeName.trim(),
       scopeType: input.scopeType,
       enabled: true,
@@ -745,6 +759,237 @@ export class PluginRepository {
     }
 
     return updates.length;
+  }
+
+  /**
+   * Consolidates duplicate WhatsApp `@lid` / `@s.whatsapp.net` scopes for the
+   * same human contact within each space once LID <-> PN mappings become known:
+   * - If both alias and canonical scopes exist in the same space, migrates
+   *   events/rules/topic onto the canonical scope and removes the duplicate.
+   * - If only the alias scope exists, updates it in-place to the canonical JID.
+   */
+  consolidateWhatsAppAliasScopes(
+    accountId: string,
+    canonicalAliases: Record<string, string>,
+    contactNames: Record<string, string> = {},
+  ): {
+    updated: SpaceScope[];
+    removed: Array<{ spaceId: string; scopeId: string }>;
+  } {
+    if (Object.keys(canonicalAliases).length === 0) {
+      return { updated: [], removed: [] };
+    }
+
+    const scopes = this.listBoundScopesForAccount(accountId);
+    if (scopes.length === 0) {
+      return { updated: [], removed: [] };
+    }
+
+    const bySpace = new Map<string, EnrichedBoundScope[]>();
+    for (const sc of scopes) {
+      const list = bySpace.get(sc.spaceId) ?? [];
+      list.push(sc);
+      bySpace.set(sc.spaceId, list);
+    }
+
+    const updated: SpaceScope[] = [];
+    const removed: Array<{ spaceId: string; scopeId: string }> = [];
+
+    const isNumericLabel = (v: string): boolean => /^\+?\d{5,}$/.test(v.trim());
+    const pickName = (
+      primary: string,
+      secondary: string | undefined,
+      canonicalJid: string,
+    ): string => {
+      const bare = canonicalJid.split("@")[0]?.split(":")[0] ?? "";
+      const mappedName = bare ? contactNames[bare] : undefined;
+      for (const candidate of [mappedName, primary, secondary]) {
+        const clean = candidate?.trim() ?? "";
+        if (clean && !isNumericLabel(clean) && !clean.includes("@")) {
+          return clean;
+        }
+      }
+      return primary.trim() || secondary?.trim() || bare || canonicalJid;
+    };
+
+    const mergeUrgent = (
+      a: UrgentRuleConfig,
+      b: UrgentRuleConfig,
+    ): UrgentRuleConfig => {
+      const keywords = Array.from(
+        new Set([...(a.keywords ?? []), ...(b.keywords ?? [])]),
+      );
+      const authors = Array.from(
+        new Set([...(a.authors ?? []), ...(b.authors ?? [])]),
+      );
+      return {
+        ...(keywords.length > 0 ? { keywords } : {}),
+        ...(authors.length > 0 ? { authors } : {}),
+      };
+    };
+
+    const selectEventsByScopeStmt = this.db.prepare(
+      `SELECT id, external_id FROM external_events WHERE scope_id = ?`,
+    );
+    const hasEventExternalIdStmt = this.db.prepare(
+      `SELECT id FROM external_events WHERE account_id = ? AND external_id = ?`,
+    );
+    const moveEventStmt = this.db.prepare(
+      `UPDATE external_events SET scope_id = ?, external_id = ? WHERE id = ?`,
+    );
+    const deleteEventStmt = this.db.prepare(
+      `DELETE FROM external_events WHERE id = ?`,
+    );
+    const deleteEventFtsStmt = this.db.prepare(
+      `DELETE FROM external_events_fts WHERE event_id = ?`,
+    );
+    const updateScopeStmt = this.db.prepare(
+      `UPDATE space_scopes
+       SET scope_external_id = ?, scope_name = ?, topic_id = ?, permissions_json = ?, urgent_rules_json = ?
+       WHERE id = ?`,
+    );
+    const deleteScopeStmt = this.db.prepare(
+      `DELETE FROM space_scopes WHERE id = ?`,
+    );
+
+    const rewriteEventsForScope = (
+      fromScopeId: string,
+      toScopeId: string,
+      canonicalJid: string,
+    ): void => {
+      const eventRows = selectEventsByScopeStmt.all(fromScopeId) as unknown as Array<{
+        id: string;
+        external_id: string;
+      }>;
+      for (const ev of eventRows) {
+        let nextExternalId = ev.external_id;
+        if (ev.external_id.startsWith("wa:")) {
+          const secondColon = ev.external_id.indexOf(":", 3);
+          if (secondColon > 3 && secondColon + 1 < ev.external_id.length) {
+            const msgId = ev.external_id.slice(secondColon + 1);
+            nextExternalId = `wa:${canonicalJid}:${msgId}`;
+          }
+        }
+        if (nextExternalId !== ev.external_id) {
+          const dup = hasEventExternalIdStmt.get(accountId, nextExternalId) as unknown as
+            | { id: string }
+            | undefined;
+          if (dup && dup.id !== ev.id) {
+            deleteEventFtsStmt.run(ev.id);
+            deleteEventStmt.run(ev.id);
+            continue;
+          }
+        }
+        moveEventStmt.run(toScopeId, nextExternalId, ev.id);
+      }
+    };
+
+    this.db.exec("BEGIN");
+    try {
+      for (const [spaceId, spaceScopes] of bySpace.entries()) {
+        const byExternalId = new Map<string, EnrichedBoundScope>();
+        for (const sc of spaceScopes) {
+          byExternalId.set(sc.externalId, sc);
+        }
+
+        for (const sc of spaceScopes) {
+          const canonicalJid = canonicalAliases[sc.externalId];
+          if (!canonicalJid || canonicalJid === sc.externalId) continue;
+
+          const target = byExternalId.get(canonicalJid);
+          if (target && target.id !== sc.id) {
+            // Merge duplicate alias scope into existing canonical scope
+            const nextName = pickName(target.name, sc.name, canonicalJid);
+            const nextTopicId = target.topicId ?? sc.topicId ?? null;
+            const nextEnabled = target.enabled || sc.enabled;
+            const nextUrgent = mergeUrgent(target.urgentRules, sc.urgentRules);
+
+            rewriteEventsForScope(sc.id, target.id, canonicalJid);
+            updateScopeStmt.run(
+              canonicalJid,
+              nextName,
+              nextTopicId,
+              JSON.stringify({ enabled: nextEnabled }),
+              JSON.stringify(nextUrgent),
+              target.id,
+            );
+            deleteScopeStmt.run(sc.id);
+
+            target.name = nextName;
+            target.topicId = nextTopicId;
+            target.enabled = nextEnabled;
+            target.urgentRules = nextUrgent;
+            byExternalId.delete(sc.externalId);
+
+            removed.push({ spaceId, scopeId: sc.id });
+            const existingIdx = updated.findIndex((u) => u.id === target.id);
+            const updatedScope: SpaceScope = {
+              id: target.id,
+              spaceId,
+              accountId,
+              connectorId: target.connectorId,
+              topicId: nextTopicId,
+              scopeExternalId: canonicalJid,
+              scopeName: nextName,
+              scopeType: target.scopeType,
+              enabled: nextEnabled,
+              ...(nextUrgent.keywords?.length
+                ? { urgentKeywords: nextUrgent.keywords }
+                : {}),
+              ...(nextUrgent.authors?.length
+                ? { urgentAuthors: nextUrgent.authors }
+                : {}),
+            };
+            if (existingIdx >= 0) {
+              updated[existingIdx] = updatedScope;
+            } else {
+              updated.push(updatedScope);
+            }
+          } else {
+            // Upgrade the lone alias scope in-place to the canonical JID
+            const nextName = pickName(sc.name, undefined, canonicalJid);
+            rewriteEventsForScope(sc.id, sc.id, canonicalJid);
+            updateScopeStmt.run(
+              canonicalJid,
+              nextName,
+              sc.topicId ?? null,
+              JSON.stringify({ enabled: sc.enabled }),
+              JSON.stringify(sc.urgentRules),
+              sc.id,
+            );
+
+            byExternalId.delete(sc.externalId);
+            sc.externalId = canonicalJid;
+            sc.name = nextName;
+            byExternalId.set(canonicalJid, sc);
+
+            updated.push({
+              id: sc.id,
+              spaceId,
+              accountId,
+              connectorId: sc.connectorId,
+              topicId: sc.topicId,
+              scopeExternalId: canonicalJid,
+              scopeName: nextName,
+              scopeType: sc.scopeType,
+              enabled: sc.enabled,
+              ...(sc.urgentRules.keywords?.length
+                ? { urgentKeywords: sc.urgentRules.keywords }
+                : {}),
+              ...(sc.urgentRules.authors?.length
+                ? { urgentAuthors: sc.urgentRules.authors }
+                : {}),
+            });
+          }
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return { updated, removed };
   }
 
   // ---- Schedules ----

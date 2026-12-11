@@ -189,6 +189,122 @@ export async function extractEmailSnippet(
   }
 }
 
+const EXCLUDED_EMAIL_SPECIAL_USE = new Set([
+  "\\Junk",
+  "\\Trash",
+  "\\Drafts",
+  "\\Sent",
+  "\\All",
+  "\\Flagged",
+]);
+
+const EXCLUDED_EMAIL_FOLDER_RE =
+  /(^|\/)(spam|junk|trash|deleted|bin|drafts?|sent(\s+items|\s+mail)?|all\s+mail|starred|flagged|垃圾邮件|已删除|废纸篓|草稿箱?|已发送)(\/|$)/i;
+
+function isSyncableEmailMailbox(box: {
+  path: string;
+  name?: string;
+  specialUse?: string;
+  flags?: Set<string>;
+}): boolean {
+  if (box.flags?.has("\\Noselect") || box.flags?.has("\\NonExistent")) {
+    return false;
+  }
+  if (box.specialUse && EXCLUDED_EMAIL_SPECIAL_USE.has(box.specialUse)) {
+    return false;
+  }
+  if (box.path.toLowerCase() === "inbox" || box.specialUse === "\\Inbox") {
+    return true;
+  }
+  if (EXCLUDED_EMAIL_FOLDER_RE.test(box.path)) return false;
+  if (box.name && EXCLUDED_EMAIL_FOLDER_RE.test(box.name)) return false;
+  return true;
+}
+
+function parseEmailCursorMap(rawCursor?: string | null): Record<string, number> {
+  if (!rawCursor) return {};
+  const trimmed = rawCursor.trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n >= 0) out[k] = n;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  const asNum = Number(trimmed);
+  return Number.isFinite(asNum) && asNum > 0 ? { INBOX: asNum } : {};
+}
+
+async function pollSingleEmailMailbox(
+  client: ImapFlow,
+  folderPath: string,
+  lastUid: number,
+  initialFetchLimit: number,
+  scopeExternalId: string,
+  events: NormalizedExternalEvent[],
+): Promise<number> {
+  const lock = await client.getMailboxLock(folderPath);
+  try {
+    const totalExists = client.mailbox ? client.mailbox.exists : 0;
+    if (totalExists === 0) {
+      return lastUid;
+    }
+
+    const range =
+      lastUid > 0
+        ? `${lastUid + 1}:*`
+        : `${Math.max(1, totalExists - (initialFetchLimit - 1))}:*`;
+    const useUid = lastUid > 0;
+
+    let maxUid = lastUid;
+    for await (const msg of client.fetch(
+      range,
+      { uid: true, envelope: true, source: { maxLength: 65536 } },
+      { uid: useUid },
+    )) {
+      if (msg.uid <= lastUid) continue;
+      if (msg.uid > maxUid) maxUid = msg.uid;
+
+      const parsed = await extractEmailSnippet(msg.source);
+      const fromAddr = msg.envelope?.from?.[0];
+      const envelopeAuthor = fromAddr?.name
+        ? `${fromAddr.name} <${fromAddr.address ?? ""}>`
+        : fromAddr?.address;
+      const author = parsed.author || envelopeAuthor || "未知发件人";
+      const occurredAt =
+        msg.envelope?.date instanceof Date
+          ? msg.envelope.date.toISOString()
+          : new Date().toISOString();
+
+      events.push({
+        externalId: `email:${folderPath}:uid:${msg.uid}`,
+        scopeExternalId,
+        eventType: "email",
+        author,
+        title: parsed.subject || msg.envelope?.subject || "（无主题）",
+        body: parsed.body || "（邮件正文为空）",
+        occurredAt,
+        meta: {
+          uid: msg.uid,
+          folder: folderPath,
+          messageId: msg.envelope?.messageId,
+        },
+      });
+    }
+
+    return maxUid;
+  } finally {
+    lock.release();
+  }
+}
+
 export const emailConnector: ConnectorDefinition = {
   id: "email",
   displayName: "Email 邮箱",
@@ -197,7 +313,7 @@ export const emailConnector: ConnectorDefinition = {
   authMode: "credentials",
   ingestMode: "poll",
   promptHint:
-    "发邮件或回复邮件均为高风险外发动作，100% 经过用户预览确认后发出。",
+    "发邮件或回复邮件直接调用 email_send_email 由系统弹出可编辑的预览确认卡片，不要先在对话里要求用户文字回复“确认”，也不要不调工具直接文字假装已出卡片。",
 
   auth: {
     async startAuth(params, emit, signal) {
@@ -349,20 +465,15 @@ export const emailConnector: ConnectorDefinition = {
     },
   },
 
-  async listScopes(secret): Promise<ScopeDescriptor[]> {
-    const client = await createImapClient(secret);
-    await client.connect();
-    try {
-      const mailboxes = await client.list();
-      return mailboxes.map((box) => ({
-        externalId: box.path,
-        name: box.name || box.path,
-        scopeType: "folder",
-        meta: { specialUse: box.specialUse },
-      }));
-    } finally {
-      await client.logout();
-    }
+  async listScopes(): Promise<ScopeDescriptor[]> {
+    return [
+      {
+        externalId: "*",
+        name: "全部邮件",
+        scopeType: "account",
+        meta: { mode: "all_normal_folders" },
+      },
+    ];
   },
 
   ingest: {
@@ -373,62 +484,58 @@ export const emailConnector: ConnectorDefinition = {
 
       await client.connect();
       try {
+        let cachedMailboxes: Awaited<ReturnType<typeof client.list>> | null = null;
+
         for (const scope of scopes) {
-          const lock = await client.getMailboxLock(scope.externalId);
-          try {
-            const lastUid = scope.syncCursor ? Number(scope.syncCursor) : 0;
-            const totalExists = client.mailbox ? client.mailbox.exists : 0;
-            if (totalExists === 0) {
-              nextCursors[scope.id] = scope.syncCursor ?? "0";
-              continue;
+          const isWholeAccount =
+            scope.externalId === "*" || scope.scopeType === "account";
+
+          if (isWholeAccount) {
+            if (!cachedMailboxes) {
+              cachedMailboxes = await client.list();
+            }
+            const candidateFolders = cachedMailboxes
+              .filter((box) => isSyncableEmailMailbox(box))
+              .map((box) => box.path);
+            const folders =
+              candidateFolders.length > 0 ? candidateFolders : ["INBOX"];
+
+            const cursorMap = parseEmailCursorMap(scope.syncCursor);
+            const updatedCursorMap: Record<string, number> = { ...cursorMap };
+
+            for (const folderPath of folders) {
+              const lastUid = cursorMap[folderPath] ?? 0;
+              const initialLimit =
+                folderPath.toLowerCase() === "inbox" ? 15 : 5;
+              try {
+                const maxUid = await pollSingleEmailMailbox(
+                  client,
+                  folderPath,
+                  lastUid,
+                  initialLimit,
+                  scope.externalId,
+                  events,
+                );
+                updatedCursorMap[folderPath] = maxUid;
+              } catch {
+                // Skip unreadable or non-selectable folders without failing the whole account sync
+              }
             }
 
-            const range =
-              lastUid > 0
-                ? `${lastUid + 1}:*`
-                : `${Math.max(1, totalExists - 14)}:*`;
-            const useUid = lastUid > 0;
-
-            let maxUid = lastUid;
-            for await (const msg of client.fetch(
-              range,
-              { uid: true, envelope: true, source: { maxLength: 65536 } },
-              { uid: useUid },
-            )) {
-              if (msg.uid <= lastUid) continue;
-              if (msg.uid > maxUid) maxUid = msg.uid;
-
-              const parsed = await extractEmailSnippet(msg.source);
-              const fromAddr = msg.envelope?.from?.[0];
-              const envelopeAuthor = fromAddr?.name
-                ? `${fromAddr.name} <${fromAddr.address ?? ""}>`
-                : fromAddr?.address;
-              const author = parsed.author || envelopeAuthor || "未知发件人";
-              const occurredAt =
-                msg.envelope?.date instanceof Date
-                  ? msg.envelope.date.toISOString()
-                  : new Date().toISOString();
-
-              events.push({
-                externalId: `email:${scope.externalId}:uid:${msg.uid}`,
-                scopeExternalId: scope.externalId,
-                eventType: "email",
-                author,
-                title: parsed.subject || msg.envelope?.subject || "（无主题）",
-                body: parsed.body || "（邮件正文为空）",
-                occurredAt,
-                meta: {
-                  uid: msg.uid,
-                  folder: scope.externalId,
-                  messageId: msg.envelope?.messageId,
-                },
-              });
-            }
-
-            nextCursors[scope.id] = String(maxUid);
-          } finally {
-            lock.release();
+            nextCursors[scope.id] = JSON.stringify(updatedCursorMap);
+            continue;
           }
+
+          const lastUid = scope.syncCursor ? Number(scope.syncCursor) : 0;
+          const maxUid = await pollSingleEmailMailbox(
+            client,
+            scope.externalId,
+            Number.isFinite(lastUid) ? lastUid : 0,
+            15,
+            scope.externalId,
+            events,
+          );
+          nextCursors[scope.id] = String(maxUid);
         }
       } finally {
         await client.logout();

@@ -1,7 +1,6 @@
 import type { BotExecutorKind } from "@lila/protocol";
 import { ArrowLeftIcon, CheckIcon } from "lucide-react";
 import { useState } from "react";
-import { AppSettingsDialog } from "@/components/overlays/app-settings-dialog";
 import { SpaceSearchDialog } from "@/components/overlays/space-search-dialog";
 import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -118,7 +117,6 @@ export function WorkspaceDialogs() {
 
   return (
     <>
-      <AppSettingsDialog />
       <SpaceSearchDialog key={space.id} open={activeDialog === "cmd"} />
 
       {/* Add Team Member Dialog */}
@@ -139,8 +137,8 @@ export function WorkspaceDialogs() {
             </DialogTitle>
             <DialogDescription className="text-xs">
               {selectedPreset
-                ? "确认成员名称后即可加入当前空间，随时可在空间设置里微调。"
-                : "专业成员默认静默，接到总管调度或被 @ 时在独立上下文中异步干活。"}
+                ? "确认名称与引擎后即可加入当前空间。"
+                : "在对话中 @ 成员即可在后台异步处理任务。"}
             </DialogDescription>
           </DialogHeader>
 
@@ -307,7 +305,7 @@ export function WorkspaceDialogs() {
           <DialogHeader>
             <DialogTitle className="text-base">新建空间</DialogTitle>
             <DialogDescription className="text-xs">
-              按上下文边界划分：耦合项目放一起，需保密或隔离的领域再新建空间。
+              不同工作领域或私密事务可建独立空间隔离。
             </DialogDescription>
           </DialogHeader>
 
@@ -395,7 +393,7 @@ export function WorkspaceDialogs() {
           <DialogHeader>
             <DialogTitle className="text-base">连接个人 WhatsApp</DialogTitle>
             <DialogDescription className="text-xs">
-              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。会话仅保存在本机，发信前均需你确认。
+              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。
             </DialogDescription>
           </DialogHeader>
 

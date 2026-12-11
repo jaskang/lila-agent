@@ -59,6 +59,7 @@ export type WorkerToParentMessage =
   | {
       type: "contacts_updated";
       contactNames: Record<string, string>;
+      canonicalAliases?: Record<string, string>;
       selfInfo?: {
         name?: string;
         phone?: string;

@@ -63,6 +63,8 @@ export class WhatsAppWorkerManager {
       fetchOlderHistory: (accountId, params) =>
         this.fetchOlderHistory(accountId, params),
       sendMessage: (accountId, params) => this.sendMessage(accountId, params),
+      resolveCanonicalJid: (accountId, jid) =>
+        this.resolveCanonicalJid(accountId, jid),
     });
   }
 
@@ -200,8 +202,11 @@ export class WhatsAppWorkerManager {
 
     const matched: NormalizedExternalEvent[] = [];
     for (const row of rows) {
+      const scopeExternalId = row.scopeId
+        ? jidByScopeId.get(row.scopeId)
+        : undefined;
       const jid =
-        (row.scopeId ? jidByScopeId.get(row.scopeId) : undefined) ??
+        (scopeExternalId && scopeExternalId !== "*" ? scopeExternalId : undefined) ??
         extractJidFromExternalId(row.externalId);
       if (!jid || (allowedSet.size > 0 && !allowedSet.has(jid))) continue;
       matched.push({
@@ -402,12 +407,18 @@ export class WhatsAppWorkerManager {
     }
 
     if (msg.type === "incoming_event") {
-      this.pluginHost.ingestStreamEvent(accountId, msg.event);
+      this.pluginHost.ingestStreamEvent(
+        accountId,
+        this.normalizeEventScopeJid(accountId, msg.event),
+      );
       return;
     }
 
     if (msg.type === "history_events") {
-      this.pluginHost.ingestHistoryEvents(accountId, msg.events);
+      this.pluginHost.ingestHistoryEvents(
+        accountId,
+        msg.events.map((ev) => this.normalizeEventScopeJid(accountId, ev)),
+      );
       return;
     }
 
@@ -430,6 +441,17 @@ export class WhatsAppWorkerManager {
         mergedMap[k] = v;
       }
 
+      const prevAliases =
+        existing?.meta &&
+        typeof existing.meta.canonicalAliases === "object" &&
+        existing.meta.canonicalAliases !== null
+          ? (existing.meta.canonicalAliases as Record<string, string>)
+          : {};
+      const mergedAliases: Record<string, string> = {
+        ...prevAliases,
+        ...(msg.canonicalAliases ?? {}),
+      };
+
       if (existing) {
         this.plugins.upsertAccount({
           id: existing.id,
@@ -439,6 +461,9 @@ export class WhatsAppWorkerManager {
           meta: {
             ...existing.meta,
             contactNames: mergedMap,
+            ...(Object.keys(mergedAliases).length > 0
+              ? { canonicalAliases: mergedAliases }
+              : {}),
             ...(msg.selfInfo?.name ? { selfName: msg.selfInfo.name } : {}),
             ...(msg.selfInfo?.phone ? { selfPhone: msg.selfInfo.phone } : {}),
             ...(msg.selfInfo?.lid ? { selfLid: msg.selfInfo.lid } : {}),
@@ -451,8 +476,66 @@ export class WhatsAppWorkerManager {
         });
       }
 
+      if (Object.keys(mergedAliases).length > 0) {
+        const consolidated = this.plugins.consolidateWhatsAppAliasScopes(
+          accountId,
+          mergedAliases,
+          mergedMap,
+        );
+        for (const rem of consolidated.removed) {
+          this.emitEvent({
+            kind: "event",
+            type: "scope.removed",
+            spaceId: rem.spaceId,
+            scopeId: rem.scopeId,
+          });
+        }
+        for (const scope of consolidated.updated) {
+          this.emitEvent({
+            kind: "event",
+            type: "scope.updated",
+            spaceId: scope.spaceId,
+            scope,
+          });
+        }
+      }
+
       this.plugins.rewriteWhatsAppEventNames(accountId, mergedMap);
     }
+  }
+
+  private resolveCanonicalJid(accountId: string, jid: string): string {
+    const trimmed = jid.trim();
+    if (!trimmed) return trimmed;
+    const account = this.plugins.getAccount(accountId);
+    const aliasMap =
+      account?.meta &&
+      typeof account.meta.canonicalAliases === "object" &&
+      account.meta.canonicalAliases !== null
+        ? (account.meta.canonicalAliases as Record<string, string>)
+        : null;
+    if (!aliasMap) return trimmed;
+    return aliasMap[trimmed] ?? trimmed;
+  }
+
+  private normalizeEventScopeJid(
+    accountId: string,
+    event: NormalizedExternalEvent,
+  ): NormalizedExternalEvent {
+    const canonicalJid = this.resolveCanonicalJid(accountId, event.scopeExternalId);
+    if (!canonicalJid || canonicalJid === event.scopeExternalId) return event;
+
+    const msgId = extractMessageIdFromExternalId(event.externalId);
+    return {
+      ...event,
+      scopeExternalId: canonicalJid,
+      externalId: msgId ? `wa:${canonicalJid}:${msgId}` : event.externalId,
+      meta: {
+        ...(event.meta ?? {}),
+        jid: canonicalJid,
+        rawJid: event.scopeExternalId,
+      },
+    };
   }
 }
 

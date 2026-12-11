@@ -1419,6 +1419,32 @@ export class SpaceRepository {
     return rows.map(mapTaskRow);
   }
 
+  listOpenPendingItems(spaceId: string, limit = 15): PendingItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, created_at
+         FROM pending_items
+         WHERE space_id = ? AND status = 'pending'
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(spaceId, limit) as unknown as PendingRow[];
+    return rows.map(mapPendingRow);
+  }
+
+  listRecentPendingItems(spaceId: string, limit = 50): PendingItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, created_at
+         FROM pending_items
+         WHERE space_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(spaceId, limit) as unknown as PendingRow[];
+    return rows.map(mapPendingRow);
+  }
+
   searchMessages(spaceId: string, query: string, limit = 20): SpaceMessage[] {
     const matchExpr = buildFtsQuery(query);
     if (!matchExpr) return [];

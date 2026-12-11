@@ -1,5 +1,6 @@
 import type { ConnectorRegistry } from "@lila/plugins";
 import type {
+  ConnectorAction,
   MemoryCategory,
   MessageSummary,
   ServerEvent,
@@ -102,6 +103,31 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
   rule: "规则",
 };
 
+function formatConnectorActionSignature(
+  connectorId: string,
+  action: ConnectorAction,
+): string {
+  const toolName = `${connectorId}_${action.name}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+  try {
+    const schema = z.toJSONSchema(action.inputSchema, {
+      unrepresentable: "any",
+    }) as {
+      type?: string;
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    const props = schema.properties ? Object.keys(schema.properties) : [];
+    if (props.length === 0) {
+      return `${toolName}({})`;
+    }
+    const requiredSet = new Set(schema.required ?? []);
+    const fields = props.map((key) => (requiredSet.has(key) ? key : `${key}?`));
+    return `${toolName}({ ${fields.join(", ")} })`;
+  } catch {
+    return toolName;
+  }
+}
+
 function extractJsonCandidate(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -198,6 +224,13 @@ export class ContextEngine {
     const memories = this.spaces.listMemories(params.spaceId);
     const summaries = this.spaces.listSummaries(params.spaceId, 20);
     const activeTasks = this.spaces.listActiveAndRecentTasks(params.spaceId);
+    const recentPendingItems = this.spaces.listRecentPendingItems(params.spaceId, 50);
+    const openPendingItems = recentPendingItems
+      .filter((item) => item.status === "pending")
+      .slice(0, 15);
+    const pendingStatusById = new Map(
+      recentPendingItems.map((item) => [item.id, item.status]),
+    );
     const unarchived = this.spaces.listUnarchivedMessages(params.spaceId);
 
     const topicNameById = new Map(topics.map((t) => [t.id, t.name]));
@@ -206,18 +239,22 @@ export class ContextEngine {
       new Set(externalScopes.map((s) => s.connectorId)),
     );
     const connectorActionLines: string[] = [];
+    let hasWriteConnectorActions = false;
     if (this.connectors && boundConnectorIds.length > 0) {
       for (const cid of boundConnectorIds) {
         const def = this.connectors.get(cid);
         if (!def || def.actions.length === 0) continue;
         const reads = def.actions
           .filter((a) => a.riskLevel === "read")
-          .map((a) => a.name);
+          .map((a) => formatConnectorActionSignature(cid, a));
         const writes = def.actions
           .filter((a) => a.riskLevel !== "read")
-          .map((a) => a.name);
+          .map((a) => formatConnectorActionSignature(cid, a));
+        if (writes.length > 0) {
+          hasWriteConnectorActions = true;
+        }
         connectorActionLines.push(
-          `  - ${cid}（${def.displayName}）：只读(read_plugin_detail)=[${reads.join(", ") || "无"}]；写入(propose_action)=[${writes.join(", ") || "无"}]${def.promptHint ? `。提示：${def.promptHint}` : ""}`,
+          `  - ${cid}（${def.displayName}）：只读工具=[${reads.join(", ") || "无"}]；写入/预览卡片工具=[${writes.join(", ") || "无"}]${def.promptHint ? `。提示：${def.promptHint}` : ""}`,
         );
       }
     }
@@ -270,6 +307,9 @@ export class ContextEngine {
         : "",
       externalScopes.length > 0
         ? "- 实时核实规则：外部事件库数量与连接器能力会随用户同步/升级动态变化。只要用户询问外部消息、任务、邮件、@提及或最新动态，必须先调用 `query_events` 或 `read_plugin_detail` 重新查询当前真实数据，严禁沿用旧对话里“0 条 / 无只读权限 / 读不到”的历史结论。"
+        : "",
+      hasWriteConnectorActions
+        ? "- 外部写操作与确认卡片规则：当用户明确要发送消息、发邮件或执行外部写操作且目标与内容已确定时，**必须实际调用对应的写入/预览卡片工具**（如 `whatsapp_send_message` / `email_send_email` 等，也可使用 `propose_action`），由系统弹出可编辑的预览确认卡片；严禁先在聊天里发纯文本草稿并要求用户打字回复“确认”，也严禁不调用工具就口头声称“预览/卡片已生成”或“点卡片确认”。若工具返回 `ok: false`，应修正参数重试或如实说明失败原因。卡片生成成功后，仅用 1-2 句简短提示用户点击下方卡片的「确认发送」按钮，不要要求用户在输入框回复“确认”，也不要重复粘贴整段正文。"
         : "",
     ].filter(Boolean);
 
@@ -340,6 +380,18 @@ export class ContextEngine {
       }
     }
 
+    if (openPendingItems.length > 0) {
+      l2Lines.push("### 当前待用户点击确认的预览卡片（Pending）");
+      for (const item of openPendingItems) {
+        l2Lines.push(
+          `- [pending id:${item.id}] ${item.title}（${item.createdAt.slice(0, 16).replace("T", " ")} UTC）`,
+        );
+      }
+      l2Lines.push(
+        "- 处理说明：上述卡片已在界面渲染，等待用户点击卡片上的「确认发送/执行」或「驳回」按钮。若用户在输入框仅回复“确认/发吧/好的”而未修改内容，不要重复调用 propose_action，直接提醒用户点击上方对应卡片中的确认按钮即可；仅当用户明确要求修改正文或更换目标时，才用新内容重新调用 propose_action。",
+      );
+    }
+
     const systemSections: string[] = [l0Parts.join("\n")];
     if (l3Lines.length > 0) {
       systemSections.push(
@@ -377,14 +429,51 @@ export class ContextEngine {
       l1Tokens += tokens;
     }
 
-    const messages: ModelMessage[] = selectedL1.map((msg) => {
+    const messages: ModelMessage[] = selectedL1.map((msg, idx) => {
       const topicName = msg.topicId ? topicNameById.get(msg.topicId) : undefined;
       const prefix =
         topicName && msg.senderType === "user" ? `[主题:${topicName}] ` : "";
       if (msg.senderType === "user") {
         return { role: "user", content: `${prefix}${msg.content}` };
       }
-      return { role: "assistant", content: msg.content };
+      if (msg.kind === "pending_notice") {
+        const pendingId =
+          typeof msg.meta?.pendingId === "string" ? msg.meta.pendingId : null;
+        const status = pendingId ? pendingStatusById.get(pendingId) : undefined;
+        const statusLabel =
+          status === "approved" || status === "edited_approved"
+            ? "用户已确认并执行"
+            : status === "rejected"
+              ? "用户已驳回"
+              : status === "expired"
+                ? "已过期"
+                : "待用户点击确认";
+        return {
+          role: "assistant",
+          content: `[系统确认卡片 · ${statusLabel}] ${msg.content}`,
+        };
+      }
+      const rawToolCalls = Array.isArray(msg.meta?.toolCalls)
+        ? (msg.meta.toolCalls as Array<{ tool?: unknown; ok?: unknown }>)
+        : [];
+      const toolSummary = rawToolCalls
+        .filter((c) => typeof c?.tool === "string")
+        .map((c) => `${String(c.tool)}(${c.ok === false ? "error" : "ok"})`)
+        .join(", ");
+      const nextMsg = selectedL1[idx + 1];
+      const normalizedText = msg.content.replace(/[「」『』“”"'`*_（）()【】\[\]]/g, "");
+      const isLegacyHallucinatedCard =
+        !toolSummary &&
+        nextMsg?.kind !== "pending_notice" &&
+        /(预览(?:卡片)?已生成|点(?:击)?(?:下方|上方)?卡片.{0,8}(?:确认|发送)|点确认即发出|请确认这条预览)/.test(
+          normalizedText,
+        );
+      const assistantContent = toolSummary
+        ? `[已调用工具: ${toolSummary}]\n${msg.content}`
+        : isLegacyHallucinatedCard
+          ? `${msg.content}\n[注：此历史回复未调用工具，界面上并未生成卡片；下次必须实际调用工具]`
+          : msg.content;
+      return { role: "assistant", content: assistantContent };
     });
 
     const totalEstimated = estimateTokens(system) + l1Tokens;

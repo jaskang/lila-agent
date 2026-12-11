@@ -145,7 +145,7 @@ export function RightPane({
             {sortedPending.length === 0 && attentionTasks.length === 0 ? (
               <div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground/75">
                 <CheckIcon className="size-3.5 text-success-foreground" />
-                <span>暂无待拍板事项</span>
+                <span>暂无</span>
               </div>
             ) : (
               <div className="flex flex-col gap-0.5">
@@ -223,7 +223,7 @@ export function RightPane({
                         </span>
                       </div>
                       <span className="truncate pl-5 text-xs text-muted-foreground">
-                        {botName} · 点击查看原因或恢复重试
+                        {botName} · 查看详情
                       </span>
                     </button>
                   );
@@ -304,7 +304,7 @@ export function RightPane({
 
             {artifacts.length === 0 ? (
               <div className="px-2 py-1.5 text-xs text-muted-foreground/75">
-                任务产出与简报将在此呈现
+                暂无产出
               </div>
             ) : (
               <div className="flex flex-col gap-0.5">

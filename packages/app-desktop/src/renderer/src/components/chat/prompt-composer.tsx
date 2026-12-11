@@ -274,7 +274,7 @@ export function PromptComposer() {
             <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
               <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
               <span className="shrink-0 font-medium text-foreground">
-                回复完成后将自动发送：
+                待发送：
               </span>
               <span className="truncate">{queuedMessage}</span>
             </span>
@@ -313,7 +313,7 @@ export function PromptComposer() {
             className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[320px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
           >
             <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              选择成员（↑↓ 选择，Enter 确认）
+              选择成员
             </div>
             {mentionCandidates.map((bot, idx) => {
               const selected = idx === mentionIndex;
@@ -366,7 +366,7 @@ export function PromptComposer() {
             className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-w-[360px] overflow-hidden rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10"
           >
             <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              快捷指令（↑↓ 选择，Enter 确认）
+              快捷指令
             </div>
             {slashCandidates.map((item, idx) => {
               const Icon = item.icon;
@@ -527,12 +527,16 @@ export function PromptComposer() {
             aria-keyshortcuts="Enter"
             placeholder={
               isStreaming
-                ? "Lila 正在回复中，输入下一句按 Enter 自动排队，或按 Esc 停止…"
+                ? "回复中…输入下一句按 Enter 排队，Esc 停止"
                 : composerQuote
                   ? "输入针对这条引用的追问…"
                   : activeTopic !== "all"
-                    ? `在「${activeTopicObj.name}」主题下对话，输入 @ 交代成员，输入 / 呼出指令…`
-                    : "和 Lila 对话，输入 @ 交代成员，输入 / 呼出快捷指令…"
+                    ? workerBots.length > 0
+                      ? `在「${activeTopicObj.name}」下对话，@ 成员，/ 指令…`
+                      : `在「${activeTopicObj.name}」下对话，/ 指令…`
+                    : workerBots.length > 0
+                      ? "给 Lila 发消息，@ 成员，/ 指令…"
+                      : "给 Lila 发消息，/ 指令…"
             }
             className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
           />

@@ -282,7 +282,9 @@ export class PluginHost {
 
         for (const ev of pollRes.events) {
           const targetScope =
-            scopeByExternalId.get(ev.scopeExternalId) ?? scopes[0];
+            scopeByExternalId.get(ev.scopeExternalId) ??
+            scopeByExternalId.get("*") ??
+            scopes[0];
           if (!targetScope) continue;
           const isHistory = ev.meta?.isHistory === true;
           const isUrgent = isHistory
@@ -364,9 +366,23 @@ export class PluginHost {
     if (!account) return { ingestedCount: 0, urgentCount: 0 };
 
     const connector = this.connectors.get(account.connectorId);
-    const matchingScopes = this.plugins
+    const enabledAccountScopes = this.plugins
       .listBoundScopesForAccount(accountId)
-      .filter((s) => s.enabled && s.externalId === event.scopeExternalId);
+      .filter((s) => s.enabled);
+
+    // Prefer exact scope match per space; fall back to wildcard "*" scope without duplicating within the same space
+    const matchingBySpace = new Map<string, EnrichedBoundScope>();
+    for (const s of enabledAccountScopes) {
+      if (s.externalId === event.scopeExternalId) {
+        matchingBySpace.set(s.spaceId, s);
+      }
+    }
+    for (const s of enabledAccountScopes) {
+      if (s.externalId === "*" && !matchingBySpace.has(s.spaceId)) {
+        matchingBySpace.set(s.spaceId, s);
+      }
+    }
+    const matchingScopes = Array.from(matchingBySpace.values());
 
     let ingestedCount = 0;
     let urgentCount = 0;
@@ -454,10 +470,19 @@ export class PluginHost {
       }
     >();
 
+    const wildcardScopes = boundScopes.filter((s) => s.externalId === "*");
     for (const ev of events) {
-      const matching = scopesByExternalId.get(ev.scopeExternalId);
-      if (!matching) continue;
-      for (const scope of matching) {
+      const exactMatches = scopesByExternalId.get(ev.scopeExternalId) ?? [];
+      const matchedSpaceIds = new Set<string>();
+      for (const scope of exactMatches) {
+        matchedSpaceIds.add(scope.spaceId);
+        const bucket = grouped.get(scope.id) ?? { scope, events: [] };
+        bucket.events.push({ ...ev, isUrgent: false });
+        grouped.set(scope.id, bucket);
+      }
+      for (const scope of wildcardScopes) {
+        if (matchedSpaceIds.has(scope.spaceId)) continue;
+        matchedSpaceIds.add(scope.spaceId);
         const bucket = grouped.get(scope.id) ?? { scope, events: [] };
         bucket.events.push({ ...ev, isUrgent: false });
         grouped.set(scope.id, bucket);
@@ -709,28 +734,6 @@ export class PluginHost {
     this.tasks.savePendingExecutionResult(pendingId, {
       ok: true,
       output,
-    });
-
-    const leadBot = this.spaces.ensureLeadBot(item.spaceId);
-    const doneMsg = this.spaces.appendMessage({
-      spaceId: item.spaceId,
-      topicId: item.topicId,
-      senderType: "lead",
-      senderBotId: leadBot.id,
-      kind: "chat",
-      content: `已执行「${item.title}」（${connector.displayName}）。`,
-      meta: {
-        pendingId,
-        connectorId,
-        actionName,
-        tag: "已执行",
-      },
-    });
-    this.emitEvent({
-      kind: "event",
-      type: "message.created",
-      spaceId: item.spaceId,
-      message: doneMsg,
     });
 
     return { item, output };

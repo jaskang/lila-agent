@@ -24,6 +24,16 @@ import type {
   ParentToWorkerMessage,
   WorkerToParentMessage,
 } from "./ipc-protocol.js";
+import {
+  extractBareWhatsAppId,
+  formatPhoneFallback,
+  isGroupJid,
+  isPureNumericDisplayName,
+  normalizeDirectJid,
+  pickPreferredChatName,
+  WhatsAppIdentityStore,
+  type WhatsAppIdKind,
+} from "./whatsapp-jid.js";
 
 function emitToParent(msg: WorkerToParentMessage): void {
   if (typeof process.send === "function") {
@@ -32,6 +42,8 @@ function emitToParent(msg: WorkerToParentMessage): void {
 }
 
 interface CachedWaMessage {
+  canonicalJid: string;
+  messageId: string;
   event: NormalizedExternalEvent;
   timestampMs: number;
   key: {
@@ -45,6 +57,7 @@ interface CachedWaMessage {
 interface PersistedContactCache {
   names: Record<string, string>;
   links: Array<[string, string]>;
+  kinds?: Record<string, WhatsAppIdKind>;
 }
 
 const MAX_MESSAGES_PER_CHAT = 150;
@@ -62,62 +75,133 @@ let contactsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 const knownChats = new Map<string, ScopeDescriptor>();
 const contactNames = new Map<string, string>();
-const aliasLinks = new Map<string, Set<string>>();
+const identity = new WhatsAppIdentityStore();
 const recentHistoryByJid = new Map<string, CachedWaMessage[]>();
 const historyWaiters = new Map<string, Set<() => void>>();
 
 function extractBareId(jidOrDigits: string | null | undefined): string {
-  if (!jidOrDigits) return "";
-  const trimmed = jidOrDigits.trim();
-  if (!trimmed) return "";
-  const withoutDomain = trimmed.split("@")[0] ?? trimmed;
-  const withoutDevice = withoutDomain.split(":")[0] ?? withoutDomain;
-  return withoutDevice.replace(/^\+/, "").trim();
+  return extractBareWhatsAppId(jidOrDigits);
 }
 
 function isPureNumericName(name: string): boolean {
-  return /^\+?\d{5,}$/.test(name.trim());
+  return isPureNumericDisplayName(name);
 }
 
-function linkAliases(idA: string | null | undefined, idB: string | null | undefined): boolean {
-  const bareA = extractBareId(idA);
-  const bareB = extractBareId(idB);
-  if (!bareA || !bareB || bareA === bareB) return false;
+function propagateNamesAcrossCluster(seedId: string): boolean {
+  const cluster = identity.getConnectedBareIds(seedId);
+  if (cluster.length <= 1) return false;
+
+  let bestName: string | undefined;
+  for (const id of cluster) {
+    const candidate = contactNames.get(id);
+    if (candidate && !isPureNumericName(candidate)) {
+      bestName = candidate;
+      break;
+    }
+  }
+  if (!bestName) return false;
 
   let changed = false;
-  let setA = aliasLinks.get(bareA);
-  if (!setA) {
-    setA = new Set();
-    aliasLinks.set(bareA, setA);
+  for (const id of cluster) {
+    if (!contactNames.has(id)) {
+      contactNames.set(id, bestName);
+      changed = true;
+    }
   }
-  if (!setA.has(bareB)) {
-    setA.add(bareB);
-    changed = true;
-  }
-
-  let setB = aliasLinks.get(bareB);
-  if (!setB) {
-    setB = new Set();
-    aliasLinks.set(bareB, setB);
-  }
-  if (!setB.has(bareA)) {
-    setB.add(bareA);
-    changed = true;
-  }
-
-  // Propagate known name across newly linked aliases
-  const nameA = contactNames.get(bareA);
-  const nameB = contactNames.get(bareB);
-  if (nameA && !nameB) {
-    contactNames.set(bareB, nameA);
-    changed = true;
-  } else if (nameB && !nameA) {
-    contactNames.set(bareA, nameB);
-    changed = true;
-  }
-
-  if (changed) scheduleContactsSync();
   return changed;
+}
+
+function consolidateLocalChatCachesForCluster(seedId: string): void {
+  const cluster = identity.getConnectedBareIds(seedId);
+  if (cluster.length <= 1) return;
+
+  const sampleJid = `${cluster[0]}@lid`;
+  const canonicalJid = identity.resolveCanonicalJid(sampleJid);
+  if (!canonicalJid || isGroupJid(canonicalJid)) return;
+
+  const aliasJids = identity.getAliasJids(canonicalJid);
+
+  // 1. Merge knownChats entries under canonicalJid
+  let mergedChat: ScopeDescriptor | null = knownChats.get(canonicalJid) ?? null;
+  for (const aliasJid of aliasJids) {
+    if (aliasJid === canonicalJid) continue;
+    const oldChat = knownChats.get(aliasJid);
+    if (!oldChat) continue;
+    knownChats.delete(aliasJid);
+    mergedChat = {
+      externalId: canonicalJid,
+      name: pickPreferredChatName(
+        mergedChat?.name,
+        oldChat.name,
+        resolveDisplayName(canonicalJid),
+        canonicalJid,
+      ),
+      scopeType: "chat",
+      meta: {
+        ...(oldChat.meta ?? {}),
+        ...(mergedChat?.meta ?? {}),
+        isGroup: false,
+      },
+    };
+  }
+  if (mergedChat) {
+    knownChats.set(canonicalJid, mergedChat);
+  }
+
+  // 2. Merge recentHistoryByJid buckets under canonicalJid
+  for (const aliasJid of aliasJids) {
+    if (aliasJid === canonicalJid) continue;
+    const oldBucket = recentHistoryByJid.get(aliasJid);
+    if (!oldBucket || oldBucket.length === 0) continue;
+    recentHistoryByJid.delete(aliasJid);
+    for (const item of oldBucket) {
+      recordCachedMessage({
+        ...item,
+        canonicalJid,
+        event: {
+          ...item.event,
+          externalId: `wa:${canonicalJid}:${item.messageId}`,
+          scopeExternalId: canonicalJid,
+          meta: {
+            ...(item.event.meta ?? {}),
+            jid: canonicalJid,
+          },
+        },
+      });
+    }
+  }
+}
+
+function linkAliases(
+  idA: string | null | undefined,
+  idB: string | null | undefined,
+): boolean {
+  const linked = identity.linkAliases(idA, idB);
+  const bareA = extractBareId(idA);
+  const propagated = bareA ? propagateNamesAcrossCluster(bareA) : false;
+  if (linked && bareA) {
+    consolidateLocalChatCachesForCluster(bareA);
+  }
+  if (linked || propagated) {
+    scheduleContactsSync();
+  }
+  return linked || propagated;
+}
+
+function linkLidAndPn(
+  lid: string | null | undefined,
+  pn: string | null | undefined,
+): boolean {
+  const linked = identity.linkLidAndPn(lid, pn);
+  const barePn = extractBareId(pn) || extractBareId(lid);
+  const propagated = barePn ? propagateNamesAcrossCluster(barePn) : false;
+  if (linked && barePn) {
+    consolidateLocalChatCachesForCluster(barePn);
+  }
+  if (linked || propagated) {
+    scheduleContactsSync();
+  }
+  return linked || propagated;
 }
 
 function upsertContactName(
@@ -125,6 +209,7 @@ function upsertContactName(
   name?: string | null,
   priority: "high" | "normal" = "normal",
 ): boolean {
+  identity.registerKind(jidOrDigits);
   const bare = extractBareId(jidOrDigits);
   const cleanName = name?.trim();
   if (!bare || !cleanName || isPureNumericName(cleanName)) return false;
@@ -134,12 +219,11 @@ function upsertContactName(
   if (existing && priority === "normal") return false;
 
   contactNames.set(bare, cleanName);
-  const linked = aliasLinks.get(bare);
-  if (linked) {
-    for (const peer of linked) {
-      if (priority === "high" || !contactNames.has(peer)) {
-        contactNames.set(peer, cleanName);
-      }
+  const cluster = identity.getConnectedBareIds(bare);
+  for (const peer of cluster) {
+    if (peer === bare) continue;
+    if (priority === "high" || !contactNames.has(peer)) {
+      contactNames.set(peer, cleanName);
     }
   }
   scheduleContactsSync();
@@ -154,20 +238,27 @@ function recordContactObject(contact: {
   notify?: string | null;
   verifiedName?: string | null;
 }): void {
-  const ids = [contact.id, contact.lid, contact.phoneNumber]
-    .map((v) => extractBareId(v))
-    .filter(Boolean);
+  if (contact.lid) identity.registerKind(contact.lid, "lid");
+  if (contact.phoneNumber) identity.registerKind(contact.phoneNumber, "pn");
+  if (contact.id) identity.registerKind(contact.id);
 
-  for (let i = 0; i < ids.length; i += 1) {
-    for (let j = i + 1; j < ids.length; j += 1) {
-      linkAliases(ids[i], ids[j]);
+  if (contact.lid && contact.phoneNumber) {
+    linkLidAndPn(contact.lid, contact.phoneNumber);
+  }
+
+  const rawIds = [contact.id, contact.lid, contact.phoneNumber].filter(
+    (v): v is string => Boolean(v && extractBareId(v)),
+  );
+  for (let i = 0; i < rawIds.length; i += 1) {
+    for (let j = i + 1; j < rawIds.length; j += 1) {
+      linkAliases(rawIds[i], rawIds[j]);
     }
   }
 
   // Saved address-book `name` has higher priority than self-chosen `notify`
   const highName = contact.name?.trim();
   const normalName = contact.notify?.trim() || contact.verifiedName?.trim();
-  for (const id of ids) {
+  for (const id of rawIds) {
     if (highName) {
       upsertContactName(id, highName, "high");
     } else if (normalName) {
@@ -183,12 +274,9 @@ function resolveDisplayName(jidOrDigits: string | null | undefined): string | nu
   const direct = contactNames.get(bare);
   if (direct) return direct;
 
-  const linked = aliasLinks.get(bare);
-  if (linked) {
-    for (const peer of linked) {
-      const peerName = contactNames.get(peer);
-      if (peerName) return peerName;
-    }
+  for (const peer of identity.getConnectedBareIds(bare)) {
+    const peerName = contactNames.get(peer);
+    if (peerName) return peerName;
   }
 
   return null;
@@ -221,13 +309,6 @@ function getSelfMentionIds(): Set<string> {
   return ids;
 }
 
-function formatPhoneFallback(digits: string): string | null {
-  const clean = digits.replace(/^\+/, "").trim();
-  // Real E.164 phone numbers are typically 8-13 digits; 14+ digits are usually internal WhatsApp LIDs
-  if (!/^\d{8,13}$/.test(clean)) return null;
-  return `+${clean}`;
-}
-
 function buildResolvedContactMap(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [bare, name] of contactNames.entries()) {
@@ -235,22 +316,25 @@ function buildResolvedContactMap(): Record<string, string> {
       out[bare] = name;
     }
   }
-  for (const [bare, peers] of aliasLinks.entries()) {
-    if (out[bare]) continue;
-    for (const peer of peers) {
-      const peerName = contactNames.get(peer);
-      if (peerName) {
-        out[bare] = peerName;
-        break;
-      }
-    }
-    // If no display name exists yet, fall back to a linked real phone number instead of opaque 14-digit LID
-    if (!out[bare]) {
-      for (const peer of peers) {
-        const phone = formatPhoneFallback(peer);
-        if (phone) {
-          out[bare] = phone;
+  for (const [a, b] of identity.exportLinkPairs()) {
+    for (const bare of [a, b]) {
+      if (out[bare]) continue;
+      const cluster = identity.getConnectedBareIds(bare);
+      for (const peer of cluster) {
+        const peerName = contactNames.get(peer);
+        if (peerName) {
+          out[bare] = peerName;
           break;
+        }
+      }
+      // If no display name exists yet, fall back to a linked real phone number instead of opaque 14-digit LID
+      if (!out[bare]) {
+        for (const peer of cluster) {
+          const phone = formatPhoneFallback(peer);
+          if (phone) {
+            out[bare] = phone;
+            break;
+          }
         }
       }
     }
@@ -266,6 +350,11 @@ function loadContactsAndLidMappingsFromDisk(authDir: string): void {
       const raw = JSON.parse(
         readFileSync(cachePath, "utf8"),
       ) as Partial<PersistedContactCache>;
+      for (const [id, kind] of Object.entries(raw.kinds ?? {})) {
+        if (kind === "pn" || kind === "lid") {
+          identity.registerKind(id, kind);
+        }
+      }
       for (const [a, b] of raw.links ?? []) {
         linkAliases(a, b);
       }
@@ -288,10 +377,12 @@ function loadContactsAndLidMappingsFromDisk(authDir: string): void {
         const parsed = JSON.parse(readFileSync(join(authDir, file), "utf8"));
         if (typeof parsed !== "string" || !parsed.trim()) continue;
         if (body.endsWith("_reverse")) {
+          // lid-mapping-<lid>_reverse.json stores the corresponding PN
           const lid = body.slice(0, -"_reverse".length);
-          linkAliases(lid, parsed);
+          linkLidAndPn(lid, parsed);
         } else {
-          linkAliases(body, parsed);
+          // lid-mapping-<pn>.json stores the corresponding LID
+          linkLidAndPn(parsed, body);
         }
       } catch {
         // Ignore unreadable single file
@@ -305,21 +396,10 @@ function loadContactsAndLidMappingsFromDisk(authDir: string): void {
 function persistContactsCache(): void {
   if (!currentAuthDir) return;
   const cachePath = join(currentAuthDir, CONTACTS_CACHE_FILENAME);
-  const seenPairs = new Set<string>();
-  const links: Array<[string, string]> = [];
-
-  for (const [a, peers] of aliasLinks.entries()) {
-    for (const b of peers) {
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (seenPairs.has(key)) continue;
-      seenPairs.add(key);
-      links.push([a, b]);
-    }
-  }
-
   const payload: PersistedContactCache = {
     names: buildResolvedContactMap(),
-    links,
+    links: identity.exportLinkPairs(),
+    kinds: identity.exportKnownKinds(),
   };
 
   try {
@@ -338,10 +418,15 @@ function scheduleContactsSync(): void {
     contactsFlushTimer = null;
     persistContactsCache();
     const map = buildResolvedContactMap();
-    if (Object.keys(map).length > 0) {
+    const canonicalAliases = identity.buildCanonicalAliasMap();
+    if (
+      Object.keys(map).length > 0 ||
+      Object.keys(canonicalAliases).length > 0
+    ) {
       emitToParent({
         type: "contacts_updated",
         contactNames: map,
+        ...(Object.keys(canonicalAliases).length > 0 ? { canonicalAliases } : {}),
         selfInfo: getSelfInfo(),
       });
     }
@@ -356,16 +441,19 @@ function resolveMentionsInText(text: string): string {
 }
 
 function upsertKnownChat(jid: string, name?: string | null): void {
-  if (!jid || jid === "status@broadcast" || jid.endsWith("@newsletter")) return;
-  const isGroup = jid.endsWith("@g.us");
-  const existing = knownChats.get(jid);
-  const displayName =
-    name?.trim() ||
-    existing?.name ||
-    resolveDisplayName(jid) ||
-    jid.replace(/@(s\.whatsapp\.net|g\.us|lid)$/, "");
-  knownChats.set(jid, {
-    externalId: jid,
+  const normalized = normalizeDirectJid(jid);
+  if (!normalized || normalized === "status@broadcast" || normalized.endsWith("@newsletter")) return;
+  const canonicalJid = identity.resolveCanonicalJid(normalized);
+  const isGroup = isGroupJid(canonicalJid);
+  const existing = knownChats.get(canonicalJid);
+  const displayName = pickPreferredChatName(
+    existing?.name,
+    name ?? undefined,
+    resolveDisplayName(canonicalJid) ?? resolveDisplayName(normalized),
+    canonicalJid,
+  );
+  knownChats.set(canonicalJid, {
+    externalId: canonicalJid,
     name: displayName,
     scopeType: isGroup ? "group" : "chat",
     meta: { isGroup },
@@ -499,33 +587,46 @@ function extractMentionedJids(
 }
 
 function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
-  const remoteJid = msg.key?.remoteJid;
+  const rawRemoteJid = msg.key?.remoteJid;
   if (
-    !remoteJid ||
-    remoteJid === "status@broadcast" ||
-    remoteJid.endsWith("@newsletter")
+    !rawRemoteJid ||
+    rawRemoteJid === "status@broadcast" ||
+    rawRemoteJid.endsWith("@newsletter")
   ) {
     return null;
   }
+
+  const keyExt = msg.key as {
+    remoteJidAlt?: string;
+    remoteJidPn?: string;
+    participantAlt?: string;
+    participantPn?: string;
+  };
+  if (keyExt.remoteJidAlt) {
+    linkAliases(rawRemoteJid, keyExt.remoteJidAlt);
+  }
+  if (keyExt.remoteJidPn) {
+    identity.registerKind(keyExt.remoteJidPn, "pn");
+    linkAliases(rawRemoteJid, keyExt.remoteJidPn);
+  }
+
+  const canonicalRemoteJid = identity.resolveCanonicalJid(rawRemoteJid);
 
   const rawText = extractMessageText(
     msg.message as Record<string, unknown> | undefined,
   );
   if (!rawText.trim()) return null;
 
-  const isGroup = remoteJid.endsWith("@g.us");
+  const isGroup = isGroupJid(canonicalRemoteJid);
   const fromMe = Boolean(msg.key.fromMe);
   const participant = msg.key.participant ?? undefined;
-  const participantAlt = (
-    msg.key as { participantAlt?: string; participantPn?: string } | undefined
-  )?.participantAlt;
-  const participantPn = (
-    msg.key as { participantPn?: string } | undefined
-  )?.participantPn;
+  const participantAlt = keyExt.participantAlt;
+  const participantPn = keyExt.participantPn;
   if (participant && participantAlt) {
     linkAliases(participant, participantAlt);
   }
   if (participant && participantPn) {
+    identity.registerKind(participantPn, "pn");
     linkAliases(participant, participantPn);
   }
 
@@ -546,29 +647,31 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
       if (participantAlt) upsertContactName(participantAlt, inferredName, "normal");
       if (participantPn) upsertContactName(participantPn, inferredName, "normal");
     } else if (!isGroup) {
-      upsertContactName(remoteJid, inferredName, "normal");
+      upsertContactName(canonicalRemoteJid, inferredName, "normal");
+      if (rawRemoteJid !== canonicalRemoteJid) {
+        upsertContactName(rawRemoteJid, inferredName, "normal");
+      }
     }
   }
 
   if (!isGroup) {
-    upsertKnownChat(remoteJid, fromMe ? undefined : inferredName);
+    upsertKnownChat(canonicalRemoteJid, fromMe ? undefined : inferredName);
   } else {
-    upsertKnownChat(remoteJid);
+    upsertKnownChat(canonicalRemoteJid);
   }
 
   const timestampMs = parseTimestampMs(msg.messageTimestamp);
   const occurredAt = new Date(timestampMs).toISOString();
-  const chatName = knownChats.get(remoteJid)?.name ?? remoteJid;
+  const chatName = knownChats.get(canonicalRemoteJid)?.name ?? canonicalRemoteJid;
 
   const selfName = getSelfInfo().name;
   const resolvedPhoneFallback = (() => {
-    const bare = participant ? extractBareId(participant) : extractBareId(remoteJid);
-    const peers = bare ? aliasLinks.get(bare) : undefined;
-    if (peers) {
-      for (const p of peers) {
-        const formatted = formatPhoneFallback(p);
-        if (formatted) return formatted;
-      }
+    const bare = participant
+      ? extractBareId(participant)
+      : extractBareId(canonicalRemoteJid);
+    for (const p of identity.getConnectedBareIds(bare)) {
+      const formatted = formatPhoneFallback(p);
+      if (formatted) return formatted;
     }
     return bare ? formatPhoneFallback(bare) : null;
   })();
@@ -577,7 +680,7 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
     ? selfName ? `${selfName}(我)` : "我"
     : (participant ? resolveDisplayName(participant) : null) ||
       inferredName ||
-      (!isGroup ? resolveDisplayName(remoteJid) : null) ||
+      (!isGroup ? resolveDisplayName(canonicalRemoteJid) : null) ||
       resolvedPhoneFallback ||
       (participant ? extractBareId(participant) : undefined) ||
       chatName;
@@ -597,15 +700,16 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
   const finalBody = mentionsMe ? `[@我] ${resolvedText}` : resolvedText;
 
   const event: NormalizedExternalEvent = {
-    externalId: `wa:${remoteJid}:${messageId}`,
-    scopeExternalId: remoteJid,
+    externalId: `wa:${canonicalRemoteJid}:${messageId}`,
+    scopeExternalId: canonicalRemoteJid,
     eventType: "message",
     author,
     title: isGroup ? chatName : undefined,
     body: finalBody.slice(0, 2000),
     occurredAt,
     meta: {
-      jid: remoteJid,
+      jid: canonicalRemoteJid,
+      ...(rawRemoteJid !== canonicalRemoteJid ? { rawJid: rawRemoteJid } : {}),
       messageId,
       fromMe,
       timestampMs,
@@ -616,10 +720,12 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
   };
 
   return {
+    canonicalJid: canonicalRemoteJid,
+    messageId,
     event,
     timestampMs,
     key: {
-      remoteJid,
+      remoteJid: rawRemoteJid,
       id: messageId,
       fromMe,
       ...(participant ? { participant } : {}),
@@ -628,7 +734,7 @@ function normalizeWAMessage(msg: WAMessage): CachedWaMessage | null {
 }
 
 function recordCachedMessage(item: CachedWaMessage): void {
-  const jid = item.key.remoteJid;
+  const jid = item.canonicalJid;
   let list = recentHistoryByJid.get(jid);
   if (!list) {
     if (recentHistoryByJid.size >= MAX_CACHED_CHATS) {
@@ -642,7 +748,13 @@ function recordCachedMessage(item: CachedWaMessage): void {
     recentHistoryByJid.set(jid, list);
   }
 
-  if (list.some((existing) => existing.event.externalId === item.event.externalId)) {
+  if (
+    list.some(
+      (existing) =>
+        existing.event.externalId === item.event.externalId ||
+        existing.messageId === item.messageId,
+    )
+  ) {
     return;
   }
 
@@ -752,7 +864,7 @@ async function startSocket(authDir: string): Promise<void> {
       reconnectAttempt = 0;
       const selfInfo = getSelfInfo();
       if (selfInfo.phone && selfInfo.lid) {
-        linkAliases(selfInfo.phone, selfInfo.lid);
+        linkLidAndPn(selfInfo.lid, selfInfo.phone);
       }
       if (selfInfo.name) {
         if (selfInfo.phone) upsertContactName(selfInfo.phone, selfInfo.name, "high");
@@ -861,7 +973,7 @@ async function startSocket(authDir: string): Promise<void> {
 
   sock.ev.on("lid-mapping.update", (mapping) => {
     if (mapping?.lid && mapping?.pn) {
-      linkAliases(mapping.lid, mapping.pn);
+      linkLidAndPn(mapping.lid, mapping.pn);
     }
   });
 
@@ -877,7 +989,7 @@ async function startSocket(authDir: string): Promise<void> {
   sock.ev.on("messaging-history.set", ({ chats, contacts, messages, lidPnMappings }) => {
     for (const mapping of lidPnMappings ?? []) {
       if (mapping?.lid && mapping?.pn) {
-        linkAliases(mapping.lid, mapping.pn);
+        linkLidAndPn(mapping.lid, mapping.pn);
       }
     }
     for (const contact of contacts ?? []) {
@@ -913,7 +1025,7 @@ async function startSocket(authDir: string): Promise<void> {
       if (!normalized) continue;
       recordCachedMessage(normalized);
       normalizedEvents.push(normalized.event);
-      touchedJids.add(normalized.key.remoteJid);
+      touchedJids.add(normalized.canonicalJid);
     }
 
     if (normalizedEvents.length > 0) {
@@ -969,7 +1081,7 @@ async function handleRpc(
         type: "rpc_response",
         reqId,
         ok: true,
-        data: Array.from(knownChats.values()),
+        data: identity.dedupeChats(knownChats.values(), resolveDisplayName),
       });
       return;
     }
@@ -985,22 +1097,40 @@ async function handleRpc(
           ? Math.max(1, Math.min(200, Math.floor(params.limit)))
           : 50;
 
-      const collected: CachedWaMessage[] = [];
+      const collectedByKey = new Map<string, CachedWaMessage>();
       const anchors: Record<
         string,
         { hasAnchor: boolean; cachedCount: number; oldestTimestampMs: number | null }
       > = {};
 
-      for (const jid of rawJids) {
-        const list = recentHistoryByJid.get(jid) ?? [];
-        anchors[jid] = {
-          hasAnchor: list.length > 0,
-          cachedCount: list.length,
-          oldestTimestampMs: list[0]?.timestampMs ?? null,
+      const fetchAll = rawJids.includes("*") || params.all === true;
+      const targetJids = fetchAll
+        ? Array.from(recentHistoryByJid.keys()).filter(
+            (jid) => jid !== "status@broadcast" && !jid.endsWith("@broadcast"),
+          )
+        : rawJids;
+
+      for (const rawJid of targetJids) {
+        const aliasSet = identity.getAliasJids(rawJid);
+        const mergedForJid: CachedWaMessage[] = [];
+        const seenMsgIds = new Set<string>();
+        for (const candidateJid of aliasSet) {
+          for (const item of recentHistoryByJid.get(candidateJid) ?? []) {
+            if (seenMsgIds.has(item.messageId)) continue;
+            seenMsgIds.add(item.messageId);
+            mergedForJid.push(item);
+            collectedByKey.set(`${item.canonicalJid}:${item.messageId}`, item);
+          }
+        }
+        mergedForJid.sort((a, b) => a.timestampMs - b.timestampMs);
+        anchors[rawJid] = {
+          hasAnchor: mergedForJid.length > 0,
+          cachedCount: mergedForJid.length,
+          oldestTimestampMs: mergedForJid[0]?.timestampMs ?? null,
         };
-        collected.push(...list);
       }
 
+      const collected = Array.from(collectedByKey.values());
       collected.sort((a, b) => b.timestampMs - a.timestampMs);
       const sliced = collected.slice(0, limit).reverse();
 
@@ -1023,16 +1153,17 @@ async function handleRpc(
       if (!socket || !isConnected) {
         throw new Error("WhatsApp 长连接尚未就绪，请先扫码连接。");
       }
-      const jid = typeof params.jid === "string" ? params.jid.trim() : "";
-      if (!jid) {
+      const rawJid = typeof params.jid === "string" ? params.jid.trim() : "";
+      if (!rawJid) {
         throw new Error("请提供目标会话的 JID。");
       }
+      const canonicalJid = identity.resolveCanonicalJid(rawJid);
       const count =
         typeof params.count === "number" && Number.isFinite(params.count)
           ? Math.max(1, Math.min(50, Math.floor(params.count)))
           : 30;
 
-      const list = recentHistoryByJid.get(jid) ?? [];
+      const list = recentHistoryByJid.get(canonicalJid) ?? recentHistoryByJid.get(rawJid) ?? [];
       const oldestCached = list[0];
 
       let oldestKey: WAMessageKey | null = null;
@@ -1048,7 +1179,7 @@ async function handleRpc(
         Number.isFinite(params.oldestTimestampMs)
       ) {
         oldestKey = {
-          remoteJid: jid,
+          remoteJid: rawJid,
           id: params.oldestMsgId.trim(),
           fromMe: Boolean(params.oldestMsgFromMe),
         };
@@ -1071,10 +1202,11 @@ async function handleRpc(
       }
 
       const beforeCount = list.length;
-      const waitPromise = waitForHistoryUpdate(jid, 5000);
+      const waitPromise = waitForHistoryUpdate(canonicalJid, 5000);
       await socket.fetchMessageHistory(count, oldestKey, oldestTimestampMs);
       const received = await waitPromise;
-      const updatedList = recentHistoryByJid.get(jid) ?? [];
+      const updatedList =
+        recentHistoryByJid.get(canonicalJid) ?? recentHistoryByJid.get(rawJid) ?? [];
 
       emitToParent({
         type: "rpc_response",
@@ -1097,21 +1229,22 @@ async function handleRpc(
       if (!socket || !isConnected) {
         throw new Error("WhatsApp 长连接尚未就绪，请先扫码连接。");
       }
-      const jid = typeof params.jid === "string" ? params.jid.trim() : "";
+      const rawJid = typeof params.jid === "string" ? params.jid.trim() : "";
       const text = typeof params.text === "string" ? params.text.trim() : "";
-      if (!jid || !text) {
+      if (!rawJid || !text) {
         throw new Error("发送 WhatsApp 消息需要指定目标 JID 与消息正文。");
       }
       if (text.length > 4000) {
         throw new Error("单条 WhatsApp 消息不能超过 4000 字符。");
       }
-      const sent = await socket.sendMessage(jid, { text });
+      const targetJid = identity.resolveCanonicalJid(rawJid);
+      const sent = await socket.sendMessage(targetJid, { text });
       emitToParent({
         type: "rpc_response",
         reqId,
         ok: true,
         data: {
-          jid,
+          jid: targetJid,
           messageId: sent?.key?.id ?? null,
         },
       });

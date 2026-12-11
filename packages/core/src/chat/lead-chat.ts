@@ -1,6 +1,8 @@
+import type { ConnectorRegistry } from "@lila/plugins";
 import type {
   ModelProfileBinding,
   ModelProviderConfig,
+  PendingItem,
   ServerEvent,
   SpaceMemory,
   SpaceMessage,
@@ -32,11 +34,18 @@ export interface LeadStreamParams {
   tools: ToolSet;
   temperature?: number;
   abortSignal?: AbortSignal;
+  /** When set, forces Step 0 to invoke one of these tools before switching back to auto. */
+  forceFirstStepTools?: string[];
 }
 
 export type LeadStreamRunner = (params: LeadStreamParams) => AsyncIterable<string>;
 
 async function* defaultStreamRunner(params: LeadStreamParams): AsyncIterable<string> {
+  const forcedTools =
+    params.forceFirstStepTools && params.forceFirstStepTools.length > 0
+      ? params.forceFirstStepTools
+      : null;
+
   const result = streamText({
     model: params.model,
     system: params.system,
@@ -45,6 +54,21 @@ async function* defaultStreamRunner(params: LeadStreamParams): AsyncIterable<str
     stopWhen: stepCountIs(5),
     temperature: params.temperature,
     abortSignal: params.abortSignal,
+    ...(forcedTools
+      ? {
+          prepareStep: ({ stepNumber }) => {
+            if (stepNumber === 0) {
+              return {
+                toolChoice: "required" as const,
+                activeTools: forcedTools,
+              };
+            }
+            return {
+              toolChoice: "auto" as const,
+            };
+          },
+        }
+      : {}),
   });
 
   for await (const chunk of result.textStream) {
@@ -54,11 +78,47 @@ async function* defaultStreamRunner(params: LeadStreamParams): AsyncIterable<str
   }
 }
 
+export interface LeadToolCallRecord {
+  tool: string;
+  ok: boolean;
+  pendingId?: string;
+  error?: string;
+}
+
+export function looksLikeHallucinatedApprovalCard(text: string): boolean {
+  const normalized = text.replace(/[「」『』“”"'`*_（）()【】\[\]]/g, "");
+  if (
+    /(预览(?:卡片)?已生成|确认卡片已生成|请确认这[条版份]?预览|点(?:击)?(?:下方|上方)?卡片.{0,8}(?:确认|发送|执行|按钮)|卡片.{0,8}确认发送|点确认即发出|等待你拍板)/.test(
+      normalized,
+    )
+  ) {
+    return true;
+  }
+  const hasRecipientAndContent =
+    /(收件人|接收方|发送给|目标)[:：]/.test(normalized) &&
+    /(内容|正文|消息)[:：]/.test(normalized);
+  if (
+    hasRecipientAndContent &&
+    /(请确认|确认后|确认即发出|即发出|点击.{0,6}确认|回复确认)/.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function formatConnectorActionToolName(
+  connectorId: string,
+  actionName: string,
+): string {
+  return `${connectorId}_${actionName}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 export interface LeadChatServiceOptions {
   spaces: SpaceRepository;
   gateway: ModelGateway;
   contextEngine: ContextEngine;
   orchestrator?: SpaceOrchestrator;
+  connectors?: ConnectorRegistry;
   plugins?: PluginRepository;
   pluginHost?: PluginHost;
   emitEvent: (event: ServerEvent) => void;
@@ -70,6 +130,7 @@ export class LeadChatService {
   private readonly gateway: ModelGateway;
   private readonly contextEngine: ContextEngine;
   private readonly orchestrator?: SpaceOrchestrator;
+  private readonly connectors?: ConnectorRegistry;
   private readonly plugins?: PluginRepository;
   private readonly pluginHost?: PluginHost;
   private readonly emitEvent: (event: ServerEvent) => void;
@@ -85,6 +146,7 @@ export class LeadChatService {
     this.gateway = options.gateway;
     this.contextEngine = options.contextEngine;
     this.orchestrator = options.orchestrator;
+    this.connectors = options.connectors;
     this.plugins = options.plugins;
     this.pluginHost = options.pluginHost;
     this.emitEvent = options.emitEvent;
@@ -236,7 +298,10 @@ export class LeadChatService {
     userMessageId: string;
     onMemorySaved: (memory: SpaceMemory) => void;
     onTaskDispatched: (task: Task, botName: string) => void;
-  }): ToolSet {
+    onPendingCreated: (item: PendingItem) => void;
+    onToolCall: (record: LeadToolCallRecord) => void;
+  }): { tools: ToolSet; writeToolNames: string[] } {
+    const writeToolNames: string[] = [];
     const topicNameById = new Map(
       this.spaces.listTopics(params.spaceId).map((t) => [t.id, t.name]),
     );
@@ -455,15 +520,125 @@ export class LeadChatService {
 
     if (this.pluginHost) {
       const pluginHost = this.pluginHost;
+
+      const executeWriteConnectorAction = async (
+        toolName: string,
+        connectorId: string,
+        actionName: string,
+        input: Record<string, unknown>,
+        topicId?: string | null,
+      ) => {
+        try {
+          const res = await pluginHost.invokeAction({
+            spaceId: params.spaceId,
+            botId: params.leadBotId,
+            connectorId,
+            actionName,
+            input,
+            topicId: topicId ?? null,
+          });
+          if (res.pendingItem) {
+            params.onPendingCreated(res.pendingItem);
+          }
+          params.onToolCall({
+            tool: toolName,
+            ok: true,
+            ...(res.pendingItem ? { pendingId: res.pendingItem.id } : {}),
+          });
+          return {
+            ok: true,
+            pendingId: res.pendingItem?.id,
+            title: res.pendingItem?.title,
+            status: "awaiting_user_approval",
+            instruction:
+              "系统已在界面中直接渲染可编辑的预览确认卡片与「确认发送/执行」按钮。请仅用 1-2 句简短提示用户核对并点击下方卡片按钮，不要重复粘贴全文，也不要让用户在输入框里回复“确认”。",
+          };
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          params.onToolCall({ tool: toolName, ok: false, error });
+          return {
+            ok: false,
+            error,
+            instruction:
+              "本次未能生成预览卡片。请根据 error 修正参数字段后重试，或在无法解决时如实告知用户原因；严禁声称预览卡片已生成。",
+          };
+        }
+      };
+
+      // Expose each bound connector's actions directly as first-class typed tools
+      // so models reliably trigger function calling with exact parameter schemas.
+      if (this.connectors) {
+        const boundConnectorIds = Array.from(
+          new Set(
+            this.spaces
+              .listScopes(params.spaceId)
+              .filter((s) => s.enabled && s.connectorId !== "local-workspace")
+              .map((s) => s.connectorId),
+          ),
+        );
+
+        for (const connectorId of boundConnectorIds) {
+          const def = this.connectors.get(connectorId);
+          if (!def) continue;
+
+          for (const action of def.actions) {
+            const toolName = formatConnectorActionToolName(
+              connectorId,
+              action.name,
+            );
+            if (tools[toolName]) continue;
+
+            if (action.riskLevel === "read") {
+              tools[toolName] = tool({
+                description: `[${def.displayName} · 只读] ${action.description}`,
+                inputSchema: action.inputSchema,
+                execute: async (input) => {
+                  try {
+                    const res = await pluginHost.invokeAction({
+                      spaceId: params.spaceId,
+                      botId: params.leadBotId,
+                      connectorId,
+                      actionName: action.name,
+                      input: (input ?? {}) as Record<string, unknown>,
+                    });
+                    params.onToolCall({ tool: toolName, ok: true });
+                    return { ok: true, ...res };
+                  } catch (err) {
+                    const error =
+                      err instanceof Error ? err.message : String(err);
+                    params.onToolCall({ tool: toolName, ok: false, error });
+                    return { ok: false, error };
+                  }
+                },
+              });
+            } else {
+              writeToolNames.push(toolName);
+              tools[toolName] = tool({
+                description: `[${def.displayName} · 需预览卡片确认] ${action.description}。调用后会直接弹出可编辑的预览确认卡片与「确认发送/执行」按钮，绝不会静默外发；只要目标与内容明确请直接调用，不要先让用户打字回复“确认”。`,
+                inputSchema: action.inputSchema,
+                execute: async (input) =>
+                  executeWriteConnectorAction(
+                    toolName,
+                    connectorId,
+                    action.name,
+                    (input ?? {}) as Record<string, unknown>,
+                  ),
+              });
+            }
+          }
+        }
+      }
+
       tools.read_plugin_detail = tool({
         description:
-          "调用已绑定外部插件的只读动作获取实时详情（如 whatsapp:list_recent_messages / whatsapp:fetch_older_history / asana:list_my_tasks / asana:list_tasks / asana:search_tasks / asana:get_task / github:list_issues / github:get_pr_diff / email:search_emails / mcp-bridge:list_tools / mcp-bridge:call_read_tool）。",
+          "通用只读插件动作入口（优先直接调用具名只读工具如 whatsapp_list_recent_messages / asana_list_my_tasks）。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),
           input: z.record(z.string(), z.unknown()).optional().default({}),
         }),
         execute: async ({ connectorId, actionName, input }) => {
+          const callLabel = `read_plugin_detail(${connectorId}:${actionName})`;
           try {
             const res = await pluginHost.invokeAction({
               spaceId: params.spaceId,
@@ -472,52 +647,37 @@ export class LeadChatService {
               actionName,
               input: input ?? {},
             });
+            params.onToolCall({ tool: callLabel, ok: true });
             return { ok: true, ...res };
           } catch (err) {
-            return {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err),
-            };
+            const error = err instanceof Error ? err.message : String(err);
+            params.onToolCall({ tool: callLabel, ok: false, error });
+            return { ok: false, error };
           }
         },
       });
 
       tools.propose_action = tool({
         description:
-          "提议一个外部写操作（如 whatsapp:send_message / github:create_issue / github:comment_issue / asana:create_task / asana:update_task / email:send_email / mcp-bridge:call_tool）。Core 会强制拦截并生成待拍板预览卡片等待用户确认，绝不会静默外发。",
+          "通用外部写操作入口（优先直接调用具名工具如 whatsapp_send_message / email_send_email）。Core 会强制拦截并在界面渲染带可编辑正文与「确认发送/执行」按钮的预览卡片，绝不会静默外发。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),
           input: z.record(z.string(), z.unknown()),
           topicId: z.string().nullable().optional(),
         }),
-        execute: async ({ connectorId, actionName, input, topicId }) => {
-          try {
-            const res = await pluginHost.invokeAction({
-              spaceId: params.spaceId,
-              botId: params.leadBotId,
-              connectorId,
-              actionName,
-              input,
-              topicId: topicId ?? null,
-            });
-            return {
-              ok: true,
-              pendingId: res.pendingItem?.id,
-              title: res.pendingItem?.title,
-              status: "awaiting_user_approval",
-            };
-          } catch (err) {
-            return {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err),
-            };
-          }
-        },
+        execute: async ({ connectorId, actionName, input, topicId }) =>
+          executeWriteConnectorAction(
+            `propose_action(${connectorId}:${actionName})`,
+            connectorId,
+            actionName,
+            input,
+            topicId,
+          ),
       });
     }
 
-    return tools;
+    return { tools, writeToolNames };
   }
 
   private async runLeadTurn(params: {
@@ -543,6 +703,8 @@ export class LeadChatService {
     } | null = null;
     const savedMemories: SpaceMemory[] = [];
     const dispatchedTasks: Array<{ task: Task; botName: string }> = [];
+    const createdPendingItems: PendingItem[] = [];
+    const toolCalls: LeadToolCallRecord[] = [];
     const abortController = new AbortController();
     this.activeControllers.set(params.spaceId, {
       messageId: params.assistantMessageId,
@@ -561,7 +723,7 @@ export class LeadChatService {
         excludeMessageId: params.assistantMessageId,
       });
 
-      const tools = this.createLeadTools({
+      const { tools, writeToolNames } = this.createLeadTools({
         spaceId: params.spaceId,
         leadBotId: params.leadBotId,
         userMessageId: params.userMessageId,
@@ -571,27 +733,98 @@ export class LeadChatService {
         onTaskDispatched: (task, botName) => {
           dispatchedTasks.push({ task, botName });
         },
+        onPendingCreated: (item) => {
+          createdPendingItems.push(item);
+        },
+        onToolCall: (record) => {
+          toolCalls.push(record);
+        },
       });
 
-      for await (const delta of this.streamRunner({
-        model: resolved.model,
-        system: assembled.system,
-        messages: assembled.messages,
-        tools,
-        temperature: resolved.binding.temperature,
-        abortSignal: abortController.signal,
-      })) {
-        if (abortController.signal.aborted) {
-          break;
+      const streamOnce = async (
+        messages: ModelMessage[],
+        forceFirstStepTools?: string[],
+      ): Promise<string> => {
+        let text = "";
+        for await (const delta of this.streamRunner({
+          model: resolved.model,
+          system: assembled.system,
+          messages,
+          tools,
+          temperature: resolved.binding.temperature,
+          abortSignal: abortController.signal,
+          ...(forceFirstStepTools ? { forceFirstStepTools } : {}),
+        })) {
+          if (abortController.signal.aborted) {
+            break;
+          }
+          text += delta;
+          this.emitEvent({
+            kind: "event",
+            type: "message.delta",
+            spaceId: params.spaceId,
+            messageId: params.assistantMessageId,
+            delta,
+          });
         }
-        accumulated += delta;
-        this.emitEvent({
-          kind: "event",
-          type: "message.delta",
-          spaceId: params.spaceId,
-          messageId: params.assistantMessageId,
-          delta,
-        });
+        return text;
+      };
+
+      accumulated = await streamOnce(assembled.messages);
+
+      // Guard against hallucinated approval cards: model claimed a preview card
+      // is ready (or printed a structured send draft asking for confirmation)
+      // without actually invoking any write tool to create one.
+      if (
+        !abortController.signal.aborted &&
+        (writeToolNames.length > 0 || Boolean(tools.propose_action)) &&
+        createdPendingItems.length === 0 &&
+        looksLikeHallucinatedApprovalCard(accumulated) &&
+        this.spaces.listOpenPendingItems(params.spaceId, 1).length === 0
+      ) {
+        const failedWrite = toolCalls.find((c) => !c.ok);
+        const forcedToolList = [
+          ...writeToolNames,
+          ...(tools.propose_action ? ["propose_action"] : []),
+        ];
+        const toolHint =
+          writeToolNames.length > 0
+            ? writeToolNames.join(" / ")
+            : "propose_action";
+        const reset = this.spaces.updateMessageContent(
+          params.assistantMessageId,
+          "",
+          { streaming: true },
+        );
+        if (reset) {
+          this.emitEvent({
+            kind: "event",
+            type: "message.updated",
+            spaceId: params.spaceId,
+            message: reset,
+          });
+        }
+
+        const correctiveMessages: ModelMessage[] = [
+          ...assembled.messages,
+          { role: "assistant", content: accumulated },
+          {
+            role: "user",
+            content: failedWrite
+              ? `[系统纠偏] 你刚才调用 ${failedWrite.tool} 失败了（${failedWrite.error ?? "参数错误"}），界面上并没有生成预览卡片。请修正参数立即调用 ${toolHint}，或如实说明失败原因，严禁谎称预览卡片已生成。`
+              : `[系统纠偏] 你刚才没有调用任何工具，因此界面上没有任何预览确认卡片！请立刻调用对应的外部写操作工具（${toolHint}）生成真实的预览卡片；严禁仅用文字回复“请确认”或“点卡片确认”。`,
+          },
+        ];
+
+        accumulated = await streamOnce(correctiveMessages, forcedToolList);
+
+        if (
+          !abortController.signal.aborted &&
+          createdPendingItems.length === 0 &&
+          looksLikeHallucinatedApprovalCard(accumulated)
+        ) {
+          accumulated = `${accumulated.trim()}\n\n> 系统提示：本轮未能成功触发预览卡片生成，请重试或检查目标会话是否已绑定到当前空间。`;
+        }
       }
 
       const wasAborted = abortController.signal.aborted;
@@ -600,7 +833,9 @@ export class LeadChatService {
           ? accumulated
           : wasAborted
             ? "（已停止生成）"
-            : "（模型返回了空内容）";
+            : createdPendingItems.length > 0
+              ? "已生成预览确认卡片，请核对后点击下方卡片中的确认按钮。"
+              : "（模型返回了空内容）";
       const savedMemory = savedMemories.at(-1) ?? null;
       const dispatched = dispatchedTasks.at(-1) ?? null;
       const completed = this.spaces.updateMessageContent(
@@ -612,6 +847,7 @@ export class LeadChatService {
           providerId: resolvedMeta.provider.id,
           providerName: resolvedMeta.provider.name,
           modelId: resolvedMeta.binding.modelId,
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
           ...(savedMemory
             ? {
                 memoryNote: {

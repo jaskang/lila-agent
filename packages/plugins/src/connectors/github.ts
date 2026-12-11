@@ -185,6 +185,41 @@ function splitRepo(fullName: string): { owner: string; repo: string } {
   return { owner: parts[0], repo: parts[1] };
 }
 
+function parseOwnerScope(
+  externalId: string,
+  scopeType?: string,
+): { qualifier: "org" | "user"; owner: string } | null {
+  const trimmed = externalId.trim();
+  if (trimmed.startsWith("org:")) {
+    const owner = trimmed.slice(4).trim();
+    return owner ? { qualifier: "org", owner } : null;
+  }
+  if (trimmed.startsWith("user:")) {
+    const owner = trimmed.slice(5).trim();
+    return owner ? { qualifier: "user", owner } : null;
+  }
+  if ((scopeType === "org" || scopeType === "user") && !trimmed.includes("/")) {
+    return trimmed ? { qualifier: scopeType, owner: trimmed } : null;
+  }
+  return null;
+}
+
+function extractRepoFromApiUrl(repositoryUrl?: string): string | null {
+  if (!repositoryUrl) return null;
+  const match = repositoryUrl.match(/\/repos\/([^/]+\/[^/]+?)(?:\/|$)/);
+  return match?.[1] ?? null;
+}
+
+function formatSearchTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return new Date(Date.now() - 24 * 60 * 60 * 1000)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, "Z");
+  }
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 export const githubConnector: ConnectorDefinition = {
   id: "github",
   displayName: "GitHub",
@@ -193,7 +228,7 @@ export const githubConnector: ConnectorDefinition = {
   authMode: "credentials",
   ingestMode: "poll",
   promptHint:
-    "GitHub 仓库标识格式为 owner/repo；所有写操作（创建 Issue、评论、创建 PR）都会生成确认卡片供用户审核。",
+    "GitHub 关注范围可以是整个组织（org:<org>）、账号（user:<login>）或具体仓库（owner/repo）。调用仓库动作时 repo 参数需为 owner/repo，如仅绑定了组织且不确定仓库名，可先调用 list_repos 查询；所有写操作（创建 Issue、评论、创建 PR）都会生成确认卡片供用户审核。",
 
   auth: {
     async startAuth(params, emit, signal) {
@@ -278,20 +313,128 @@ export const githubConnector: ConnectorDefinition = {
 
   async listScopes(secret): Promise<ScopeDescriptor[]> {
     const octokit = createOctokit(secret);
-    const { data } = await octokit.repos.listForAuthenticatedUser({
-      sort: "updated",
-      per_page: 50,
+    const [userRes, orgsRes, reposRes] = await Promise.all([
+      octokit.users.getAuthenticated().catch(() => null),
+      octokit.orgs.listForAuthenticatedUser({ per_page: 100 }).catch(() => ({ data: [] })),
+      octokit.repos.listForAuthenticatedUser({
+        sort: "updated",
+        per_page: 100,
+      }),
+    ]);
+
+    const authLogin = userRes?.data.login ?? null;
+    const authLoginLower = authLogin?.toLowerCase() ?? null;
+    const repos = reposRes.data;
+
+    interface OwnerBucket {
+      login: string;
+      ownerType: "Organization" | "User";
+      avatarUrl?: string;
+      repoCount: number;
+      latestOrder: number;
+    }
+
+    const ownerBuckets = new Map<string, OwnerBucket>();
+    const upsertOwner = (
+      login: string,
+      ownerType: "Organization" | "User",
+      avatarUrl?: string,
+      order = Number.MAX_SAFE_INTEGER,
+    ): OwnerBucket => {
+      const key = login.toLowerCase();
+      const existing = ownerBuckets.get(key);
+      if (existing) {
+        if (ownerType === "Organization") existing.ownerType = "Organization";
+        if (!existing.avatarUrl && avatarUrl) existing.avatarUrl = avatarUrl;
+        if (order < existing.latestOrder) existing.latestOrder = order;
+        return existing;
+      }
+      const bucket: OwnerBucket = {
+        login,
+        ownerType,
+        avatarUrl,
+        repoCount: 0,
+        latestOrder: order,
+      };
+      ownerBuckets.set(key, bucket);
+      return bucket;
+    };
+
+    for (const org of orgsRes.data) {
+      if (org.login) {
+        upsertOwner(org.login, "Organization", org.avatar_url);
+      }
+    }
+
+    if (authLogin) {
+      upsertOwner(authLogin, "User", userRes?.data.avatar_url);
+    }
+
+    repos.forEach((repo, idx) => {
+      const ownerLogin = repo.owner?.login;
+      if (!ownerLogin) return;
+      const ownerType =
+        repo.owner?.type === "Organization" ? "Organization" : "User";
+      const bucket = upsertOwner(ownerLogin, ownerType, repo.owner?.avatar_url, idx);
+      bucket.repoCount += 1;
     });
-    return data.map((repo) => ({
-      externalId: repo.full_name,
-      name: repo.full_name,
-      scopeType: "repo",
-      meta: {
-        private: repo.private,
-        defaultBranch: repo.default_branch,
-        htmlUrl: repo.html_url,
-      },
-    }));
+
+    const sortedOwners = [...ownerBuckets.values()].sort((a, b) => {
+      const rank = (bucket: OwnerBucket) => {
+        if (bucket.ownerType === "Organization") return 0;
+        if (authLoginLower && bucket.login.toLowerCase() === authLoginLower) return 1;
+        return 2;
+      };
+      const rankDiff = rank(a) - rank(b);
+      if (rankDiff !== 0) return rankDiff;
+      if (a.latestOrder !== b.latestOrder) return a.latestOrder - b.latestOrder;
+      return a.login.localeCompare(b.login);
+    });
+
+    const descriptors: ScopeDescriptor[] = [];
+
+    for (const bucket of sortedOwners) {
+      const isOrg = bucket.ownerType === "Organization";
+      const isSelfUser =
+        !isOrg && authLoginLower !== null && bucket.login.toLowerCase() === authLoginLower;
+      if (!isOrg && !isSelfUser) continue;
+      descriptors.push({
+        externalId: isOrg ? `org:${bucket.login}` : `user:${bucket.login}`,
+        name: bucket.login,
+        scopeType: isOrg ? "org" : "user",
+        meta: {
+          owner: bucket.login,
+          ownerType: bucket.ownerType,
+          isSelfUser,
+          repoCount: bucket.repoCount,
+          avatarUrl: bucket.avatarUrl,
+        },
+      });
+    }
+
+    for (const repo of repos) {
+      const ownerLogin = repo.owner?.login ?? repo.full_name.split("/")[0] ?? "";
+      const bucket = ownerBuckets.get(ownerLogin.toLowerCase());
+      const ownerType =
+        bucket?.ownerType ??
+        (repo.owner?.type === "Organization" ? "Organization" : "User");
+      descriptors.push({
+        externalId: repo.full_name,
+        name: repo.full_name,
+        scopeType: "repo",
+        meta: {
+          owner: ownerLogin,
+          ownerType,
+          repoName: repo.name,
+          private: repo.private,
+          defaultBranch: repo.default_branch,
+          htmlUrl: repo.html_url,
+          description: repo.description ?? undefined,
+        },
+      });
+    }
+
+    return descriptors;
   },
 
   ingest: {
@@ -301,10 +444,55 @@ export const githubConnector: ConnectorDefinition = {
       const nextCursors: Record<string, string> = {};
 
       for (const scope of scopes) {
-        const { owner, repo } = splitRepo(scope.externalId);
         const since =
           scope.syncCursor ??
           new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        let latestTimestamp = scope.syncCursor ?? new Date().toISOString();
+
+        const ownerScope = parseOwnerScope(scope.externalId, scope.scopeType);
+        if (ownerScope) {
+          const sinceClean = formatSearchTimestamp(since);
+          const { data } = await octokit.search.issuesAndPullRequests({
+            q: `${ownerScope.qualifier}:${ownerScope.owner} updated:>=${sinceClean}`,
+            sort: "updated",
+            order: "desc",
+            per_page: 30,
+          });
+
+          for (const item of data.items) {
+            const isPr = Boolean(item.pull_request);
+            if (item.updated_at > latestTimestamp) {
+              latestTimestamp = item.updated_at;
+            }
+            const repoFullName =
+              extractRepoFromApiUrl(item.repository_url) ?? ownerScope.owner;
+            const shortRepo = repoFullName.includes("/")
+              ? repoFullName.split("/")[1]
+              : repoFullName;
+            events.push({
+              externalId: `github:${repoFullName}#${item.number}@${item.updated_at}`,
+              scopeExternalId: scope.externalId,
+              eventType: isPr ? "pr" : "issue",
+              author: item.user?.login ?? "unknown",
+              title: `[${shortRepo}] #${item.number} ${item.title}`,
+              body: (item.body ?? "").slice(0, 4000) || `状态：${item.state}`,
+              rawUrl: item.html_url,
+              occurredAt: item.updated_at,
+              meta: {
+                repo: repoFullName,
+                owner: ownerScope.owner,
+                number: item.number,
+                state: item.state,
+                isPr,
+              },
+            });
+          }
+
+          nextCursors[scope.id] = latestTimestamp;
+          continue;
+        }
+
+        const { owner, repo } = splitRepo(scope.externalId);
         const { data: items } = await octokit.issues.listForRepo({
           owner,
           repo,
@@ -315,7 +503,6 @@ export const githubConnector: ConnectorDefinition = {
           per_page: 20,
         });
 
-        let latestTimestamp = scope.syncCursor ?? new Date().toISOString();
         for (const item of items) {
           const isPr = Boolean(item.pull_request);
           if (item.updated_at > latestTimestamp) {
@@ -331,6 +518,7 @@ export const githubConnector: ConnectorDefinition = {
             rawUrl: item.html_url,
             occurredAt: item.updated_at,
             meta: {
+              repo: scope.externalId,
               number: item.number,
               state: item.state,
               isPr,
@@ -346,6 +534,80 @@ export const githubConnector: ConnectorDefinition = {
   },
 
   actions: [
+    defineConnectorAction({
+      name: "list_repos",
+      description: "列出指定 GitHub 组织或当前账号下近期活跃的仓库",
+      riskLevel: "read",
+      inputSchema: z.object({
+        owner: z
+          .string()
+          .optional()
+          .describe("可选，GitHub 组织名或用户名（如 ztor20），留空则返回当前账号可访问的近期仓库"),
+        limit: z.number().int().min(1).max(50).optional().default(20),
+      }),
+      async execute(input, ctx) {
+        const octokit = createOctokit(ctx.secret);
+        const owner = input.owner?.trim();
+        if (owner) {
+          const ownerLower = owner.toLowerCase();
+          let data: Array<{
+            full_name: string;
+            private: boolean;
+            default_branch?: string;
+            description: string | null;
+            updated_at?: string | null;
+            html_url: string;
+          }>;
+          try {
+            const res = await octokit.repos.listForOrg({
+              org: owner,
+              sort: "updated",
+              per_page: input.limit,
+            });
+            data = res.data;
+          } catch {
+            const authRes = await octokit.repos.listForAuthenticatedUser({
+              sort: "updated",
+              per_page: 100,
+            });
+            const matched = authRes.data
+              .filter((r) => r.owner?.login?.toLowerCase() === ownerLower)
+              .slice(0, input.limit);
+            if (matched.length > 0) {
+              data = matched;
+            } else {
+              const userRes = await octokit.repos.listForUser({
+                username: owner,
+                sort: "updated",
+                per_page: input.limit,
+              });
+              data = userRes.data;
+            }
+          }
+          return data.map((r) => ({
+            fullName: r.full_name,
+            private: r.private,
+            defaultBranch: r.default_branch,
+            description: r.description,
+            updatedAt: r.updated_at,
+            url: r.html_url,
+          }));
+        }
+        const { data } = await octokit.repos.listForAuthenticatedUser({
+          sort: "updated",
+          per_page: input.limit,
+        });
+        return data.map((r) => ({
+          fullName: r.full_name,
+          private: r.private,
+          defaultBranch: r.default_branch,
+          description: r.description,
+          updatedAt: r.updated_at,
+          url: r.html_url,
+        }));
+      },
+    }),
+
     defineConnectorAction({
       name: "list_issues",
       description: "列出绑定 GitHub 仓库的近期 Issue 或 PR",

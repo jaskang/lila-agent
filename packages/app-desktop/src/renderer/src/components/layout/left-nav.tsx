@@ -127,7 +127,7 @@ export function LeftNav() {
     >
       <div className="lila-nav-section flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2.5">
         <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
-          {space.name}空间
+          {space.name}
         </div>
         {primaryItems.map(renderNavBtn)}
       </div>
@@ -160,10 +160,10 @@ export function LeftNav() {
               />
               <span className="lila-nav-hide-rail truncate">
                 {coreStatus === "reconnecting"
-                  ? "后台服务重连中"
+                  ? "重连中…"
                   : coreStatus === "connecting"
-                    ? "正在连接后台服务"
-                    : "本地预览模式"}
+                    ? "连接中…"
+                    : "预览模式"}
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" className="hidden max-[1120px]:block">

@@ -248,6 +248,7 @@ export class CoreWsServer {
       gateway: options.gateway,
       contextEngine: this.contextEngine,
       orchestrator: this.orchestrator,
+      connectors: options.connectors,
       plugins: options.plugins,
       pluginHost: this.pluginHost,
       emitEvent: (event) => this.broadcast(event),

@@ -180,9 +180,33 @@ export function ChatView() {
     ];
   });
 
+  const attachedApprovalsByLeadId = new Map<
+    string,
+    Array<Extract<ThreadMessage, { kind: "approval" }>>
+  >();
+  const embeddedApprovalMsgIds = new Set<string>();
+  for (let i = 0; i < datedMessages.length; i += 1) {
+    const item = datedMessages[i]!;
+    if (item.kind !== "lead") continue;
+    const attached: Array<Extract<ThreadMessage, { kind: "approval" }>> = [];
+    let j = i + 1;
+    while (j < datedMessages.length) {
+      const next = datedMessages[j]!;
+      if (next.kind !== "approval") break;
+      if (space.pendingItems.some((p) => p.id === next.pendingId)) {
+        attached.push(next);
+        embeddedApprovalMsgIds.add(next.id);
+      }
+      j += 1;
+    }
+    if (attached.length > 0) {
+      attachedApprovalsByLeadId.set(item.id, attached);
+    }
+  }
+
   const starterPrompts = [
     "帮我梳理今天最需要优先处理的三件事",
-    "记住一条规则：对外发送消息前先给我简洁草稿确认",
+    "记住一条偏好：回复尽量简短，先给结论再列要点",
     ...(scopeReady
       ? ["查一下已绑定数据源最近的更新，给我做份简报"]
       : ["如何把本地代码目录或外部工具接入这个空间？"]),
@@ -379,7 +403,7 @@ export function ChatView() {
                         <button
                           type="button"
                           onClick={() =>
-                            fillComposer("请帮我记住：对外发送消息前先给我简洁草稿确认")
+                            fillComposer("请帮我记住：回复尽量简短，先给结论再列要点")
                           }
                           className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2.5 text-left text-xs ring-1 ring-border transition-colors hover:bg-accent/60"
                         >
@@ -624,6 +648,7 @@ export function ChatView() {
                   );
                   const hasContent = displayContent.trim().length > 0;
                   const isLastLead = msg.id === lastLeadMsgId;
+                  const attachedApprovals = attachedApprovalsByLeadId.get(msg.id) ?? [];
                   return (
                     <MessageScrollerItem key={msg.id} messageId={msg.id}>
                       <div id={`msg-${msg.id}`} className="group/msg flex flex-col gap-2">
@@ -745,6 +770,46 @@ export function ChatView() {
                             </Trace>
                           )}
 
+                          {attachedApprovals.length > 0 && (
+                            <div className="flex flex-col gap-2 pt-0.5">
+                              {attachedApprovals.map((approvalMsg) => {
+                                const pendingItem = space.pendingItems.find(
+                                  (p) => p.id === approvalMsg.pendingId,
+                                );
+                                if (!pendingItem) return null;
+                                return (
+                                  <ActionCard
+                                    key={approvalMsg.id}
+                                    item={pendingItem}
+                                    submitting={Boolean(
+                                      resolvingPendingIds[pendingItem.id],
+                                    )}
+                                    highlighted={
+                                      highlightedElementId ===
+                                      `card-${pendingItem.id}`
+                                    }
+                                    onDraftChange={(val) =>
+                                      updatePendingDraft(pendingItem.id, val)
+                                    }
+                                    onPrTitleChange={(val) =>
+                                      updatePendingPrTitle(pendingItem.id, val)
+                                    }
+                                    onOpenDiff={() =>
+                                      openTaskSheet(pendingItem.taskId)
+                                    }
+                                    onResolve={(decision, extra) =>
+                                      resolvePending(
+                                        pendingItem.id,
+                                        decision,
+                                        extra,
+                                      )
+                                    }
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
+
                           <MessageFooter className="flex items-center gap-1.5 px-0 text-xs font-normal text-muted-foreground/75 tabular-nums">
                             <span>{msg.time}</span>
                             {hasMultipleTopics && msgTopicObj && msgTopicObj.id !== "all" && (
@@ -836,6 +901,7 @@ export function ChatView() {
                 }
 
                 if (msg.kind === "approval") {
+                  if (embeddedApprovalMsgIds.has(msg.id)) return null;
                   const pendingItem = space.pendingItems.find(
                     (p) => p.id === msg.pendingId,
                   );

@@ -43,7 +43,7 @@ export type ViewMode =
   | "space-settings";
 
 export type SpaceSettingsTab = "team" | "schedules" | "general";
-export type AppSettingsTab = "accounts" | "models" | "appearance";
+export type AppSettingsTab = "accounts" | "tools" | "models" | "appearance";
 export type ThemeMode = "system" | "light" | "dark";
 export type Tone = "success" | "warning" | "info" | "destructive" | "muted";
 export type ChannelIcon = "whatsapp" | "github" | "asana" | "mail" | "folder" | "plug";
@@ -59,6 +59,7 @@ export interface SpaceScope {
   id: string;
   accountId?: string;
   connectorId?: string;
+  scopeType?: string;
   topicId?: string | null;
   icon: ChannelIcon;
   name: string;
@@ -631,6 +632,7 @@ function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
     id: sc.id,
     accountId: sc.accountId,
     connectorId: sc.connectorId,
+    scopeType: sc.scopeType,
     topicId: sc.topicId,
     icon,
     name:
@@ -1260,6 +1262,10 @@ export interface WorkspaceStore {
     userCode?: string;
     redirectUri?: string;
   } | null;
+  remoteScopesCacheByAccount: Record<
+    string,
+    { scopes: ScopeDescriptor[]; fetchedAt: number }
+  >;
   activeTaskId: string | null;
   activeTaskDetail: TaskInspectResult | null;
 
@@ -1308,7 +1314,10 @@ export interface WorkspaceStore {
   disconnectWhatsApp: (accountId: string, logout?: boolean) => Promise<void>;
   deleteConnectorAccount: (accountId: string) => Promise<void>;
   setWhatsAppContactAlias: (contactId: string, displayName: string) => Promise<boolean>;
-  listConnectorAccountScopes: (accountId: string) => Promise<ScopeDescriptor[]>;
+  listConnectorAccountScopes: (
+    accountId: string,
+    options?: { force?: boolean },
+  ) => Promise<ScopeDescriptor[]>;
   bindExternalScope: (input: {
     accountId: string;
     scopeExternalId: string;
@@ -1317,8 +1326,11 @@ export interface WorkspaceStore {
     topicId?: string | null;
     urgentKeywords?: string[];
     urgentAuthors?: string[];
+    silent?: boolean;
   }) => Promise<boolean>;
-  syncActiveSpaceNow: () => Promise<SpaceSyncNowResult | null>;
+  syncActiveSpaceNow: (options?: {
+    silent?: boolean;
+  }) => Promise<SpaceSyncNowResult | null>;
   upsertSchedule: (input: {
     name: string;
     cronExpr: string;
@@ -1389,7 +1401,10 @@ export interface WorkspaceStore {
     extra?: { answer?: string; note?: string },
   ) => void;
   addSteerStep: (text: string) => void;
-  toggleScope: (scopeId: string) => void;
+  toggleScope: (
+    scopeId: string,
+    options?: { silent?: boolean; enabled?: boolean },
+  ) => void;
   updateSpaceScope: (
     scopeId: string,
     patch: { topicId?: string | null; urgentKeywords?: string[] },
@@ -1482,6 +1497,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     message: "",
   },
   connectorAuthProgress: null,
+  remoteScopesCacheByAccount: {},
   activeTaskId: null,
   activeTaskDetail: null,
 
@@ -1511,6 +1527,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setView: (view) =>
     set((s) => ({
       view,
+      appSettingsOpen: false,
       lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view },
     })),
   setSpaceSettingsTab: (spaceSettingsTab) => set({ spaceSettingsTab }),
@@ -1521,12 +1538,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const state = get();
     const rememberedView =
       state.activeSpaceId === activeSpaceId
-        ? "chat"
+        ? state.appSettingsOpen
+          ? state.view
+          : "chat"
         : (state.lastViewBySpace[activeSpaceId] ?? "chat");
     set({
       activeSpaceId,
       activeTopic: "all",
       view: rememberedView,
+      appSettingsOpen: false,
       feedFilter: "all",
       draftMemory: null,
     });
@@ -1810,14 +1830,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       let targets: ScopeDescriptor[] = [];
       if (account.connectorId === "email") {
-        const inbox =
-          scopes.find(
-            (sc) =>
-              sc.externalId.toLowerCase() === "inbox" ||
-              sc.name.toLowerCase() === "inbox" ||
-              sc.meta?.specialUse === "\\Inbox",
-          ) ?? scopes[0];
-        if (inbox) targets = [inbox];
+        targets = [
+          {
+            externalId: "*",
+            name: "全部邮件",
+            scopeType: "account",
+          },
+        ];
       } else if (account.connectorId === "mcp-bridge") {
         targets = scopes;
       }
@@ -2018,8 +2037,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
-  listConnectorAccountScopes: async (accountId) => {
-    if (get().coreStatus !== "connected") return [];
+  listConnectorAccountScopes: async (accountId, options) => {
+    const state = get();
+    if (state.coreStatus !== "connected") return [];
+    const cached = state.remoteScopesCacheByAccount[accountId];
+    const cacheFresh =
+      !options?.force && cached && Date.now() - cached.fetchedAt < 120_000;
+    if (cacheFresh) {
+      return cached.scopes;
+    }
     const res = await coreClient.request<ConnectorScopesListResult>(
       {
         type: "connector.scopes.list",
@@ -2027,30 +2053,39 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       },
       20000,
     );
+    set((s) => ({
+      remoteScopesCacheByAccount: {
+        ...s.remoteScopesCacheByAccount,
+        [accountId]: { scopes: res.scopes, fetchedAt: Date.now() },
+      },
+    }));
     return res.scopes;
   },
 
   bindExternalScope: async (input) => {
     const state = get();
     if (state.coreStatus !== "connected") return false;
+    const { silent, ...payload } = input;
     try {
       await coreClient.request({
         type: "space.scope.bind",
         spaceId: state.activeSpaceId,
-        ...input,
+        ...payload,
       });
-      toast.add({ title: `已绑定数据源「${input.scopeName}」`, type: "success" });
+      if (!silent) {
+        toast.add({ title: `${input.scopeName} 已启用`, type: "success" });
+      }
       return true;
     } catch (err) {
       toast.add({
-        title: `绑定失败：${err instanceof Error ? err.message : String(err)}`,
+        title: `启用失败：${err instanceof Error ? err.message : String(err)}`,
         type: "error",
       });
       return false;
     }
   },
 
-  syncActiveSpaceNow: async () => {
+  syncActiveSpaceNow: async (options) => {
     const state = get();
     if (state.coreStatus !== "connected") return null;
     try {
@@ -2068,26 +2103,30 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           lastSyncedAt: nowIso,
         })),
       }));
-      if (res.errors.length > 0) {
-        toast.add({
-          title: `同步完成（新增 ${res.ingestedCount} 条，${res.errors.length} 项报错）`,
-          type: "info",
-        });
-      } else {
-        toast.add({
-          title:
-            res.ingestedCount > 0
-              ? `已同步 ${res.ingestedCount} 条最新动态`
-              : "已是最新，暂无新增外部动态",
-          type: "success",
-        });
+      if (!options?.silent) {
+        if (res.errors.length > 0) {
+          toast.add({
+            title: `同步完成（新增 ${res.ingestedCount} 条，${res.errors.length} 项报错）`,
+            type: "info",
+          });
+        } else {
+          toast.add({
+            title:
+              res.ingestedCount > 0
+                ? `已同步 ${res.ingestedCount} 条最新动态`
+                : "已是最新，暂无新增外部动态",
+            type: "success",
+          });
+        }
       }
       return res;
     } catch (err) {
-      toast.add({
-        title: `同步失败：${err instanceof Error ? err.message : String(err)}`,
-        type: "error",
-      });
+      if (!options?.silent) {
+        toast.add({
+          title: `同步失败：${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        });
+      }
       return null;
     }
   },
@@ -3119,7 +3158,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   openSpaceSettings: (tab = "team") =>
-    set({ view: "space-settings", spaceSettingsTab: tab }),
+    set({ view: "space-settings", spaceSettingsTab: tab, appSettingsOpen: false }),
   openAppSettings: (tab) =>
     set((s) => ({
       appSettingsOpen: true,
@@ -3127,7 +3166,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       activeDialog: s.activeDialog === "cmd" ? null : s.activeDialog,
     })),
   openMemoriesView: (editMemId = null) =>
-    set({ view: "memories", editingMemoryId: editMemId }),
+    set({ view: "memories", editingMemoryId: editMemId, appSettingsOpen: false }),
 
   sendMessage: () => {
     const state = get();
@@ -3476,24 +3515,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     toast.add({ title: "已发送给工程师", type: "info" });
   },
 
-  toggleScope: (scopeId) => {
+  toggleScope: (scopeId, options) => {
     const state = get();
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const target = space?.scopes.find((sc) => sc.id === scopeId);
     if (!target) return;
+    const nextEnabled =
+      options?.enabled !== undefined ? options.enabled : !target.enabled;
+    if (nextEnabled === target.enabled) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
           type: "workspace.scope.toggle",
           spaceId: state.activeSpaceId,
           scopeId,
-          enabled: !target.enabled,
+          enabled: nextEnabled,
         })
         .then(() => {
-          toast.add({
-            title: `${target.name} 已${!target.enabled ? "启用" : "暂停"}`,
-            type: "info",
-          });
+          if (!options?.silent) {
+            toast.add({
+              title: `${target.name} 已${nextEnabled ? "启用" : "停用"}`,
+              type: "info",
+            });
+          }
         })
         .catch((err) => {
           toast.add({
@@ -3507,14 +3551,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
         ...sp,
         scopes: sp.scopes.map((sc) =>
-          sc.id === scopeId ? { ...sc, enabled: !sc.enabled } : sc,
+          sc.id === scopeId ? { ...sc, enabled: nextEnabled } : sc,
         ),
       })),
     }));
-    toast.add({
-      title: `${target.name} 已${!target.enabled ? "启用同步" : "暂停同步"}`,
-      type: "info",
-    });
+    if (!options?.silent) {
+      toast.add({
+        title: `${target.name} 已${nextEnabled ? "启用" : "停用"}`,
+        type: "info",
+      });
+    }
   },
 
   toggleSchedule: (schedId) => {
@@ -3869,7 +3915,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           templateId,
         })
         .then(async ({ space }) => {
-          set({ activeDialog: null, activeSpaceId: space.id, activeTopic: "all", view: "chat" });
+          set({
+            activeDialog: null,
+            activeSpaceId: space.id,
+            activeTopic: "all",
+            view: "chat",
+            appSettingsOpen: false,
+          });
           await get().openSpaceFromCore(space.id);
           toast.add({ title: `已创建空间「${space.name}」`, type: "success" });
         })
@@ -3926,6 +3978,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       activeSpaceId: id,
       activeTopic: "all",
       view: "chat",
+      appSettingsOpen: false,
       activeDialog: null,
     }));
     toast.add({ title: `已创建空间「${templateName}」`, type: "success" });

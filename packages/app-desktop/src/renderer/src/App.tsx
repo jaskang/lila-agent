@@ -16,6 +16,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { AppSettingsView } from "@/components/views/app-settings-view";
 import { FeedView } from "@/components/views/feed-view";
 import { MemoriesView } from "@/components/views/memories-view";
 import { ScopesView } from "@/components/views/scopes-view";
@@ -26,6 +27,7 @@ import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function App() {
   const view = useWorkspaceStore((s) => s.view);
+  const appSettingsOpen = useWorkspaceStore((s) => s.appSettingsOpen);
   const activeSpace = useActiveSpace();
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const rightClosed = useWorkspaceStore((s) => s.rightClosed);
@@ -171,13 +173,23 @@ export function App() {
         const target = useWorkspaceStore.getState().spaces[index];
         if (target) {
           e.preventDefault();
+          setAppSettingsOpen(false);
           setActiveSpace(target.id);
         }
         return;
       }
       if (e.key === "Escape") {
         const state = useWorkspaceStore.getState();
-        if (state.activeDialog || state.sheetOpen || state.appSettingsOpen) return;
+        if (state.activeDialog || state.sheetOpen) return;
+        if (state.appSettingsOpen) {
+          // If a single-layer modal inside settings is open, let the dialog handle Escape first
+          if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+            return;
+          }
+          e.preventDefault();
+          setAppSettingsOpen(false);
+          return;
+        }
         const activeSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
         const isStreaming = activeSpace?.messages.some(
           (m) => m.kind === "lead" && m.streaming,
@@ -253,59 +265,63 @@ export function App() {
     <div className="lila-shell flex h-screen w-screen flex-col overflow-hidden text-foreground">
       <TopTitlebar />
 
-      <div
-        style={
-          !isSubview && !rightClosed && rightPaneWidth !== 256
-            ? {
-                gridTemplateColumns: `${leftClosed ? 0 : narrowWindow ? 52 : 188}px minmax(0, 1fr) ${rightPaneWidth}px`,
-              }
-            : undefined
-        }
-        className={cn(
-          "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
-          leftClosed && "left-closed",
-          rightClosed && "right-closed",
-          isSubview && "subview",
-          resizingRight && "resizing",
-        )}
-      >
-        <LeftNav />
-
-        <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
-          {isSubview && pendingInSpace.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                jumpToElement(`card-${pendingInSpace[0]!.id}`, {
-                  clearTopic: true,
-                })
-              }
-              className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <StatusDot tone="warning" pulse />
-                <span className="shrink-0 font-medium">
-                  有 {pendingInSpace.length} 项待你拍板
-                </span>
-                <span className="truncate opacity-85">
-                  {pendingInSpace[0]!.shortTitle}
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
-                <span>前往处理</span>
-                <ChevronRightIcon className="size-3.5" />
-              </span>
-            </button>
+      {appSettingsOpen ? (
+        <AppSettingsView />
+      ) : (
+        <div
+          style={
+            !isSubview && !rightClosed && rightPaneWidth !== 256
+              ? {
+                  gridTemplateColumns: `${leftClosed ? 0 : narrowWindow ? 52 : 188}px minmax(0, 1fr) ${rightPaneWidth}px`,
+                }
+              : undefined
+          }
+          className={cn(
+            "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
+            leftClosed && "left-closed",
+            rightClosed && "right-closed",
+            isSubview && "subview",
+            resizingRight && "resizing",
           )}
-          {view === "chat" && <ChatView />}
-          {view === "feed" && <FeedView />}
-          {view === "memories" && <MemoriesView />}
-          {view === "scopes" && <ScopesView />}
-          {view === "space-settings" && <SpaceSettingsView />}
-        </main>
+        >
+          <LeftNav />
 
-        <RightPane onResizingChange={setResizingRight} />
-      </div>
+          <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
+            {isSubview && pendingInSpace.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  jumpToElement(`card-${pendingInSpace[0]!.id}`, {
+                    clearTopic: true,
+                  })
+                }
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <StatusDot tone="warning" pulse />
+                  <span className="shrink-0 font-medium">
+                    有 {pendingInSpace.length} 项待你拍板
+                  </span>
+                  <span className="truncate opacity-85">
+                    {pendingInSpace[0]!.shortTitle}
+                  </span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
+                  <span>前往处理</span>
+                  <ChevronRightIcon className="size-3.5" />
+                </span>
+              </button>
+            )}
+            {view === "chat" && <ChatView />}
+            {view === "feed" && <FeedView />}
+            {view === "memories" && <MemoriesView />}
+            {view === "scopes" && <ScopesView />}
+            {view === "space-settings" && <SpaceSettingsView />}
+          </main>
+
+          <RightPane onResizingChange={setResizingRight} />
+        </div>
+      )}
 
       <TaskTraceSheet />
       <WorkspaceDialogs />

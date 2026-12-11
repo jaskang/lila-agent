@@ -133,17 +133,7 @@ export function SpaceSettingsView() {
     <div className="flex h-full min-h-0 flex-col">
       {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <div className="flex items-center gap-2">
-          <span className="text-base font-semibold tracking-tight">
-            空间设置
-          </span>
-          <Badge
-            variant="secondary"
-            className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
-          >
-            仅作用于当前空间
-          </Badge>
-        </div>
+        <span className="text-base font-semibold tracking-tight">空间设置</span>
         <Button
           variant="secondary"
           size="xs"
@@ -185,13 +175,8 @@ export function SpaceSettingsView() {
         <div className="mx-auto flex max-w-[760px] flex-col gap-4">
           {tab === "team" && (
             <>
-              <div className="flex items-end justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <div>
-                  <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    每个空间默认配备总管负责日常对话与调度，可按需增配专业成员在后台异步执行任务。
-                  </p>
-                </div>
+              <div className="flex items-center justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
                 <Button
                   size="sm"
                   className="h-7 gap-1 rounded-lg px-2.5 text-xs"
@@ -270,7 +255,7 @@ export function SpaceSettingsView() {
                       onClick={() => setShowAdvancedExecutor((v) => !v)}
                       className="flex flex-1 items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                     >
-                      <span>专业成员执行引擎（支持切换本机 Antigravity CLI）</span>
+                      <span>执行引擎</span>
                       {showAdvancedExecutor ? (
                         <ChevronDownIcon className="size-3.5" />
                       ) : (
@@ -323,7 +308,7 @@ export function SpaceSettingsView() {
                                 </span>
                                 {isAgy && (
                                   <span className="ml-2 text-xs text-muted-foreground">
-                                    已挂载本空间只读记忆与动态查询（MCP）
+                                    已接入空间只读上下文
                                   </span>
                                 )}
                               </div>
@@ -494,12 +479,7 @@ export function SpaceSettingsView() {
           {tab === "schedules" && (
             <>
               <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <h2 className="text-base font-semibold tracking-tight">
-                  定时汇报与穿透提醒
-                </h2>
-                <p className="mt-0.5 text-sm text-muted-foreground">
-                  外部消息默认静默同步入库，并按以下节奏在本空间推送结构化简报，避免打扰。
-                </p>
+                <h2 className="text-base font-semibold tracking-tight">定时汇报</h2>
               </div>
 
               <div className="flex flex-col gap-2">
@@ -655,11 +635,8 @@ export function SpaceSettingsView() {
             <>
               <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
                 <h2 className="text-base font-semibold tracking-tight">
-                  空间概览与主题分类
+                  概览与主题
                 </h2>
-                <p className="mt-0.5 text-sm text-muted-foreground">
-                  当单个空间承接多个耦合项目时，可用主题对简报、待办和记忆进行轻量归类。
-                </p>
               </div>
 
               <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
@@ -686,7 +663,7 @@ export function SpaceSettingsView() {
 
                 <div className="flex flex-col gap-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
-                    空间定位说明（帮助 Lila 理解该空间的协作边界）
+                    空间说明
                   </div>
                   <Textarea
                     rows={2}
@@ -714,9 +691,6 @@ export function SpaceSettingsView() {
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-foreground">
                     空间内主题
-                  </span>
-                  <span className="text-xs text-muted-foreground/75">
-                    用于对话筛选、早报分组与记忆归类
                   </span>
                 </div>
 
@@ -779,7 +753,7 @@ export function SpaceSettingsView() {
                     归档当前空间
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    阶段性专项攻坚完成后可将其归档，从顶部空间栏隐藏（数据保留在本地数据库中）。
+                    归档后从顶部标签栏隐藏，本地数据保留。
                   </p>
                 </div>
                 <Button

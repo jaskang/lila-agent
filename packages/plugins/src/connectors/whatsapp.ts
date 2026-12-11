@@ -50,6 +50,7 @@ export interface WhatsAppRuntimeBridge {
     accountId: string,
     params: { jid: string; text: string },
   ): Promise<{ jid: string; messageId: string | null }>;
+  resolveCanonicalJid?(accountId: string, jid: string): string;
 }
 
 let runtimeBridge: WhatsAppRuntimeBridge | null = null;
@@ -82,7 +83,7 @@ export const whatsappConnector: ConnectorDefinition = {
   ingestMode: "stream",
   isolatedWorker: true,
   promptHint:
-    "个人 WhatsApp 仅可读取与发送当前空间已绑定 Scope 内的联系人或群聊消息：查消息可调用 whatsapp:list_recent_messages（或 query_events），需要更早记录可调用 whatsapp:fetch_older_history 向手机按需拉取；严禁批量群发，所有发信动作 100% 强制预览确认。",
+    "个人 WhatsApp 仅可读取与发送当前空间已绑定 Scope 内的联系人或群聊消息：查消息可调用 whatsapp_list_recent_messages（或 query_events），需要更早记录可调用 whatsapp_fetch_older_history；严禁批量群发；发信时直接调用 whatsapp_send_message({ jid, text }) 由系统弹出可编辑的确认卡片，不要先让用户打字回复“确认”，也不要不调工具直接文字假装已出卡片。",
 
   auth: {
     async startAuth() {
@@ -104,7 +105,12 @@ export const whatsappConnector: ConnectorDefinition = {
   ingest: {
     async poll({ secret, scopes }) {
       const accountId = secret.accountId?.trim();
-      const jids = scopes.map((s) => s.externalId).filter(Boolean);
+      const hasAllScope = scopes.some(
+        (s) => s.externalId === "*" || s.scopeType === "all",
+      );
+      const jids = hasAllScope
+        ? ["*"]
+        : scopes.map((s) => s.externalId).filter(Boolean);
       if (!accountId || !runtimeBridge || jids.length === 0) {
         return { events: [], nextCursors: {} };
       }
@@ -147,10 +153,12 @@ export const whatsappConnector: ConnectorDefinition = {
         let targetJids = boundJids;
 
         if (input.jid?.trim()) {
-          const requestedJid = input.jid.trim();
+          const rawJid = input.jid.trim();
+          const requestedJid =
+            runtimeBridge?.resolveCanonicalJid?.(ctx.accountId, rawJid) ?? rawJid;
           if (!boundJids.includes(requestedJid)) {
             throw new Error(
-              `目标 ${requestedJid} 未绑定到当前空间范围，已拦截越界读取。`,
+              `目标 ${rawJid} 未绑定到当前空间范围，已拦截越界读取。`,
             );
           }
           targetJids = [requestedJid];
@@ -230,11 +238,13 @@ export const whatsappConnector: ConnectorDefinition = {
         if (!runtimeBridge) {
           throw new Error("WhatsApp 独立长连接子进程未运行，请先重新连接。");
         }
-        const jid = input.jid.trim();
+        const rawJid = input.jid.trim();
+        const jid =
+          runtimeBridge.resolveCanonicalJid?.(ctx.accountId, rawJid) ?? rawJid;
         const allowed = ctx.boundScopes.some((s) => s.externalId === jid);
         if (!allowed) {
           throw new Error(
-            `目标 ${jid} 未绑定到当前空间范围，已拦截越界拉取。`,
+            `目标 ${rawJid} 未绑定到当前空间范围，已拦截越界拉取。`,
           );
         }
 
@@ -271,7 +281,9 @@ export const whatsappConnector: ConnectorDefinition = {
         text: z.string().min(1).max(4000).describe("消息正文"),
       }),
       async formatPreview(input, ctx) {
-        const target = resolveTargetDisplay(input.jid, ctx.boundScopes);
+        const canonicalJid =
+          runtimeBridge?.resolveCanonicalJid?.(ctx.accountId, input.jid) ?? input.jid;
+        const target = resolveTargetDisplay(canonicalJid, ctx.boundScopes);
         return {
           summary: `发送 WhatsApp 消息给 ${target}`,
           fields: [
@@ -290,8 +302,10 @@ export const whatsappConnector: ConnectorDefinition = {
         if (!runtimeBridge) {
           throw new Error("WhatsApp 独立长连接子进程未运行，请先重新连接。");
         }
+        const canonicalJid =
+          runtimeBridge.resolveCanonicalJid?.(ctx.accountId, input.jid) ?? input.jid;
         const allowed = ctx.boundScopes.some(
-          (s) => s.externalId === input.jid,
+          (s) => s.externalId === canonicalJid,
         );
         if (!allowed) {
           throw new Error(
@@ -299,7 +313,7 @@ export const whatsappConnector: ConnectorDefinition = {
           );
         }
         return runtimeBridge.sendMessage(ctx.accountId, {
-          jid: input.jid,
+          jid: canonicalJid,
           text: input.text,
         });
       },
