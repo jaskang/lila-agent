@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lila · 桌面体验评审图集</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:light dark;background:Canvas;color:CanvasText;margin:auto;max-width:1640px;padding:24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px}header{justify-content:space-between;margin-bottom:18px}h1{font-size:18px;margin:0;letter-spacing:-.02em}small,footer{opacity:.73;font-size:13px}button{background:none;border:0;color:inherit;font:inherit;padding:6px 12px;border-radius:9px;cursor:pointer}button[aria-pressed=true]{background:CanvasText;color:Canvas}button:hover{box-shadow:inset 0 0 0 1px GrayText}p{margin:12px 0 18px}figure{margin:0;text-align:center;border:1px solid color-mix(in srgb,CanvasText 16%,transparent);border-radius:12px;background:color-mix(in srgb,CanvasText 4%,Canvas);overflow:auto}img{max-width:100%;max-height:calc(100vh - 270px);display:block;margin:auto;object-fit:contain;min-height:220px}#cases{justify-content:center;padding:14px 0}footer{justify-content:space-between}a{color:inherit}@media(max-width:680px){body{padding:12px}button{padding:4px 8px}}
+</style>
+<header><h1>Lila　/　桌面体验评审</h1><small id="source"></small></header>
+<nav aria-label="体验环节" id="groups"></nav>
+<p aria-live="polite" id="caption"></p>
+<figure><a id="full" target="_blank" rel="noopener"><img id="shot" alt=""></a></figure>
+<nav aria-label="切换截图" id="cases"></nav>
+<footer><span>← → 切换截图　·　点击图像查看原始尺寸</span><span>2026.12.13　/　仅本地测试数据</span></footer>
+<script>
+const data=[["断线与回执","Electron · 真实断线，确认卡为注入的演示数据","Core 断开时，界面仍把动作标为成功。重连后，刚保存的记忆从两条变回一条。",["falseok","模拟确认"],["offline","保存记忆"],["reconnected","重连后"],["fileoffline","离线添加附件"],["fileafter","重连后发送"],["overlimit","超长输入"]],["首次配置","Electron · 本地测试网关与虚构密钥","跳过验证后，提示说“未测试连通性”，欢迎卡却显示“对话模型已就绪”。本地网关返回 401 后，界面把错误当成了空回复。",["start","首次启动"],["error","连接失败"],["chat","跳过验证"],["authfail","网关返回 401"],["models","设置"]],["输入与恢复","Electron · 本地模拟流式响应","首次按 Esc 应只关闭菜单。对比刷新前后，普通草稿还在，排队消息消失。最后一张为另一次带队列的 Esc 测试。",["menu","打开指令"],["esc","按一次 Esc"],["queued","刷新前"],["after2","刷新后"],["stopQueue","停止后自动发下一条"]],["连接与搜索","Electron · 未接入任何外部账号","空空间仍能生成“一切平稳”的简报。⌘K 输入导航原文“外部动态”后，只命中之前生成的简报，缺少页面入口。",["feed","空动态"],["digest","空简报"],["search","快捷跳转"],["notfound","按导航名称搜索"],["github","连接入口"],["auth","授权前"]],["审批与布局","Chromium · 内置演示数据与合成长字段","比较 960 × 640 下的普通与长字段。文件路径遮住“查看变更”，右栏标题越界，空间名挤压主题菜单。宽屏依然有重叠。",["demomini","普通数据"],["worst","长字段"],["wide","宽屏"],["dark","深色"],["zoom","字号 200%"],["narrow","右栏 360 px"]],["主题与草稿","Chromium · 内置演示数据","选中“数据看板”后写草稿，点击右栏“商城改版”的待拍板项，主题变为“全部主题”，输入框里的文字仍在。",["other","选中主题"],["topicjump","跳转后"],["quiet","个人空间"],["normal","工作空间"]],["长期记忆","Chromium · 合成联系人数据","同一视口中，1,000 条记录产生了 1,000 组编辑操作。建议先限制首批展示数量，搜索仍覆盖全部记忆。",["empty","空列表"],["one","1 条"],["thousand","1,000 条"],["demoMem","内置示例"]]]
+const byId=id=>document.getElementById(id)
+let current
+function tabs(id,items,index) {
+  const nav=byId(id)
+  const refocus=nav.contains(document.activeElement)
+  nav.replaceChildren(...items.map(([label,key],i)=>{
+    const b=document.createElement('button')
+    b.textContent=label
+    b.setAttribute('aria-pressed',i===index)
+    b.onclick=()=>{ location.hash=key }
+    return b
+  }))
+  if(refocus)nav.children[index].focus()
+}
+function show() {
+  const id=location.hash.slice(1)
+  const group=data.find(g=>g.slice(3).some(x=>x[0]===id))||data[0]
+  const [name,source,caption,...photos]=group
+  current=photos.find(x=>x[0]===id)||photos[0]
+  tabs('groups',data.map(g=>[g[0],g[3][0]]),data.indexOf(group))
+  tabs('cases',photos.map(([key,label])=>[label,key]),photos.indexOf(current))
+  byId('source').textContent=source
+  byId('caption').textContent=caption
+  byId('shot').alt=name+' · '+current[1]
+  byId('shot').src=byId('full').href='images/'+current[0]+'.png'
+}
+addEventListener('hashchange',show)
+addEventListener('keydown',e=>{
+  if(e.altKey||e.metaKey||e.ctrlKey||!['ArrowLeft','ArrowRight'].includes(e.key))return
+  const all=data.flatMap(g=>g.slice(3))
+  location.hash=all[(all.indexOf(current)+(e.key==='ArrowLeft'?-1:1)+all.length)%all.length][0]
+})
+show()
+</script>
+</html>
