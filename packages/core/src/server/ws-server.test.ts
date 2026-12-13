@@ -378,7 +378,11 @@ describe("Core M0 end-to-end flow", () => {
     expect(archived.archived).toBe(true);
   });
 
-  it("uploads image and text file attachments via HTTP, feeds multimodal parts to model, and serves them back", async () => {
+  it.each([
+    { kind: "openai", modelId: "gpt-4o", supportsImages: true },
+    { kind: "deepseek", modelId: "deepseek-flash", supportsImages: true },
+    { kind: "deepseek", modelId: "deepseek-v4-pro", supportsImages: false },
+  ])("uploads and serves attachments, and forwards supported content to $modelId", async ({ kind, modelId, supportsImages }) => {
     let capturedMessages: ModelMessage[] = [];
     const { token, server, defaultSpace } = setupCore({
       streamChunks: ["已看到截图与配置。"],
@@ -391,19 +395,19 @@ describe("Core M0 end-to-end flow", () => {
     const client = await TestWsClient.connect(port, token);
     cleanups.push(() => client.close());
 
-    // Configure an OpenAI multimodal provider & bind lead profile
+    // Bind the lead profile to the model under test
     await client.command({
       type: "model.provider.upsert",
-      id: "openai",
-      kind: "openai",
-      name: "OpenAI",
-      apiKey: "sk-openai-vision-test",
+      id: kind,
+      kind,
+      name: kind,
+      apiKey: "sk-attachment-test",
     });
     await client.command({
       type: "model.profile.update",
       profile: "lead",
-      providerId: "openai",
-      modelId: "gpt-4o",
+      providerId: kind,
+      modelId,
     });
 
     // Reject unauthenticated upload
@@ -504,15 +508,14 @@ describe("Core M0 end-to-end flow", () => {
 
     // Verify multimodal content sent to the model
     const userModelMsg = capturedMessages.find((m) => m.role === "user");
-    expect(userModelMsg).toBeDefined();
-    expect(Array.isArray(userModelMsg?.content)).toBe(true);
-    if (Array.isArray(userModelMsg?.content)) {
-      const textPart = userModelMsg.content.find((p) => p.type === "text");
-      const imagePart = userModelMsg.content.find((p) => p.type === "image");
-      expect(textPart && "text" in textPart ? textPart.text : "").toContain(
-        "检查数据库迁移",
-      );
-      expect(imagePart).toBeDefined();
+    if (supportsImages) {
+      expect(userModelMsg?.content).toEqual([
+        { type: "text", text: expect.stringContaining("检查数据库迁移") },
+        { type: "image", image: pngBytes, mediaType: "image/png" },
+      ]);
+    } else {
+      expect(userModelMsg?.content).toContain(`当前所选模型 (${modelId}) 不支持直接看图`);
+      expect(userModelMsg?.content).toContain("检查数据库迁移");
     }
 
     // Verify space snapshot restores attachments & HTTP GET serves image inline

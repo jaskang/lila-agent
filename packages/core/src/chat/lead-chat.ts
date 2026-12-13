@@ -757,6 +757,7 @@ export class LeadChatService {
         spaceId: params.spaceId,
         excludeMessageId: params.assistantMessageId,
         providerKind: resolved.provider.kind,
+        modelId: resolved.binding.modelId,
       });
 
       const { tools, writeToolNames } = this.createLeadTools({

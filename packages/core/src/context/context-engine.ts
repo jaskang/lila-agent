@@ -223,6 +223,7 @@ export class ContextEngine {
     spaceId: string;
     excludeMessageId?: string;
     providerKind?: ModelProviderKind;
+    modelId?: string;
   }): AssembledLeadContext {
     const space = this.spaces.get(params.spaceId);
     if (!space) {
@@ -481,6 +482,7 @@ export class ContextEngine {
               attachments: msg.attachments,
               includePayloads: payloadAttachmentMessageIds.has(msg.id),
               providerKind: params.providerKind,
+              modelId: params.modelId,
               resolveAttachment: resolveAttachmentPayload,
             }),
           };

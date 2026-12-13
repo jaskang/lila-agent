@@ -19,6 +19,13 @@ export const SUPPORTED_IMAGE_MIME_TYPES = new Set([
   "image/gif",
 ]);
 
+// DeepSeek serves both older model IDs through the current Flash model.
+const DEEPSEEK_VISION_MODELS = new Set([
+  "deepseek-flash",
+  "deepseek-v4-flash",
+  "deepseek-v4-flash-vision-exp",
+]);
+
 const EXT_TO_MIME: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -392,11 +399,12 @@ export function buildMultimodalUserContent(params: {
   attachments: MessageAttachment[];
   includePayloads: boolean;
   providerKind?: ModelProviderKind;
+  modelId?: string;
   resolveAttachment?: (
     id: string,
   ) => { record: StoredAttachment; data: Buffer } | null;
 }): UserContent {
-  const { text, attachments, includePayloads, providerKind, resolveAttachment } = params;
+  const { text, attachments, includePayloads, providerKind, modelId, resolveAttachment } = params;
   if (attachments.length === 0) {
     return text;
   }
@@ -417,7 +425,8 @@ export function buildMultimodalUserContent(params: {
   }
 
   const mediaParts: Array<ImagePart | FilePart> = [];
-  const supportsBinaryVision = providerKind !== "deepseek";
+  const supportsImages =
+    providerKind !== "deepseek" || (modelId !== undefined && DEEPSEEK_VISION_MODELS.has(modelId));
 
   for (const att of attachments) {
     const resolved = resolveAttachment(att.id);
@@ -431,7 +440,7 @@ export function buildMultimodalUserContent(params: {
     const { record, data } = resolved;
 
     if (record.kind === "image" && SUPPORTED_IMAGE_MIME_TYPES.has(record.mediaType)) {
-      if (supportsBinaryVision) {
+      if (supportsImages) {
         mediaParts.push({
           type: "image",
           image: data,
@@ -442,7 +451,7 @@ export function buildMultimodalUserContent(params: {
         );
       } else {
         textBlocks.push(
-          `[用户发送了图片附件: ${record.name} (${record.mediaType}, ${formatBytesCompact(record.size)})，本地路径: ${record.storagePath}；当前所选模型 (${providerKind}) 不支持直接看图，请提示用户切换到支持视觉的模型（如 GPT-4o / Claude / Gemini）]`,
+          `[用户发送了图片附件: ${record.name} (${record.mediaType}, ${formatBytesCompact(record.size)})，本地路径: ${record.storagePath}；当前所选模型 (${modelId ?? providerKind}) 不支持直接看图，请提示用户切换到支持视觉的模型（如 DeepSeek Flash / GPT-4o / Claude / Gemini）]`,
         );
       }
       continue;
@@ -461,7 +470,7 @@ export function buildMultimodalUserContent(params: {
     }
 
     if (record.mediaType === "application/pdf") {
-      if (supportsBinaryVision) {
+      if (providerKind !== "deepseek") {
         mediaParts.push({
           type: "file",
           data,
