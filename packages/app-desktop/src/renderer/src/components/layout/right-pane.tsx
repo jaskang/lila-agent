@@ -1,7 +1,6 @@
 import {
   AlertCircleIcon,
   AtSignIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileDiffIcon,
@@ -126,6 +125,16 @@ export function RightPane({
         aria-orientation="vertical"
         aria-label="调整右侧栏宽度（双击恢复默认）"
         title="拖拽调整宽度（双击恢复默认）"
+        tabIndex={0}
+        aria-valuemin={228}
+        aria-valuemax={360}
+        aria-valuenow={rightPaneWidth}
+        onKeyDown={(e) => {
+          if (!["ArrowLeft", "ArrowRight", "Enter", "Home", "End"].includes(e.key)) return;
+          e.preventDefault();
+          setRightPaneWidth(e.key === "Enter" ? 256 : e.key === "Home" ? 228 : e.key === "End" ? 360 :
+            rightPaneWidth + (e.key === "ArrowLeft" ? 8 : -8));
+        }}
         onPointerDown={startResize}
         onDoubleClick={() => setRightPaneWidth(256)}
         className="group/handle absolute inset-y-2.5 -left-[8px] z-20 flex w-[10px] cursor-col-resize justify-center"
@@ -143,30 +152,25 @@ export function RightPane({
       <aside className="lila-pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-3 pb-5">
           {/* 1. Pending Approvals (ALWAYS FIRST — never buried under team list) */}
-          <section className="flex flex-col gap-1">
-            <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                {sortedPending.length > 0 && (
-                  <StatusDot tone="warning" pulse />
-                )}
-                <span>待我拍板</span>
-                {sortedPending.length > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
-                  >
-                    {sortedPending.length}
-                  </Badge>
-                )}
-              </span>
-            </div>
-
-            {sortedPending.length === 0 && attentionTasks.length === 0 ? (
-              <div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground/75">
-                <CheckIcon className="size-3.5 text-success-foreground" />
-                <span>暂无</span>
+          {(sortedPending.length > 0 || attentionTasks.length > 0) && (
+            <section className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  {sortedPending.length > 0 && (
+                    <StatusDot tone="warning" pulse />
+                  )}
+                  <span>待我拍板</span>
+                  {sortedPending.length > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
+                    >
+                      {sortedPending.length}
+                    </Badge>
+                  )}
+                </span>
               </div>
-            ) : (
+
               <div className="flex flex-col gap-0.5">
                 {sortedPending.map((item) => {
                   const otherTopic =
@@ -194,7 +198,7 @@ export function RightPane({
                           >
                             <ChannelGlyph icon={item.icon} />
                           </span>
-                          <span className="text-sm leading-snug font-medium text-foreground">
+                          <span title={item.shortTitle} className="line-clamp-2 min-w-0 text-sm leading-snug font-medium wrap-anywhere text-foreground">
                             {item.shortTitle}
                           </span>
                         </div>
@@ -203,7 +207,7 @@ export function RightPane({
                           className="mt-1.5 shrink-0"
                         />
                       </div>
-                      <span className="flex items-center gap-1.5 pl-[22px] text-xs text-muted-foreground">
+                      <span className="flex w-full min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground">
                         <span className="truncate">{item.shortMeta}</span>
                         {otherTopic && topicLabel && (
                           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
@@ -248,8 +252,8 @@ export function RightPane({
                   );
                 })}
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           {/* 2. Running Tasks (shown when any worker is actively running) */}
           {runningBots.length > 0 && (
@@ -316,16 +320,12 @@ export function RightPane({
           )}
 
           {/* 3. Recent Artifacts */}
-          <section className="flex flex-col gap-1">
-            <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
-              <span>最近产出</span>
-            </div>
-
-            {artifacts.length === 0 ? (
-              <div className="px-2 py-1.5 text-xs text-muted-foreground/75">
-                暂无产出
+          {artifacts.length > 0 && (
+            <section className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+                <span>最近产出</span>
               </div>
-            ) : (
+
               <div className="flex flex-col gap-0.5">
                 {artifacts.map((art) => (
                   <button
@@ -362,8 +362,8 @@ export function RightPane({
                   </button>
                 ))}
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
           {/* 4. Space Team (compact, predictable click menu) */}
           <section className="flex flex-col gap-1.5">

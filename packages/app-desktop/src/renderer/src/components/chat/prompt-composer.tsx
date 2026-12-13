@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils";
 import {
   type ComposerAttachment,
   type QueuedMessageItem,
+  isDesktopOffline,
   selectLeadProvider,
   useActiveSpace,
   useWorkspaceStore,
@@ -74,7 +75,11 @@ interface SlashCommandItem {
 
 export function PromptComposer() {
   const space = useActiveSpace();
-  const activeTopic = useWorkspaceStore((s) => s.activeTopic);
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const filter = useWorkspaceStore((s) => s.activeTopic);
+  const draftTopic = useWorkspaceStore((s) => s.draftTopics[s.activeSpaceId]);
+  const activeTopic = draftTopic ?? filter;
+  const setDraftTopic = useWorkspaceStore((s) => s.setDraftTopic);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const composerText = useWorkspaceStore((s) => s.draftsBySpace[s.activeSpaceId] ?? "");
   const composerQuote = useWorkspaceStore((s) => s.quoteBySpace[s.activeSpaceId] ?? null);
@@ -116,15 +121,16 @@ export function PromptComposer() {
   const [previewImage, setPreviewImage] = useState<PreviewImageTarget | null>(null);
 
   const hasDraft = composerText.trim().length > 0;
-  const hasUploadingAttachments = composerAttachments.some(
-    (a) => a.status === "uploading",
+  const hasUnreadyAttachments = composerAttachments.some(
+    (a) => a.status !== "ready" || !a.attachmentId,
   );
   const hasReadyAttachments = composerAttachments.some(
     (a) => a.status === "ready" && Boolean(a.attachmentId),
   );
+  const missingTopic = activeTopic !== "all" && !space.topics.some((t) => t.id === activeTopic);
   const canSend =
     (hasDraft || composerQuote !== null || hasReadyAttachments) &&
-    !hasUploadingAttachments;
+    !hasUnreadyAttachments && !offline && !missingTopic && !sending;
   const needsModel = hasSettings && !leadProvider?.hasSecret;
   const isStreaming = space.messages.some((m) => m.kind === "lead" && m.streaming);
   const workerBots = space.bots.filter((b) => !(b.isLead ?? b.id.startsWith("lead")));
@@ -425,7 +431,7 @@ export function PromptComposer() {
       <div className="relative mx-auto max-w-[700px]">
         {/* Queued messages list when user submits while assistant is streaming */}
         {queuedMessages.length > 0 && (
-          <div className="mb-1.5 flex flex-col gap-1">
+          <div className="mb-1.5 flex max-h-36 flex-col gap-1 overflow-y-auto">
             {queuedMessages.map((qItem, idx) => (
               <div
                 key={qItem.id}
@@ -445,14 +451,14 @@ export function PromptComposer() {
                   <span className="shrink-0 font-medium text-foreground">
                     {qItem.sending
                       ? "发送中："
-                      : qItem.error
-                        ? "发送失败："
-                        : queuedMessages.length > 1
+                      : qItem.paused && !qItem.error ? "已暂停：" : qItem.uncertain
+                        ? "待核对："
+                        : qItem.error ? "发送失败：" : queuedMessages.length > 1
                           ? `待发 #${idx + 1}：`
                           : "待发送："}
                   </span>
                   {qItem.topicName && (
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    <span className="max-w-28 truncate rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                       {qItem.topicName}
                     </span>
                   )}
@@ -465,26 +471,27 @@ export function PromptComposer() {
                           : "")}
                   </span>
                   {qItem.text && qItem.attachments && qItem.attachments.length > 0 && (
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                       {qItem.attachments.length} 个附件
                     </span>
                   )}
                   {qItem.error && (
-                    <span className="shrink-0 text-destructive-foreground">
-                      （{qItem.error}）
+                    <span className="max-w-32 truncate text-destructive-foreground" title={qItem.error}>
+                      {qItem.error}
                     </span>
                   )}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  {qItem.error && (
+                  {(qItem.error || qItem.paused) && !qItem.sending && (
                     <Button
+                      disabled={offline || isStreaming || sending || queuedMessages.some(q => q.sending)}
                       type="button"
                       variant="ghost"
                       size="xs"
                       className="h-6 rounded-md px-2 text-xs text-info-foreground hover:text-info-foreground"
                       onClick={() => retryQueuedMessage(qItem.id)}
                     >
-                      重试
+                      {qItem.uncertain ? "核对后重发" : qItem.error ? "重新发送" : "继续发送"}
                     </Button>
                   )}
                   <Button
@@ -725,7 +732,7 @@ export function PromptComposer() {
                       <AttachmentContent>
                         <AttachmentTitle>{att.name}</AttachmentTitle>
                         <AttachmentDescription>
-                          {att.status === "uploading"
+                          {att.status === "waiting" ? "等待重连上传" : att.status === "uploading"
                             ? "上传中…"
                             : att.status === "error"
                               ? att.error || "上传失败"
@@ -733,7 +740,7 @@ export function PromptComposer() {
                         </AttachmentDescription>
                       </AttachmentContent>
                       <AttachmentActions>
-                        {att.status === "error" && att.file && (
+                        {att.status === "error" && !offline && att.file && (
                           <AttachmentAction
                             aria-label={`重试上传 ${att.name}`}
                             title="重试上传"
@@ -803,6 +810,7 @@ export function PromptComposer() {
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
+                  e.stopPropagation();
                   setMentionQuery(null);
                   return;
                 }
@@ -828,6 +836,7 @@ export function PromptComposer() {
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
+                  e.stopPropagation();
                   setSlashQuery(null);
                   return;
                 }
@@ -889,20 +898,32 @@ export function PromptComposer() {
               </div>
             ) : (
               <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {/* Active topic indicator pill (only shown when explicitly filtered to a topic) */}
-                {activeTopic !== "all" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1.5 bg-info/10 px-2 text-xs font-normal text-info-foreground hover:bg-info/15 hover:text-info-foreground"
-                    title="点击退出当前主题限定"
-                    onClick={() => setActiveTopic("all")}
-                  >
-                    <StatusDot tone={activeTopicObj.dot} />
-                    <span className="max-w-[96px] truncate">{activeTopicObj.name}</span>
-                    <XIcon className="size-3 opacity-75" />
+                {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
+                  <Button type="button" variant="ghost" size="sm"
+                    className="h-7 max-w-44 text-xs text-info-foreground"
+                    onClick={() => setActiveTopic(draftTopic)}
+                    title={"返回" + activeTopicObj.name}>
+                    返回主题
                   </Button>
+                )}
+                {(activeTopic !== "all" || draftTopic !== filter && draftTopic !== undefined) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={
+                      <Button type="button" variant="ghost" size="sm"
+                        className="h-7 gap-1 rounded-lg bg-info/10 px-2 text-xs text-info-foreground"
+                        title="选择发送主题" />
+                    }>
+                      <StatusDot tone={activeTopicObj.dot} />
+                      <span className="max-w-32 truncate">{missingTopic ? "原主题不可用，请重选" : activeTopic === "all" ? "通用" : activeTopicObj.name}</span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      {space.topics.map((topic) => (
+                        <DropdownMenuItem key={topic.id} onClick={() =>
+                          draftTopic === undefined ? setActiveTopic(topic.id) : setDraftTopic(topic.id)
+                        }>{topic.id === "all" ? "通用" : topic.name}</DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
 
                 {/* Attach images or files */}
@@ -1006,6 +1027,7 @@ export function PromptComposer() {
                   variant="secondary"
                   size="sm"
                   className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                  disabled={offline}
                   onClick={abortStreaming}
                   aria-label="停止生成"
                 >
@@ -1018,6 +1040,7 @@ export function PromptComposer() {
                   size="icon-sm"
                   className="size-7 shrink-0 rounded-lg"
                   onClick={handleSubmit}
+                  title={offline ? "连接恢复后即可发送" : hasUnreadyAttachments ? "请先完成附件上传" : "发送消息"}
                   disabled={!canSend || sending || needsModel}
                   aria-label={sending ? "正在发送消息" : "发送消息"}
                 >

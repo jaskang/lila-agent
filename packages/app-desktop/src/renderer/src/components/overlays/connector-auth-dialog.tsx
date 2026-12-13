@@ -362,7 +362,7 @@ export function ConnectorAuthForm({
                       推荐：直接复用本机已登录的 GitHub 账号
                     </span>
                     <span>
-                      点击下方按钮自动导入当前本机已登录的 GitHub 凭证并加密写入钥匙串，无需手动创建密钥。
+                      点击下方按钮自动导入当前本机已登录的 GitHub 凭证并加密保存在本机，无需手动创建密钥。
                     </span>
                   </div>
                 </div>
@@ -1026,7 +1026,7 @@ export function ConnectorAuthForm({
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="flex max-w-[520px] flex-col gap-3.5">
             <p className="text-xs leading-relaxed text-muted-foreground">
-              支持浏览器 OAuth 一键授权或本机登录态导入，凭据仅加密保存在系统钥匙串中。
+              支持浏览器 OAuth 一键授权或本机登录态导入，凭据加密保存在本机。
             </p>
             {fields}
           </div>
@@ -1076,7 +1076,7 @@ export function ConnectorAuthDialog({
             {connectorId ? getConnectorAuthTitle(connectorId) : "授权连接"}
           </DialogTitle>
           <DialogDescription>
-            凭据仅加密保存在本机钥匙串中。
+            凭据加密保存在本机。
           </DialogDescription>
         </DialogHeader>
 

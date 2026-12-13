@@ -1,3 +1,4 @@
+import { MEMORY_LIMITS } from "@lila/protocol";
 import type {
   Bot as CoreBot,
   BotExecutorConfig,
@@ -34,6 +35,7 @@ import type {
   TaskInspectResult,
 } from "@lila/protocol";
 import { create } from "zustand";
+import { loadQueue, pauseQueue, writeQueue, loadPreference, savePreference } from "./outbox";
 import { toast } from "@/components/ui/toast";
 import { coreClient, type CoreConnectionState } from "@/lib/core-client";
 import {
@@ -46,6 +48,7 @@ import {
   buildPendingResolvePayload,
   connectorIdToIcon,
   mapCorePendingToUiPending,
+  mergePendingDraft,
   resolveSuccessLabel,
 } from "./pending-mapper";
 
@@ -151,7 +154,7 @@ export interface ComposerAttachment {
   size: number;
   kind: "image" | "file";
   previewUrl?: string;
-  status: "uploading" | "ready" | "error";
+  status: "waiting" | "uploading" | "ready" | "error";
   error?: string;
   file?: File;
 }
@@ -164,6 +167,8 @@ export interface QueuedMessageItem {
   topicId: string | null;
   topicName?: string;
   createdAt: string;
+  paused?: boolean;
+  uncertain?: boolean;
   sending?: boolean;
   error?: string;
 }
@@ -294,6 +299,7 @@ export interface PendingItem {
   options?: string[];
   draft: string;
   fields?: PendingPreviewField[];
+  edited?: boolean;
   fieldEdits?: Record<string, string>;
   actionName?: string;
   confirmLabel?: string;
@@ -337,6 +343,7 @@ export interface WorkspaceSpace {
   description: string;
   hydrated?: boolean;
   lastSyncedAt?: string;
+  syncErrors?: string[];
   summaryCount?: number;
   summaries?: CoreMessageSummary[];
   tasks?: CoreTask[];
@@ -692,7 +699,7 @@ function mapCoreMessageToThread(
           ? "任务汇报"
           : isStreaming
             ? "生成中"
-            : modelLabel ?? "回复",
+            : "回复",
     time,
     content: msg.content,
     paragraphs: splitParagraphs(msg.content),
@@ -821,6 +828,7 @@ function createSkeletonSpace(coreSpace: CoreSpace): WorkspaceSpace {
 function mapSnapshotToWorkspaceSpace(
   snapshot: SpaceSnapshot,
   modelSettings: ModelSettingsSnapshot | null,
+  previous?: WorkspaceSpace,
 ): WorkspaceSpace {
   const topics: SpaceTopic[] = [
     { id: "all", name: "全部主题", dot: "muted" },
@@ -839,8 +847,9 @@ function mapSnapshotToWorkspaceSpace(
     mapCoreArtifactToSpaceArtifact,
   );
 
-  const pendingItems: PendingItem[] = snapshot.pendingItems.map(
-    mapCorePendingToUiPending,
+  const edits = new Map(previous?.pendingItems.filter((p) => p.edited).map((p) => [p.id, p]));
+  const pendingItems = snapshot.pendingItems.map((item) =>
+    mergePendingDraft(mapCorePendingToUiPending(item), edits.get(item.id)),
   );
 
   const messages: ThreadMessage[] = snapshot.messages.map((m) =>
@@ -865,7 +874,9 @@ function mapSnapshotToWorkspaceSpace(
     icon: snapshot.space.templateId === "personal" ? "user" : "space",
     description: snapshot.space.description ?? "",
     hydrated: true,
-    lastSyncedAt: snapshot.events?.[0]?.ingestedAt,
+    lastSyncedAt: previous?.lastSyncedAt,
+    syncErrors: previous?.syncErrors,
+
     summaryCount: snapshot.summaries?.length ?? 0,
     summaries: snapshot.summaries ?? [],
     tasks: snapshot.tasks ?? [],
@@ -1099,6 +1110,8 @@ export interface WorkspaceStore {
   activeDialog: ActiveDialog;
   searchTrigger: HTMLElement | null;
   draftsBySpace: Partial<Record<string, string>>;
+  draftTopics: Partial<Record<string, string>>;
+  setDraftTopic: (topic: string) => void;
   quoteBySpace: Partial<Record<string, ComposerQuote | null>>;
   attachmentsBySpace: Partial<Record<string, ComposerAttachment[]>>;
   queuedMessagesBySpace: Partial<Record<string, QueuedMessageItem[]>>;
@@ -1118,6 +1131,7 @@ export interface WorkspaceStore {
   connectors: GlobalConnector[];
   modelProfiles: ModelProfile[];
   modelSettings: ModelSettingsSnapshot | null;
+  leadVerification: "verified" | "untested" | "failed" | null;
   executorStatuses: CodingExecutorStatus[];
   connectorAccounts: ConnectorAccountView[];
   whatsappAuth: {
@@ -1174,11 +1188,11 @@ export interface WorkspaceStore {
   queueMessage: (text: string) => void;
   addComposerFiles: (files: File[]) => void;
   removeComposerAttachment: (localId: string) => void;
-  retryComposerAttachment: (localId: string) => void;
+  retryComposerAttachment: (localId: string, spaceId?: string) => void;
   removeQueuedMessage: (id: string) => void;
   clearQueuedMessage: () => void;
   popQueuedMessageToDraft: (id?: string) => void;
-  retryQueuedMessage: (id: string) => void;
+  retryQueuedMessage: (id: string, spaceId?: string) => void;
   setSheetOpen: (open: boolean) => void;
   openTaskSheet: (taskId?: string | null) => void;
   cancelActiveTask: () => void;
@@ -1331,7 +1345,7 @@ export interface WorkspaceStore {
     title: string;
     content: string;
     pinned?: boolean;
-  }) => Promise<void>;
+  }, options?: { quick?: boolean }) => Promise<string | null>;
   saveMemory: (memId: string, content: string) => void;
   togglePinMemory: (memId: string) => void;
   deleteMemory: (memId: string) => void;
@@ -1346,6 +1360,34 @@ function updateActiveSpace(
   return spaces.map((s) => (s.id === activeSpaceId ? updater(s) : s));
 }
 
+// A settings mutation returns a snapshot and then broadcasts it again.
+function leadConfiguration(settings: ModelSettingsSnapshot | null) {
+  const binding = settings?.profiles.find((p) => p.profile === "lead");
+  const provider = settings?.providers.find((p) => p.id === binding?.providerId);
+  return JSON.stringify([binding?.modelId, provider?.id, provider?.kind, provider?.baseUrl, provider?.secretSource]);
+}
+
+function applyModelSettings(state: WorkspaceStore, settings: ModelSettingsSnapshot) {
+  return {
+    modelSettings: settings,
+    modelProfiles: deriveModelProfiles(settings),
+    leadVerification: leadConfiguration(state.modelSettings) === leadConfiguration(settings)
+      ? state.leadVerification : null,
+  };
+}
+
+// Only the browser preview may simulate successful writes.
+export function isDesktopOffline(s: Pick<WorkspaceStore, "coreStatus" | "coreSynced">) {
+  return typeof window !== "undefined" && Boolean(window.lila) &&
+    (s.coreStatus !== "connected" || !s.coreSynced);
+}
+
+function blockOfflineWrite(state: WorkspaceStore) {
+  if (!isDesktopOffline(state)) return false;
+  toast.add({ title: "尚未提交，请在重新连接后重试", type: "warning" });
+  return true;
+}
+
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   themeMode: INITIAL_THEME_MODE,
   dark: INITIAL_DARK,
@@ -1357,8 +1399,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeSpaceId: "work",
   activeTopic: "all",
   leftClosed: false,
-  rightClosed: false,
-  rightClosedUserOverride: false,
+  rightClosed: loadPreference("right-closed", false),
+  rightClosedUserOverride: loadPreference("right-closed", null) !== null,
   rightPaneWidth: INITIAL_RIGHT_PANE_WIDTH,
   lastViewBySpace: {},
   lastTopicBySpace: {},
@@ -1371,9 +1413,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeDialog: null,
   searchTrigger: null,
   draftsBySpace: INITIAL_DRAFTS,
+  draftTopics: loadPreference("draft-topics", {}),
+  setDraftTopic: (topic) => set((s) => ({
+    draftTopics: { ...s.draftTopics, [s.activeSpaceId]: topic },
+  })),
   quoteBySpace: INITIAL_QUOTES,
   attachmentsBySpace: {},
-  queuedMessagesBySpace: {},
+  queuedMessagesBySpace: loadQueue(),
   sendingBySpace: {},
   resolvingPendingIds: {},
   draftMemory: null,
@@ -1390,6 +1436,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   connectors: INITIAL_CONNECTORS,
   modelProfiles: MODEL_PROFILES,
   modelSettings: null,
+  leadVerification: null,
   executorStatuses: [],
   connectorAccounts: [],
   whatsappAuth: {
@@ -1660,7 +1707,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
     if (accepted.length === 0) return;
 
-    const isConnected = state.coreStatus === "connected";
+    const preview = !window.lila;
     const imageMimes = new Set([
       "image/png",
       "image/jpeg",
@@ -1680,13 +1727,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           : undefined;
       return {
         localId,
-        ...(isConnected ? {} : { attachmentId: localId }),
+        ...(preview ? { attachmentId: localId } : {}),
         name: file.name || (kind === "image" ? `图片-${Date.now()}.png` : "附件"),
         mediaType,
         size: file.size,
         kind,
         previewUrl,
-        status: isConnected ? "uploading" : "ready",
+        status: preview ? "ready" : "waiting",
         file,
       };
     });
@@ -1698,59 +1745,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       },
     }));
 
-    if (!isConnected) return;
-
-    for (const entry of newEntries) {
-      if (!entry.file) continue;
-      void coreClient
-        .uploadAttachment(spaceId, entry.file)
-        .then((uploaded) => {
-          set((s) => {
-            const list = s.attachmentsBySpace[spaceId] ?? [];
-            const stillPresent = list.some((a) => a.localId === entry.localId);
-            if (!stillPresent) {
-              void coreClient.deleteAttachment(uploaded.id);
-              return {};
-            }
-            return {
-              attachmentsBySpace: {
-                ...s.attachmentsBySpace,
-                [spaceId]: list.map((a) =>
-                  a.localId === entry.localId
-                    ? {
-                        ...a,
-                        attachmentId: uploaded.id,
-                        name: uploaded.name,
-                        mediaType: uploaded.mediaType,
-                        size: uploaded.size,
-                        kind: uploaded.kind,
-                        status: "ready",
-                        error: undefined,
-                      }
-                    : a,
-                ),
-              },
-            };
-          });
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          set((s) => ({
-            attachmentsBySpace: {
-              ...s.attachmentsBySpace,
-              [spaceId]: (s.attachmentsBySpace[spaceId] ?? []).map((a) =>
-                a.localId === entry.localId
-                  ? { ...a, status: "error", error: msg }
-                  : a,
-              ),
-            },
-          }));
-          toast.add({
-            title: `上传「${entry.name}」失败`,
-            description: msg,
-            type: "error",
-          });
-        });
+    if (!preview && !isDesktopOffline(state)) {
+      for (const entry of newEntries) get().retryComposerAttachment(entry.localId, spaceId);
     }
   },
   removeComposerAttachment: (localId) => {
@@ -1775,13 +1771,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return { attachmentsBySpace: nextMap };
     });
   },
-  retryComposerAttachment: (localId) => {
+  retryComposerAttachment: (localId, spaceId = get().activeSpaceId) => {
     const state = get();
-    const spaceId = state.activeSpaceId;
     const target = (state.attachmentsBySpace[spaceId] ?? []).find(
       (a) => a.localId === localId,
     );
-    if (!target || !target.file || state.coreStatus !== "connected") return;
+    if (!target || !target.file || target.status === "uploading" || isDesktopOffline(state) || state.coreStatus !== "connected") return;
 
     set((s) => ({
       attachmentsBySpace: {
@@ -1841,11 +1836,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   queueMessage: (text) => {
     const trimmed = text.trim();
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const spaceId = state.activeSpaceId;
     const quote = state.quoteBySpace[spaceId] ?? null;
     const composerAttachments = state.attachmentsBySpace[spaceId] ?? [];
-    if (composerAttachments.some((a) => a.status === "uploading")) {
-      toast.add({ title: "附件正在上传，请稍候再发送", type: "warning" });
+    if (composerAttachments.some((a) => a.status !== "ready" || !a.attachmentId)) {
+      toast.add({ title: "请先完成附件上传，或移除失败的附件", type: "warning" });
       return;
     }
     const readyAttachments: MessageAttachment[] = composerAttachments
@@ -1866,7 +1862,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
 
     const currentSpace = state.spaces.find((sp) => sp.id === spaceId);
-    const topicId = state.activeTopic === "all" ? null : state.activeTopic;
+    const topicId = composerTopicId(state);
     const topicName =
       topicId && currentSpace
         ? currentSpace.topics.find((t) => t.id === topicId)?.name
@@ -1906,7 +1902,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const removed = (s.queuedMessagesBySpace[spaceId] ?? []).find(
         (item) => item.id === id,
       );
-      if (removed?.attachments && s.coreStatus === "connected") {
+      if (removed?.attachments && !removed.uncertain && s.coreStatus === "connected") {
         for (const att of removed.attachments) {
           void coreClient.deleteAttachment(att.id);
         }
@@ -1927,6 +1923,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const spaceId = s.activeSpaceId;
       if (s.coreStatus === "connected") {
         for (const item of s.queuedMessagesBySpace[spaceId] ?? []) {
+          if (item.uncertain || item.sending) continue;
           for (const att of item.attachments ?? []) {
             void coreClient.deleteAttachment(att.id);
           }
@@ -1942,7 +1939,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       const list = s.queuedMessagesBySpace[spaceId] ?? [];
       if (list.length === 0) return {};
       const target = id ? list.find((item) => item.id === id) : list[0];
-      if (!target) return {};
+      if (!target || target.sending) return {};
+      if ((s.draftsBySpace[spaceId] ?? "").trim() || s.quoteBySpace[spaceId] || s.attachmentsBySpace[spaceId]?.length) {
+        toast.add({ title: "请先处理输入框中的草稿，再编辑待发消息", type: "info" });
+        return {};
+      }
       const remaining = list.filter((item) => item.id !== target.id);
       const nextQueue = { ...s.queuedMessagesBySpace };
       if (remaining.length === 0) {
@@ -1950,11 +1951,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       } else {
         nextQueue[spaceId] = remaining;
       }
-      const existingDraft = s.draftsBySpace[spaceId] ?? "";
-      const nextDraftText = existingDraft.trim()
-        ? `${target.text}\n${existingDraft}`
-        : target.text;
-      const nextDrafts = { ...s.draftsBySpace, [spaceId]: nextDraftText };
+      const nextDrafts = { ...s.draftsBySpace, [spaceId]: target.text };
       const nextQuotes = {
         ...s.quoteBySpace,
         [spaceId]: target.quote ?? s.quoteBySpace[spaceId] ?? null,
@@ -1988,25 +1985,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       persistQuotes(nextQuotes);
       return {
         queuedMessagesBySpace: nextQueue,
+        draftTopics: { ...s.draftTopics, [spaceId]: target.topicId ?? "all" },
         draftsBySpace: nextDrafts,
         quoteBySpace: nextQuotes,
         attachmentsBySpace: nextAttachments,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
-  retryQueuedMessage: (id) => {
+  retryQueuedMessage: (id, spaceId = get().activeSpaceId) => {
     const state = get();
-    const spaceId = state.activeSpaceId;
+    if (isDesktopOffline(state) || state.sendingBySpace[spaceId] ||
+        state.queuedMessagesBySpace[spaceId]?.some((q) => q.sending) ||
+        state.spaces.find((sp) => sp.id === spaceId)?.messages.some((m) => m.kind === "lead" && m.streaming)) return;
     const target = (state.queuedMessagesBySpace[spaceId] ?? []).find(
       (item) => item.id === id,
     );
     if (!target || target.sending || state.coreStatus !== "connected") return;
+    const space = state.spaces.find((sp) => sp.id === spaceId);
+    if (target.topicId && !space?.topics.some((topic) => topic.id === target.topicId)) {
+      toast.add({ title: "原主题不可用，请编辑待发消息并重新选择主题", type: "warning" });
+      return;
+    }
 
     set((s) => ({
       queuedMessagesBySpace: {
         ...s.queuedMessagesBySpace,
         [spaceId]: (s.queuedMessagesBySpace[spaceId] ?? []).map((q) =>
-          q.id === id ? { ...q, sending: true, error: undefined } : q,
+          q.id === id ? { ...q, paused: false, sending: true, error: undefined } : q,
         ),
       },
     }));
@@ -2033,17 +2038,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         });
       })
       .catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
+        const uncertain = isDesktopOffline(get()) || /timeout|超时|断开|disconnect/i.test(String(err));
+        const msg = uncertain ? "结果未知，请先核对历史消息" : "发送失败";
         set((s) => ({
           queuedMessagesBySpace: {
             ...s.queuedMessagesBySpace,
             [spaceId]: (s.queuedMessagesBySpace[spaceId] ?? []).map((q) =>
-              q.id === id ? { ...q, sending: false, error: msg } : q,
+              q.id === id ? { ...q, sending: false, paused: true, uncertain, error: msg } : { ...q, paused: true },
             ),
           },
         }));
         toast.add({
-          title: "排队消息发送失败，已保留在队列中",
+          title: uncertain ? "尚未收到回执，已暂停队列" : "发送失败，已保留在队列中",
           description: msg,
           type: "error",
         });
@@ -2276,10 +2282,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
 
     const existing = state.modelSettings?.providers.find(
-      (p) => p.kind === input.kind && (input.kind !== "openai_compatible" || p.baseUrl === input.baseUrl),
+      (p) => p.kind === input.kind && (p.baseUrl ?? "") === (input.baseUrl ?? ""),
     );
-    const providerId =
-      existing?.id ?? (input.kind === "deepseek" ? "deepseek" : undefined);
+    const providerId = existing?.id;
 
     if (!input.skipTest) {
       const testRes = await get().testModelProvider({
@@ -2334,6 +2339,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
       set({
         modelSettings: latestSettings,
+        leadVerification: failedProfiles.includes("lead") ? null : input.skipTest ? "untested" : "verified",
         modelProfiles: deriveModelProfiles(latestSettings),
       });
 
@@ -2534,14 +2540,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       set((s) => ({
         spaces: updateActiveSpace(s.spaces, state.activeSpaceId, (sp) => ({
           ...sp,
-          lastSyncedAt: nowIso,
+          syncErrors: res.errors,
+          lastSyncedAt: res.errors.length || !res.checkedAccounts ? sp.lastSyncedAt : nowIso,
         })),
       }));
       if (!options?.silent) {
-        if (res.errors.length > 0) {
+        if (!res.checkedAccounts || res.errors.length > 0) {
           toast.add({
-            title: `同步完成（新增 ${res.ingestedCount} 条，${res.errors.length} 项报错）`,
-            type: "info",
+            title: res.errors.length ? "部分来源未能同步" : "请先连接外部动态来源",
+            description: res.errors[0],
+            type: "warning",
           });
         } else {
           toast.add({
@@ -2611,12 +2619,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   runScheduleNow: async (scheduleId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus !== "connected") {
       state.fillComposer("汇总最近未读的外部动态");
       return;
     }
     try {
-      const res = await coreClient.request<{ eventCount: number }>(
+      const res = await coreClient.request<{ eventCount: number; errors?: string[] }>(
         {
           type: "schedule.run_now",
           spaceId: state.activeSpaceId,
@@ -2624,7 +2633,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         },
         30000,
       );
-      set({ view: "chat" });
+      set((s) => ({
+        ...(s.activeSpaceId === state.activeSpaceId ? { view: "chat" as const } : {}),
+        spaces: updateActiveSpace(s.spaces, state.activeSpaceId, (sp) => ({
+          ...sp,
+          syncErrors: res.errors,
+          lastSyncedAt: res.errors?.length ? sp.lastSyncedAt : new Date().toISOString(),
+        })),
+      }));
+      if (res.errors?.length) {
+        toast.add({ title: "简报仅覆盖已采集的动态", description: res.errors[0], type: "warning" });
+        return;
+      }
       toast.add({
         title:
           res.eventCount > 0
@@ -2642,6 +2662,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   bindLocalWorkspace: async (directoryPath, topicId = null) => {
     const state = get();
+    if (blockOfflineWrite(state)) return false;
     const trimmed = directoryPath.trim();
     if (!trimmed) return false;
     if (state.coreStatus === "connected") {
@@ -2684,6 +2705,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   removeScope: (scopeId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -2712,6 +2734,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   updateBotExecutor: (botId, executorKind, executorConfig) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const bot = space?.bots.find((b) => b.id === botId);
     if (!bot) return;
@@ -2827,7 +2850,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setEditingMemoryId: (editingMemoryId) => set({ editingMemoryId }),
   setMemorySearch: (memorySearch) => set({ memorySearch }),
   setCoreStatus: (coreStatus) =>
-    set((s) => ({ coreStatus, coreSynced: coreStatus === "connected" && s.coreSynced })),
+    set((s) => ({
+      coreStatus,
+      coreSynced: coreStatus === "connected" && s.coreSynced,
+      queuedMessagesBySpace: coreStatus === "connected" ? s.queuedMessagesBySpace : pauseQueue(s.queuedMessagesBySpace),
+    })),
   setCoreUrl: (coreUrl) => set({ coreUrl }),
 
   bootstrapFromCore: async () => {
@@ -2852,22 +2879,24 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         coreSpaces.find((s) => s.id === currentActiveId)?.id ??
         coreSpaces[0]?.id;
 
-      let mappedSpaces = coreSpaces.map(createSkeletonSpace);
-      if (targetId) {
+      if (!targetId) throw new Error("未找到可用空间");
+      const previousSpaces = get().spaces;
+      const finalSpaces = await Promise.all(coreSpaces.map(async (space) => {
+        const previous = previousSpaces.find((sp) => sp.id === space.id);
+        // Refresh any open approvals too, so reconnecting never leaves a stale action enabled.
+        if (space.id !== targetId && !previous?.pendingItems.some((p) => p.status === "pending")) {
+          return createSkeletonSpace(space);
+        }
         const snapshot = await coreClient.request<SpaceSnapshot>({
           type: "space.open",
-          spaceId: targetId,
+          spaceId: space.id,
         });
-        const hydrated = mapSnapshotToWorkspaceSpace(snapshot, modelSettings);
-        mappedSpaces = mappedSpaces.map((s) =>
-          s.id === targetId ? hydrated : s,
+        return mapSnapshotToWorkspaceSpace(
+          snapshot, modelSettings, get().spaces.find((sp) => sp.id === space.id),
         );
-      }
-
-      const finalSpaces = mappedSpaces.length > 0 ? mappedSpaces : INITIAL_SPACES;
-      const activeSpace =
-        finalSpaces.find((s) => s.id === (targetId ?? INITIAL_SPACES[0]!.id)) ??
-        finalSpaces[0];
+      }));
+      if (get().coreStatus !== "connected") return false;
+      const activeSpace = finalSpaces.find((sp) => sp.id === targetId);
       const isRightPaneEmpty =
         activeSpace !== undefined &&
         activeSpace.bots.length <= 1 &&
@@ -2879,14 +2908,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         coreSynced: true,
         hasHydratedOnce: true,
         lastCoreSyncAt: new Date().toISOString(),
-        modelSettings,
-        modelProfiles: deriveModelProfiles(modelSettings),
+        ...applyModelSettings(s, modelSettings),
         executorStatuses: execStatusRes.executors,
         connectorAccounts: accountsRes.accounts,
         spaces: finalSpaces,
-        activeSpaceId: targetId ?? INITIAL_SPACES[0]!.id,
+        activeSpaceId: targetId,
         ...(s.rightClosedUserOverride ? {} : { rightClosed: isRightPaneEmpty }),
       }));
+      for (const [spaceId, entries] of Object.entries(get().attachmentsBySpace)) {
+        if (!coreSpaces.some((sp) => sp.id === spaceId)) continue;
+        for (const entry of entries ?? []) {
+          if (entry.status === "waiting") get().retryComposerAttachment(entry.localId, spaceId);
+        }
+      }
       syncDesktopBadge(finalSpaces);
       return true;
     } catch (err) {
@@ -2904,7 +2938,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         type: "space.open",
         spaceId,
       });
-      const hydrated = mapSnapshotToWorkspaceSpace(snapshot, get().modelSettings);
+      const previous = get().spaces.find((sp) => sp.id === spaceId);
+      const hydrated = mapSnapshotToWorkspaceSpace(snapshot, get().modelSettings, previous);
       set((s) => {
         const exists = s.spaces.some((sp) => sp.id === spaceId);
         const nextSpaces = exists
@@ -3038,62 +3073,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             };
           }),
         }));
-        const queue = get().queuedMessagesBySpace[event.spaceId] ?? [];
-        const nextQueued = queue.find((item) => !item.sending && !item.error);
-        if (nextQueued && get().coreStatus === "connected") {
-          set((s) => ({
-            queuedMessagesBySpace: {
-              ...s.queuedMessagesBySpace,
-              [event.spaceId]: (s.queuedMessagesBySpace[event.spaceId] ?? []).map((q) =>
-                q.id === nextQueued.id ? { ...q, sending: true, error: undefined } : q,
-              ),
-            },
-          }));
-          const content = formatQuotedMessageContent(nextQueued.quote, nextQueued.text);
-          const attachmentIds = nextQueued.attachments?.map((a) => a.id);
-          void coreClient
-            .request({
-              type: "message.send",
-              spaceId: event.spaceId,
-              topicId: nextQueued.topicId,
-              content,
-              ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
-            })
-            .then(() => {
-              set((s) => {
-                const remaining = (s.queuedMessagesBySpace[event.spaceId] ?? []).filter(
-                  (q) => q.id !== nextQueued.id,
-                );
-                const nextQueueMap = { ...s.queuedMessagesBySpace };
-                if (remaining.length === 0) delete nextQueueMap[event.spaceId];
-                else nextQueueMap[event.spaceId] = remaining;
-                return { queuedMessagesBySpace: nextQueueMap };
-              });
-            })
-            .catch((err) => {
-              const errMsg = err instanceof Error ? err.message : String(err);
-              set((s) => ({
-                queuedMessagesBySpace: {
-                  ...s.queuedMessagesBySpace,
-                  [event.spaceId]: (s.queuedMessagesBySpace[event.spaceId] ?? []).map((q) =>
-                    q.id === nextQueued.id
-                      ? { ...q, sending: false, error: errMsg }
-                      : q,
-                  ),
-                },
-              }));
-              toast.add({
-                title: "排队消息未能自动发出，已保留在队列中",
-                description: errMsg,
-                type: "error",
-              });
-            });
+        const lead = get().modelSettings?.profiles.find((p) => p.profile === "lead");
+        if (lead && event.message.kind === "chat" && !event.message.meta?.aborted &&
+            event.message.meta?.modelId === lead.modelId && event.message.meta.providerId === lead.providerId) {
+          set({ leadVerification: "verified" });
+        }
+        const queue = get().queuedMessagesBySpace[event.spaceId];
+        if (queue?.length && event.message.meta?.aborted) {
+          set((s) => ({ queuedMessagesBySpace: pauseQueue(s.queuedMessagesBySpace, event.spaceId) }));
+        } else if (queue?.[0] && !queue[0].paused && !queue[0].error &&
+                   event.message.senderType === "lead" && event.message.kind === "chat") {
+          get().retryQueuedMessage(queue[0].id, event.spaceId);
         }
         return;
       }
 
       case "message.failed":
         set((s) => ({
+          ...(event.code === "MODEL_AUTH" || event.code === "MODEL_NETWORK" ? { leadVerification: "failed" as const } : {}),
+          queuedMessagesBySpace: pauseQueue(s.queuedMessagesBySpace, event.spaceId),
           spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => ({
             ...sp,
             messages: sp.messages.map((m) => {
@@ -3133,10 +3131,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         return;
 
       case "model.settings.updated":
-        set({
-          modelSettings: event.settings,
-          modelProfiles: deriveModelProfiles(event.settings),
-        });
+        set((s) => applyModelSettings(s, event.settings));
         return;
 
       case "topic.updated":
@@ -3386,13 +3381,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               ...sp,
               pendingItems: exists
                 ? sp.pendingItems.map((p) =>
-                    p.id === mapped.id
-                      ? {
-                          ...mapped,
-                          // Keep the user's edited field values visible after submission
-                          ...(p.fieldEdits ? { fieldEdits: p.fieldEdits } : {}),
-                        }
-                      : p,
+                    p.id === mapped.id ? mergePendingDraft(mapped, p) : p,
                   )
                 : [mapped, ...sp.pendingItems],
             };
@@ -3527,7 +3516,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               const uniqueNew = incoming.filter((e) => !existingIds.has(e.id));
               return {
                 ...sp,
-                lastSyncedAt: new Date().toISOString(),
                 events: [...uniqueNew, ...sp.events].slice(0, 120),
               };
             }),
@@ -3570,10 +3558,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         type: "model.provider.upsert",
         ...input,
       });
-      set({
-        modelSettings: res.settings,
-        modelProfiles: deriveModelProfiles(res.settings),
-      });
+      set((s) => ({
+        ...applyModelSettings(s, res.settings),
+        ...(input.apiKey && res.settings.profiles.some((p) => p.profile === "lead" && p.providerId === res.providerId)
+          ? { leadVerification: "untested" as const } : {}),
+      }));
       toast.add({ title: `已保存模型服务商「${input.name}」`, type: "success" });
       return true;
     } catch (err) {
@@ -3591,10 +3580,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         type: "model.provider.delete",
         providerId,
       });
-      set({
-        modelSettings: settings,
-        modelProfiles: deriveModelProfiles(settings),
-      });
+      set((s) => applyModelSettings(s, settings));
       toast.add({ title: "已移除模型服务商", type: "info" });
       return true;
     } catch (err) {
@@ -3607,14 +3593,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   },
 
   testModelProvider: async (input) => {
+    const configuration = leadConfiguration(get().modelSettings);
     try {
-      return await coreClient.request<ModelProviderTestResult>(
+      const result = await coreClient.request<ModelProviderTestResult>(
         {
           type: "model.provider.test",
           ...input,
         },
         25000,
       );
+      const lead = get().modelSettings?.profiles.find((p) => p.profile === "lead");
+      if (configuration === leadConfiguration(get().modelSettings) && lead &&
+          input.providerId === lead.providerId && input.modelId === lead.modelId &&
+          !input.apiKey && !input.kind && !input.baseUrl) {
+        set({ leadVerification: result.ok ? "verified" : "failed" });
+      }
+      return result;
     } catch (err) {
       return {
         ok: false,
@@ -3646,10 +3640,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         type: "model.profile.update",
         ...input,
       });
-      set({
-        modelSettings: settings,
-        modelProfiles: deriveModelProfiles(settings),
-      });
+      set((s) => applyModelSettings(s, settings));
       toast.add({ title: "已更新模型路由配置", type: "success" });
       return true;
     } catch (err) {
@@ -3674,13 +3665,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   sendMessage: () => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const spaceId = state.activeSpaceId;
     const draft = state.draftsBySpace[spaceId] ?? "";
     const quote = state.quoteBySpace[spaceId] ?? null;
     const composerAttachments = state.attachmentsBySpace[spaceId] ?? [];
     const trimmedDraft = draft.trim();
-    if (composerAttachments.some((a) => a.status === "uploading")) {
-      toast.add({ title: "附件正在上传，请稍候再发送", type: "warning" });
+    if (composerAttachments.some((a) => a.status !== "ready" || !a.attachmentId)) {
+      toast.add({ title: "请先完成附件上传，或移除失败的附件", type: "warning" });
       return;
     }
     const readyAttachments = composerAttachments.filter(
@@ -3699,7 +3691,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (state.coreStatus === "connected") {
       if (state.modelSettings && !selectLeadProvider(state)?.hasSecret) return;
-      const topicId = state.activeTopic === "all" ? null : state.activeTopic;
+      const topicId = composerTopicId(state);
+      if (topicId && !currentSpace.topics.some((topic) => topic.id === topicId)) return;
       const attachmentIds = readyAttachments.map((a) => a.attachmentId!);
       const sentLocalIds = new Set(readyAttachments.map((a) => a.localId));
       set((s) => ({ sendingBySpace: { ...s.sendingBySpace, [spaceId]: true } }));
@@ -3756,10 +3749,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     if (window.lila) return;
 
-    const topic =
-      state.activeTopic === "all"
-        ? currentSpace.topics[1]?.id ?? "all"
-        : state.activeTopic;
+    const topic = composerTopicId(state) ?? "all";
 
     const standaloneAttachments: MessageAttachment[] = readyAttachments.map((a) => ({
       id: a.attachmentId!,
@@ -3854,6 +3844,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   updateMessageTopic: (messageId, topicId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -3896,6 +3887,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           return {
             ...p,
             draft,
+            edited: true,
             ...(primaryKey
               ? { fieldEdits: { ...p.fieldEdits, [primaryKey]: draft } }
               : {}),
@@ -3913,6 +3905,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             ? {
                 ...p,
                 prTitle,
+                edited: true,
                 fieldEdits: { ...p.fieldEdits, title: prTitle },
               }
             : p,
@@ -3928,6 +3921,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           if (p.id !== pid) return p;
           return {
             ...p,
+            edited: true,
             fieldEdits: { ...p.fieldEdits, [fieldKey]: value },
             ...(fieldKey === "title" ? { prTitle: value } : {}),
             ...(fieldKey === "body" || fieldKey === "text" || fieldKey === "notes"
@@ -3940,6 +3934,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   resolvePending: (pid, decision, extra) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.resolvingPendingIds[pid]) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const pending = space?.pendingItems.find((p) => p.id === pid);
@@ -3964,9 +3959,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           response: responsePayload,
         })
         .then((res) => {
-          const updatedItem = res?.item
-            ? mapCorePendingToUiPending(res.item)
-            : pending;
+          if (!res.item || res.item.id !== pid) throw new Error("未收到操作回执");
+          get().handleCoreEvent({
+            kind: "event", type: "pending.updated", spaceId: state.activeSpaceId, item: res.item,
+          });
+          const updatedItem = mapCorePendingToUiPending(res.item);
+          if (updatedItem.executionStatus === "failed") {
+            toast.add({ title: updatedItem.executionError || "操作执行失败", type: "error" });
+            return;
+          }
+          if (decision === "approved" && updatedItem.executionStatus !== "succeeded") {
+            toast.add({ title: "已提交确认，等待执行结果", type: "info" });
+            return;
+          }
           toast.add({
             title:
               decision === "answered"
@@ -3977,7 +3982,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             type: decision === "rejected" ? "info" : "success",
           });
         })
-        .catch((err) => {
+        .catch(async (err) => {
+          if (isDesktopOffline(get()) || /timeout|超时|断开|disconnect|未收到操作回执/i.test(String(err))) {
+            toast.add({ title: "结果尚未确认，请先核对执行记录，避免重复提交", type: "warning" });
+            if (!isDesktopOffline(get())) await get().openSpaceFromCore(state.activeSpaceId);
+            return;
+          }
           toast.add({
             title:
               decision === "approved"
@@ -4090,7 +4100,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const trimmed = text.trim();
     if (!trimmed) return;
     const state = get();
-    if (state.coreStatus === "connected" && state.activeTaskId) {
+    if (blockOfflineWrite(state)) return;
+    if (state.coreStatus === "connected") {
+      if (!state.activeTaskId) return;
       void coreClient
         .request({
           type: "task.steer",
@@ -4116,6 +4128,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   toggleScope: (scopeId, options) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const target = space?.scopes.find((sc) => sc.id === scopeId);
     if (!target) return;
@@ -4164,6 +4177,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   toggleSchedule: (schedId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const target = space?.schedules.find((sc) => sc.id === schedId);
     if (!target) return;
@@ -4207,6 +4221,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const trimmed = name.trim();
     if (!trimmed) return;
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4237,6 +4252,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   updateSpaceDescription: (description) => {
     const trimmed = description.trim();
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4266,6 +4282,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   archiveSpace: async (spaceId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return false;
     if (state.spaces.length <= 1) {
       toast.add({ title: "至少需要保留一个活跃空间", type: "error" });
       return false;
@@ -4303,6 +4320,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   updateSpaceScope: async (scopeId, patch) => {
     const state = get();
+    if (blockOfflineWrite(state)) return false;
     if (state.coreStatus === "connected") {
       try {
         await coreClient.request({
@@ -4347,6 +4365,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const trimmed = name.trim();
     if (!trimmed) return;
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4376,6 +4395,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   archiveTopic: (topicId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4406,6 +4426,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   addBot: (tpl) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const sp = state.spaces.find((s) => s.id === state.activeSpaceId);
     if (state.coreStatus === "connected") {
       const roleKey =
@@ -4477,6 +4498,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   removeBot: (botId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4506,6 +4528,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   createSpace: (templateName, templateId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request<{ space: CoreSpace }>({
@@ -4594,30 +4617,39 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   cancelDraftMemory: () => set({ draftMemory: null }),
 
-  upsertMemory: async (input) => {
+  upsertMemory: async (input, options) => {
     const state = get();
+    if (blockOfflineWrite(state)) return null;
+    if (input.content.length > MEMORY_LIMITS.content || input.title.length > MEMORY_LIMITS.title) {
+      toast.add({ title: "记忆正文最多 4,000 字，标题最多 120 字", type: "warning" });
+      return null;
+    }
     if (state.coreStatus === "connected") {
       try {
-        await coreClient.request({
+        const { memory } = await coreClient.request<{ memory: CoreSpaceMemory }>({
           type: "memory.upsert",
           spaceId: state.activeSpaceId,
           ...input,
         });
-        set({ editingMemoryId: null, draftMemory: null });
-        toast.add({ title: "空间记忆已保存", type: "success" });
+        if (!memory?.id) throw new Error("未收到保存回执");
+        if (!options?.quick && get().activeSpaceId === state.activeSpaceId && get().editingMemoryId === state.editingMemoryId &&
+            get().draftMemory === state.draftMemory) {
+          set({ editingMemoryId: null, draftMemory: null });
+        }
+        if (!options?.quick) toast.add({ title: "空间记忆已保存", type: "success" });
+        return memory.id;
       } catch (err) {
         toast.add({
           title: `保存记忆失败：${err instanceof Error ? err.message : String(err)}`,
           type: "error",
         });
       }
-      return;
+      return null;
     }
 
     const id = input.id ?? `mem-${Date.now()}`;
     set((s) => ({
-      editingMemoryId: null,
-      draftMemory: null,
+      ...(!options?.quick ? { editingMemoryId: null, draftMemory: null } : {}),
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => {
         const next: SpaceMemory = {
           id,
@@ -4639,19 +4671,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         };
       }),
     }));
-    toast.add({ title: "空间记忆已保存", type: "success" });
+    if (!options?.quick) toast.add({ title: "空间记忆已保存", type: "success" });
+    return id;
   },
 
   saveMemory: (memId, content) => {
     const trimmed = content.trim();
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (!trimmed) {
       set({ editingMemoryId: null });
       return;
     }
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const existing = space?.memories.find((m) => m.id === memId);
-    if (state.coreStatus === "connected" && existing) {
+    if (state.coreStatus === "connected") {
+      if (!existing) return;
       void get().upsertMemory({
         id: memId,
         topicId: existing.topic === "all" ? null : existing.topic,
@@ -4676,6 +4711,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   togglePinMemory: (memId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const existing = space?.memories.find((m) => m.id === memId);
     if (!existing) return;
@@ -4711,6 +4747,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   deleteMemory: (memId) => {
     const state = get();
+    if (blockOfflineWrite(state)) return;
     if (state.coreStatus === "connected") {
       void coreClient
         .request({
@@ -4749,6 +4786,36 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     });
   },
 }));
+
+export function composerTopicId(state: WorkspaceStore): string | null {
+  const topic = state.draftTopics[state.activeSpaceId] ?? state.activeTopic;
+  return topic === "all" ? null : topic;
+}
+
+// Follow the draft across navigation, independently of the visible filter.
+useWorkspaceStore.subscribe((state, previous) => {
+  if (state.queuedMessagesBySpace !== previous.queuedMessagesBySpace && !writeQueue(state.queuedMessagesBySpace)) {
+    toast.add({ title: "待发消息暂时只能保留到本次窗口关闭", type: "warning" });
+  }
+  if (state.rightClosedUserOverride && (state.rightClosed !== previous.rightClosed || !previous.rightClosedUserOverride))
+    savePreference("right-closed", state.rightClosed);
+  if (state.draftTopics !== previous.draftTopics) savePreference("draft-topics", state.draftTopics);
+  if (state.draftsBySpace === previous.draftsBySpace && state.quoteBySpace === previous.quoteBySpace &&
+      state.attachmentsBySpace === previous.attachmentsBySpace) return;
+  const topics = { ...state.draftTopics };
+  let changed = false;
+  for (const id of new Set([...Object.keys(topics), state.activeSpaceId])) {
+    const hasContent = Boolean(state.draftsBySpace[id] || state.quoteBySpace[id] || state.attachmentsBySpace[id]?.length);
+    if (hasContent && topics[id] === undefined && id === state.activeSpaceId) {
+      topics[id] = state.activeTopic;
+      changed = true;
+    } else if (!hasContent && topics[id] !== undefined) {
+      delete topics[id];
+      changed = true;
+    }
+  }
+  if (changed) useWorkspaceStore.setState({ draftTopics: topics });
+});
 
 export function useActiveSpace(): WorkspaceSpace {
   return useWorkspaceStore(

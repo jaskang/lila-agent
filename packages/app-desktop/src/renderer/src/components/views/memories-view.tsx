@@ -1,4 +1,4 @@
-import type { MemoryCategory } from "@lila/protocol";
+import { MEMORY_LIMITS, type MemoryCategory } from "@lila/protocol";
 import {
   ArchiveIcon,
   CheckIcon,
@@ -11,7 +11,9 @@ import {
   SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { loadPreference, savePreference } from "@/store/outbox";
+import { isDesktopOffline } from "@/store/workspace-store";
+import { useMemo, useRef, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -60,11 +62,11 @@ function inferQuickMemoryMeta(text: string): {
 } {
   const cleaned = text.trim().replace(/\s+/g, " ");
   let category: MemoryCategory = "rule";
-  if (/(联系人|邮箱|微信|电话|负责|对接|客户|老板|总|经理)/.test(cleaned)) {
+  if (/(联系人|邮箱|微信|电话|对接人|老板|经理)/.test(cleaned)) {
     category = "contact";
   } else if (/(决定|拍板|确认|定在|上线|截止|底线)/.test(cleaned)) {
     category = "decision";
-  } else if (/(喜欢|偏好|习惯|语气|简洁|不要用|风格)/.test(cleaned)) {
+  } else if (/(喜欢|偏好|习惯|语气|简洁|不要用|风格|默认用|先给结论)/.test(cleaned)) {
     category = "preference";
   } else if (/(每次|一律|必须|先给我|发前|规则|禁止|每周|每天)/.test(cleaned)) {
     category = "rule";
@@ -102,7 +104,7 @@ function MemoryEditorCard({
     category: MemoryCategory;
     topicId: string | null;
     pinned: boolean;
-  }) => Promise<void>;
+  }) => Promise<string | null>;
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(mem.title);
@@ -112,10 +114,12 @@ function MemoryEditorCard({
   );
   const [topicId, setTopicId] = useState<string>(mem.topic || "all");
   const [saving, setSaving] = useState(false);
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const tooLong = content.trim().length > MEMORY_LIMITS.content || title.trim().length > MEMORY_LIMITS.title;
 
   const commit = async () => {
     const trimmedContent = content.trim();
-    if (!trimmedContent) return;
+    if (!trimmedContent || tooLong || saving || offline) return;
     const finalTitle =
       title.trim() || inferQuickMemoryMeta(trimmedContent).title;
     setSaving(true);
@@ -131,7 +135,7 @@ function MemoryEditorCard({
   };
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4 ring-1 ring-border">
+    <fieldset disabled={saving} className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-surface p-4 ring-1 ring-border">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           autoFocus
@@ -179,6 +183,7 @@ function MemoryEditorCard({
         className="rounded-lg bg-background text-sm leading-relaxed"
       />
 
+      {tooLong && <p role="alert" className="text-xs text-destructive-foreground">标题最多 120 字，正文最多 4,000 字。请精简后保存。</p>}
       <div className="flex items-center justify-end gap-2">
         <Button
           size="sm"
@@ -190,14 +195,14 @@ function MemoryEditorCard({
         </Button>
         <Button
           size="sm"
-          disabled={saving || !content.trim()}
+          disabled={saving || offline || tooLong || !content.trim()}
           className="h-7 rounded-lg px-3 text-xs"
           onClick={() => void commit()}
         >
           {saving ? "保存中…" : isNew ? "创建" : "保存"}
         </Button>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -215,7 +220,15 @@ export function MemoriesView() {
   const deleteMemory = useWorkspaceStore((s) => s.deleteMemory);
   const openSourceMessage = useWorkspaceStore((s) => s.openSourceMessage);
 
-  const [quickInput, setQuickInput] = useState("");
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const draftKey = "memory-draft:" + space.id;
+  const [quickInput, setQuickInput] = useState(() => loadPreference<string>(draftKey, ""));
+  const quickRef = useRef<HTMLInputElement>(null);
+  const [quickError, setQuickError] = useState("");
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const excess = quickInput.trim().length - MEMORY_LIMITS.content;
+  const [recentId, setRecentId] = useState<string | null>(null);
+  const recent = recentId ? space.memories.find((m) => m.id === recentId) : null;
   const [quickSaving, setQuickSaving] = useState(false);
   const [topicFilter, setTopicFilter] = useState<string>("all");
   const [onlyAiReview, setOnlyAiReview] = useState(false);
@@ -265,18 +278,30 @@ export function MemoriesView() {
 
   const submitQuickMemory = async () => {
     const trimmed = quickInput.trim();
-    if (!trimmed || quickSaving) return;
+    if (!trimmed || quickSaving || excess > 0 || offline) {
+      quickRef.current?.focus();
+      return;
+    }
     const { title, category } = inferQuickMemoryMeta(trimmed);
     setQuickSaving(true);
-    await upsertMemory({
+    const savedId = await upsertMemory({
       title,
       content: trimmed,
       category,
       topicId: topicFilter === "all" ? null : topicFilter,
       pinned: false,
-    });
+    }, { quick: true });
     setQuickSaving(false);
-    setQuickInput("");
+    if (savedId && loadPreference(draftKey, "") === quickInput) savePreference(draftKey, "");
+    if (quickRef.current?.value !== quickInput) return;
+    if (savedId) {
+      setRecentId(savedId);
+      setQuickInput("");
+      setQuickError("");
+    } else {
+      setQuickError("未保存，请检查连接后重试。");
+      quickRef.current.focus();
+    }
   };
 
   const confirmAiMemory = async (mem: SpaceMemory) => {
@@ -473,21 +498,63 @@ export function MemoriesView() {
             className="flex items-center gap-2 rounded-xl bg-surface p-2 ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/50"
           >
             <Input
+              ref={quickRef}
               value={quickInput}
-              onChange={(e) => setQuickInput(e.target.value)}
+              aria-invalid={excess > 0}
+              aria-describedby={excess > 0 || quickError || (offline && quickInput) ? "quick-memory-status" : undefined}
+              onChange={(e) => {
+                setRecentId(null);
+                setQuickInput(e.target.value);
+                setQuickError(savePreference(draftKey, e.target.value) ? "" : "草稿无法写入本机，请勿关闭页面。");
+              }}
               placeholder="记一条规则、偏好或联系人，Enter 保存…"
               className="h-8 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
             />
             <Button
               type="submit"
               size="sm"
-              disabled={!quickInput.trim() || quickSaving}
+              disabled={!quickInput.trim() || quickSaving || offline || excess > 0}
               className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
             >
               <CornerDownLeftIcon className="size-3.5" />
               <span>{quickSaving ? "保存中…" : "记住"}</span>
             </Button>
           </form>
+
+          {(quickError || excess > 0 || (offline && quickInput)) && (
+            <p id="quick-memory-status" role="status" className="-mt-3 px-2 text-xs text-muted-foreground">
+              {excess > 0 ? '超出 ' + excess + ' 字，请精简后重试。' : quickError || "已保留草稿，重新连接后可保存。"}
+            </p>
+          )}
+
+          {recent && !quickInput && (
+            <div className="-mt-3 flex flex-wrap items-center gap-2 px-2 text-xs text-muted-foreground" role="status">
+              <span>已记为</span>
+              <NativeSelect
+                size="sm"
+                aria-label="调整刚保存的记忆分类"
+                value={recent.category}
+                disabled={offline || quickSaving}
+                onChange={async (e) => {
+                  setQuickSaving(true);
+                  await upsertMemory({
+                    id: recent.id, title: recent.title, content: recent.content,
+                    category: e.target.value as MemoryCategory,
+                    topicId: recent.topic === "all" ? null : recent.topic, pinned: recent.pinned,
+                  }, { quick: true });
+                  setQuickSaving(false);
+                }}
+              >
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <NativeSelectOption key={opt.value} value={opt.value}>{opt.label}</NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <span className="max-w-72 truncate">{recent.title}</span>
+              <Button size="xs" variant="ghost" disabled={offline || quickSaving} onClick={() => deleteMemory(recent.id)}>
+                撤销
+              </Button>
+            </div>
+          )}
 
           {/* Lightweight confirmation banner for AI-extracted memories */}
           {aiMemories.length > 0 && (
@@ -516,7 +583,7 @@ export function MemoriesView() {
               <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={memorySearch}
-                onChange={(e) => setMemorySearch(e.target.value)}
+                onChange={(e) => { setLimits({}); setMemorySearch(e.target.value); }}
                 placeholder="搜索记忆标题、分类或正文…"
                 className="h-9 rounded-lg bg-surface pl-8 text-sm"
               />
@@ -568,7 +635,7 @@ export function MemoriesView() {
           <div className="flex flex-col gap-5">
             {grouped.length === 0 && !draftMemory ? (
               <div className="rounded-xl bg-surface/60 py-10 text-center text-sm text-muted-foreground">
-                暂无记忆，在上方输入一句话即可添加。
+                {query || onlyAiReview || topicFilter !== "all" ? "没有符合条件的记忆，试试更换关键词或筛选条件。" : "暂无记忆，在上方输入一句话即可添加。"}
               </div>
             ) : (
               grouped.map((sec) => (
@@ -580,7 +647,12 @@ export function MemoriesView() {
                     </span>
                   </div>
                   <div className="flex flex-col gap-2">
-                    {sec.items.map(renderMemoryCard)}
+                    {sec.items.filter((mem, index) => index < (limits[sec.key] ?? 40) || mem.id === editingMemoryId).map(renderMemoryCard)}
+                    {sec.items.length > (limits[sec.key] ?? 40) && (
+                      <Button size="sm" variant="ghost" onClick={() =>
+                        setLimits((prev) => ({ ...prev, [sec.key]: (prev[sec.key] ?? 40) + 40 }))
+                      }>显示更多{sec.label}</Button>
+                    )}
                   </div>
                 </section>
               ))

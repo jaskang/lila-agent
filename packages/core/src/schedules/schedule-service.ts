@@ -127,7 +127,7 @@ export class ScheduleService {
   async runDigestNow(
     spaceId: string,
     scheduleId?: string,
-  ): Promise<{ message: SpaceMessage; eventCount: number }> {
+  ): Promise<{ message: SpaceMessage; eventCount: number; errors: string[] }> {
     const space = this.spaces.get(spaceId);
     if (!space) {
       throw new Error(`空间不存在：${spaceId}`);
@@ -137,13 +137,17 @@ export class ScheduleService {
     const tag = schedule?.name ?? "即时汇总";
 
     // Pull latest external updates before digesting
-    await this.pluginHost.syncSpace(spaceId).catch(() => undefined);
+    const { checkedAccounts, errors } = await this.pluginHost.syncSpace(spaceId);
 
     const undigested = this.plugins.listEvents(spaceId, {
       onlyUndigested: true,
       limit: 100,
     });
 
+    if (!checkedAccounts && !undigested.length) {
+      throw new Error(errors.length ? "同步失败，" + errors.join("、") : "请先在空间连接中启用外部动态来源");
+    }
+    if (!checkedAccounts && !errors.length) errors.push("仅汇总之前采集的动态，尚未启用新的来源");
     const topics = this.spaces.listTopics(spaceId);
     const topicNameById = new Map(topics.map((t) => [t.id, t.name]));
 
@@ -185,9 +189,9 @@ export class ScheduleService {
     );
     const sections = Array.from(sectionMap.values());
 
-    const summaryText =
+    const summary =
       undigested.length === 0
-        ? `「${tag}」当前空间暂无新增外部动态，一切平稳。`
+        ? `「${tag}」已检查的 ${checkedAccounts} 个账号暂无新动态。`
         : await this.buildDigestText(
             space.name,
             tag,
@@ -196,6 +200,9 @@ export class ScheduleService {
             sections,
           );
 
+    const summaryText = errors.length
+      ? "部分来源未同步（" + errors.map((error) => error.split(": ")[0]).join("、") + "）。\n\n" + summary
+      : summary;
     const nonUrgentCount = undigested.filter((ev) => !ev.isUrgent).length;
     const leadBot = this.spaces.ensureLeadBot(spaceId);
     const message = this.spaces.appendMessage({
@@ -244,7 +251,7 @@ export class ScheduleService {
       message,
     });
 
-    return { message, eventCount: undigested.length };
+    return { message, eventCount: undigested.length, errors };
   }
 
   private registerJob(schedule: SpaceScheduleRecord): void {

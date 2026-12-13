@@ -144,6 +144,9 @@ describe("M3 PluginHost, EventRouter, action approval gate, and ScheduleService 
       color: "#f59e0b",
     });
 
+    await expect(scheduleService.runDigestNow(space.id)).rejects.toThrow(/启用外部动态来源/);
+    expect(events.some((ev) => ev.type === "message.created")).toBe(false);
+
     // 1. Auth account & bind scope with urgent author/keyword rules
     const { account } = await pluginHost.startAuth({
       connectorId: "email",
@@ -164,6 +167,7 @@ describe("M3 PluginHost, EventRouter, action approval gate, and ScheduleService 
 
     // 2. Poll twice: first ingests 2 events (1 urgent alert); second is 100% deduplicated
     const firstSync = await pluginHost.syncSpace(space.id);
+    expect(firstSync.checkedAccounts).toBe(1);
     expect(firstSync.ingestedCount).toBe(2);
     expect(firstSync.urgentCount).toBe(1);
 
@@ -196,6 +200,10 @@ describe("M3 PluginHost, EventRouter, action approval gate, and ScheduleService 
     expect(sentPayloads).toEqual([
       { to: "chen@acme.com", body: "陈总好，今天 15:30 前完成修复上线。" },
     ]);
+
+    expect(spaces.listRecentPendingItems(space.id)[0]?.preview.fields).toContainEqual(
+      expect.objectContaining({ fieldKey: "body", value: sentPayloads[0]!.body }),
+    );
 
     // Duplicate approve MUST be rejected and NEVER resend
     await expect(

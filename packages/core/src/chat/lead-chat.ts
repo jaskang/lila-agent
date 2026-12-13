@@ -19,7 +19,7 @@ import {
 import { z } from "zod";
 import type { ContextEngine } from "../context/context-engine.js";
 import {
-  MissingModelSecretError,
+  describeModelError,
   type ModelGateway,
 } from "../model/gateway.js";
 import type { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
@@ -75,10 +75,9 @@ async function* defaultStreamRunner(params: LeadStreamParams): AsyncIterable<str
       : {}),
   });
 
-  for await (const chunk of result.textStream) {
-    if (chunk) {
-      yield chunk;
-    }
+  for await (const part of result.fullStream) {
+    if (part.type === "error") throw part.error;
+    if (part.type === "text-delta" && part.text) yield part.text;
   }
 }
 
@@ -796,6 +795,7 @@ export class LeadChatService {
             break;
           }
           text += delta;
+          accumulated = text;
           this.emitEvent({
             kind: "event",
             type: "message.delta",
@@ -865,6 +865,9 @@ export class LeadChatService {
       }
 
       const wasAborted = abortController.signal.aborted;
+      if (!wasAborted && !accumulated.trim() && !createdPendingItems.length && !toolCalls.length) {
+        throw new Error("模型没有返回正文，请重试或切换模型。");
+      }
       const finalText =
         accumulated.trim().length > 0
           ? accumulated
@@ -872,7 +875,7 @@ export class LeadChatService {
             ? "（已停止生成）"
             : createdPendingItems.length > 0
               ? "已生成预览确认卡片，请核对后点击下方卡片中的确认按钮。"
-              : "（模型返回了空内容）";
+              : "本轮工具调用已结束，模型未返回正文。";
       const savedMemory = savedMemories.at(-1) ?? null;
       const dispatched = dispatchedTasks.at(-1) ?? null;
       const completed = this.spaces.updateMessageContent(
@@ -960,11 +963,11 @@ export class LeadChatService {
         /(image|vision|multimodal|file|media_type|content.*part|unsupported.*type|invalid.*content)/i.test(
           rawErrorMessage,
         );
-      const errorMessage = looksLikeMultimodalUnsupported
-        ? `当前模型（${resolvedMeta?.binding.modelId ?? "主对话模型"}）可能不支持解析图片或 PDF 附件。请在「应用设置 → 模型与路由」切换到支持多模态的模型（如 GPT-4o、Claude 或 Gemini）后重试。\n\n原始错误：${rawErrorMessage}`
-        : rawErrorMessage;
-      const errorCode =
-        err instanceof MissingModelSecretError ? err.code : "MODEL_EXECUTION_ERROR";
+      const failure = describeModelError(err);
+      const errorMessage = looksLikeMultimodalUnsupported && failure.code === "MODEL_EXECUTION_ERROR"
+        ? "当前模型可能不支持图片或 PDF，请在模型设置中切换到支持附件的模型后重试。"
+        : failure.message;
+      const errorCode = failure.code;
       const persistedContent =
         accumulated.trim().length > 0 ? accumulated : errorMessage;
 

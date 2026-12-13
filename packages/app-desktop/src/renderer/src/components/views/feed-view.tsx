@@ -9,6 +9,7 @@ import { extractWhatsAppContactNames } from "@/lib/contact-display";
 import { formatRelativeTime } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import {
+  isDesktopOffline,
   type ChannelIcon,
   type SpaceEvent,
   useActiveSpace,
@@ -49,6 +50,7 @@ const CHANNEL_META: Array<{
 export function FeedView() {
   const space = useActiveSpace();
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const offline = useWorkspaceStore(isDesktopOffline);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const feedFilter = useWorkspaceStore((s) => s.feedFilter);
   const setFeedFilter = useWorkspaceStore((s) => s.setFeedFilter);
@@ -70,6 +72,9 @@ export function FeedView() {
     (b) => !(b.isLead ?? b.id.startsWith("lead")),
   );
 
+  const hasSources = space.scopes.some((sc) =>
+    sc.enabled && ["mail", "github", "asana", "whatsapp"].includes(sc.icon),
+  );
   const [syncing, setSyncing] = useState(false);
   const [digesting, setDigesting] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -215,11 +220,11 @@ export function FeedView() {
               {lastSyncedLabel}同步
             </span>
           )}
-          {coreStatus === "connected" && (
+          {hasSources && coreStatus === "connected" && (
             <Button
               variant="outline"
               size="sm"
-              disabled={syncing}
+              disabled={syncing || digesting || offline}
               className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
               onClick={() => void handleSync()}
             >
@@ -228,33 +233,40 @@ export function FeedView() {
               ) : (
                 <RefreshCwIcon className="size-3.5" />
               )}
-              <span>同步</span>
+              <span>{syncing ? "同步中" : "立即同步"}</span>
             </Button>
           )}
-          <Button
-            size="sm"
-            disabled={digesting}
-            className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
-            onClick={() => void handleDigest()}
-          >
-            {digesting ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <SparklesIcon className="size-3.5" />
-            )}
-            <span>生成简报</span>
-          </Button>
+          {(hasSources || space.events.some((ev) => !ev.digested)) && (
+            <Button
+              size="sm"
+              disabled={digesting || syncing || offline}
+              className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+              onClick={() => void handleDigest()}
+            >
+              {digesting ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <SparklesIcon className="size-3.5" />
+              )}
+              <span>生成简报</span>
+            </Button>
+          )}
         </div>
       </div>
 
+      {!!space.syncErrors?.length && (
+        <div role="status" className="mx-5 mt-3 rounded-lg bg-warning/10 p-3 text-xs wrap-anywhere text-warning-foreground">
+          部分来源未同步。{space.syncErrors.join("、")}
+        </div>
+      )}
       {/* Main Content Area: Channel-Native Views */}
       {!activeTab || space.events.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="text-sm font-medium text-foreground">
-            暂无已采集的外部动态
+            {hasSources ? "暂无已采集的外部动态" : "还没有连接外部动态来源"}
           </p>
           <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-            接入 WhatsApp、GitHub、Asana 或邮箱后，外部消息会静默汇总在这里，不再打断你的工作流。
+            {hasSources ? "可以立即同步，或等待下一次自动采集。" : "连接 WhatsApp、GitHub、Asana 或邮箱后，新动态会汇总在这里。"}
           </p>
           <Button
             type="button"
@@ -264,7 +276,7 @@ export function FeedView() {
             onClick={() => setView("scopes")}
           >
             <PlugIcon className="size-3.5" />
-            <span>前往连接工具</span>
+            <span>{hasSources ? "管理空间连接" : "连接第一个来源"}</span>
           </Button>
         </div>
       ) : activeTab === "whatsapp" ? (

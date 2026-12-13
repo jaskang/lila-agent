@@ -19,7 +19,9 @@ pnpm dev
 LILA_CORE_PORT=47892 LILA_DATA_DIR=.lila-dev/second pnpm dev
 ```
 
-首次启动后，输入栏会引导你设置对话模型。在「应用设置 → 模型与路由」中填写服务商的 API Key，并测试连接。外部账号在应用设置中连接，再到各空间的数据源页面勾选所需范围。
+首次启动后，在欢迎页选择服务商。使用兼容网关时先确认接口地址和模型，再填写 API Key 并验证。切换服务商或地址需要重新填写密钥。若跳过验证，之后可到「应用设置 → 模型设置」测试连接。外部账号在「应用设置 → 连接账号」中管理，再到「空间连接」勾选当前空间需要的范围。
+
+用浏览器打开终端打印的 Vite 地址可查看演示数据。演示中的保存和审批不会写入 Core。验证真实连接、附件和断线恢复时请使用 Electron 窗口。可运行 \`pnpm exec vitest run packages/app-desktop/src/renderer/src/store\` 检查桌面端状态与审批逻辑。
 
 渲染层支持热更新；`pnpm dev` 同时会监听 `protocol`、`plugins` 与 `core` 的源码变更，自动按依赖顺序增量编译并重启开发 Core。
 

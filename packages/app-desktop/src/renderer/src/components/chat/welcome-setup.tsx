@@ -152,7 +152,7 @@ export function WelcomeSetup() {
             第一步：接入一个 AI 模型即可开始对话
           </span>
           <span className="text-xs text-muted-foreground">
-            密钥仅保存在本机钥匙串
+            密钥加密保存在本机
           </span>
         </div>
 
@@ -163,8 +163,11 @@ export function WelcomeSetup() {
             return (
               <button
                 key={p.kind}
+                disabled={submitting}
+                aria-pressed={active}
                 type="button"
                 onClick={() => {
+                  if (p.kind !== selectedKind) setApiKey("");
                   setSelectedKind(p.kind);
                   setError(null);
                 }}
@@ -185,6 +188,44 @@ export function WelcomeSetup() {
         </div>
 
         <div className="flex flex-col gap-3">
+          {isCustomGateway && (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="welcome-base-url" className="text-xs">
+                  接口地址（修改后需重填密钥）
+                </Label>
+                <Input
+                  id="welcome-base-url"
+                  value={baseUrl}
+                  disabled={submitting}
+                  onChange={(e) => {
+                    setBaseUrl(e.target.value);
+                    setApiKey("");
+                    setError(null);
+                  }}
+                  placeholder="https://api.siliconflow.cn/v1"
+                  className="h-8 font-mono text-xs"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="welcome-model-id" className="text-xs">
+                  模型名称（Model ID）
+                </Label>
+                <ModelIdCombobox
+                  id="welcome-model-id"
+                  value={modelId}
+                  kind="openai_compatible"
+                  baseUrl={baseUrl}
+                  apiKey={apiKey}
+                  disabled={submitting}
+                  onChange={(id) => { setModelId(id); setError(null); }}
+                  placeholder="选择或输入模型 ID"
+                  className="w-full"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <Label htmlFor="welcome-api-key" className="text-xs">
@@ -202,6 +243,8 @@ export function WelcomeSetup() {
               )}
             </div>
             <PasswordInput
+              key={selectedKind + baseUrl}
+              disabled={submitting}
               id="welcome-api-key"
               autoFocus
               autoComplete="off"
@@ -214,38 +257,6 @@ export function WelcomeSetup() {
               className="h-9 font-mono text-xs"
             />
           </div>
-
-          {isCustomGateway && (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="welcome-base-url" className="text-xs">
-                  接口地址（Base URL）
-                </Label>
-                <Input
-                  id="welcome-base-url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://api.siliconflow.cn/v1"
-                  className="h-8 font-mono text-xs"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="welcome-model-id" className="text-xs">
-                  模型名称（Model ID）
-                </Label>
-                <ModelIdCombobox
-                  id="welcome-model-id"
-                  value={modelId}
-                  kind="openai_compatible"
-                  baseUrl={baseUrl}
-                  apiKey={apiKey}
-                  onChange={setModelId}
-                  placeholder="选择或输入模型 ID"
-                  className="w-full"
-                />
-              </div>
-            </div>
-          )}
 
           {error && (
             <div className="flex flex-col gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
@@ -269,8 +280,8 @@ export function WelcomeSetup() {
           )}
         </div>
 
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          历史记录与密钥保存在本机；发起对话时，所需上下文会发送给你选择的模型服务商（当前：{preset.name}）。
+        <p className="wrap-anywhere text-xs leading-relaxed text-muted-foreground">
+          历史记录与密钥保存在本机。发起对话时，所需上下文会发送给你选择的模型服务商（{isCustomGateway ? baseUrl : preset.name}）。
         </p>
 
         <div className="flex items-center justify-between gap-2 pt-0.5">

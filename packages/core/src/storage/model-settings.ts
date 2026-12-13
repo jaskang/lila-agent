@@ -11,6 +11,7 @@ import type {
 import {
   type ModelGateway,
   resolveEnvApiKeyForKind,
+  sameModelTarget,
 } from "../model/gateway.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 
@@ -167,16 +168,24 @@ export class ModelSettingsRepository {
     const existing = this.getProvider(id);
     const now = new Date().toISOString();
     const normalizedBaseUrl = input.baseUrl?.trim() ? input.baseUrl.trim() : null;
-    const secretRef = existing?.secretRef ?? `model:provider:${id}`;
+    const changingTarget = existing && !sameModelTarget(existing, input.kind, input.baseUrl);
+    if (changingTarget && !input.apiKey?.trim() && (await secrets.inspect(existing.secretRef)).exists) {
+      throw new Error("更换服务商或服务地址后，请重新填写 API Key");
+    }
+    // An in-flight request may still hold the old config. Never reuse its secret reference for a new host.
+    const secretRef = changingTarget || !existing
+      ? "model:provider:" + randomUUID()
+      : existing.secretRef;
+    if (input.apiKey?.trim()) await secrets.set(secretRef, input.apiKey.trim());
 
     if (existing) {
       this.db
         .prepare(
           `UPDATE model_providers
-           SET kind = ?, name = ?, base_url = ?, updated_at = ?
+           SET kind = ?, name = ?, base_url = ?, secret_ref = ?, updated_at = ?
            WHERE id = ?`,
         )
-        .run(input.kind, input.name.trim(), normalizedBaseUrl, now, id);
+        .run(input.kind, input.name.trim(), normalizedBaseUrl, secretRef, now, id);
     } else {
       this.db
         .prepare(
@@ -186,14 +195,8 @@ export class ModelSettingsRepository {
         .run(id, input.kind, input.name.trim(), normalizedBaseUrl, secretRef, now, now);
     }
 
-    if (input.apiKey !== undefined) {
-      const trimmedKey = input.apiKey.trim();
-      if (trimmedKey.length > 0) {
-        await secrets.set(secretRef, trimmedKey);
-      }
-    }
-
     this.syncGateway(gateway);
+    if (changingTarget) await secrets.delete(existing.secretRef);
     const provider = this.getProvider(id)!;
     const settings = await this.getSnapshot(secrets);
     return { provider, settings };
@@ -294,7 +297,7 @@ export class ModelSettingsRepository {
             secretSource: inspected.source,
           };
         }
-        const envKey = resolveEnvApiKeyForKind(provider.kind);
+        const envKey = resolveEnvApiKeyForKind(provider.kind, provider.baseUrl);
         if (envKey) {
           return {
             id: provider.id,

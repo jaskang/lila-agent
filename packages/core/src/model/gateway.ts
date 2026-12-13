@@ -23,14 +23,29 @@ export class MissingModelSecretError extends Error {
   readonly providerName: string;
 
   constructor(providerId: string, providerName: string) {
-    super(`尚未配置模型服务商「${providerName}」的 API Key，请前往「应用设置 → 模型与路由」填写。`);
+    super(`尚未配置模型服务商「${providerName}」的 API Key，请前往「应用设置 → 模型设置」填写。`);
     this.name = "MissingModelSecretError";
     this.providerId = providerId;
     this.providerName = providerName;
   }
 }
 
-export function resolveEnvApiKeyForKind(kind: ModelProviderKind): string | null {
+export function sameModelTarget(provider: ModelProviderConfig, kind: ModelProviderKind, baseUrl?: string) {
+  return provider.kind === kind && (provider.baseUrl ?? "") === (baseUrl?.trim() ?? "");
+}
+
+export function resolveEnvApiKeyForKind(kind: ModelProviderKind, baseUrl?: string): string | null {
+  // Environment keys are intended for the provider's own endpoint.
+  if (baseUrl) {
+    const allowed = {
+      deepseek: "https://api.deepseek.com",
+      openai: "https://api.openai.com",
+      anthropic: "https://api.anthropic.com",
+      google: "https://generativelanguage.googleapis.com",
+      openai_compatible: "",
+    };
+    if (!URL.canParse(baseUrl) || new URL(baseUrl).origin !== allowed[kind]) return null;
+  }
   const value =
     kind === "deepseek"
       ? process.env.DEEPSEEK_API_KEY
@@ -42,6 +57,22 @@ export function resolveEnvApiKeyForKind(kind: ModelProviderKind): string | null 
             ? process.env.GOOGLE_GENERATIVE_AI_API_KEY
             : undefined;
   return value && value.trim().length > 0 ? value.trim() : null;
+}
+
+export function describeModelError(err: unknown) {
+  if (err instanceof MissingModelSecretError) return { code: err.code, message: err.message };
+  const failure = err as { statusCode?: number; lastError?: { statusCode?: number } } | null;
+  const status = failure?.statusCode ?? failure?.lastError?.statusCode;
+  const detail = err instanceof Error ? err.message : String(err);
+  if (status === 401 || status === 403 || /unauthorized|invalid[_ ]api[_ ]key|\b401\b/i.test(detail))
+    return { code: "MODEL_AUTH", message: "密钥无效或没有访问权限，请检查 API Key 和模型权限。" };
+  if (status === 429)
+    return { code: "MODEL_RATE_LIMIT", message: "模型服务暂时限流，请稍后重试或检查可用额度。" };
+  if (/ECONN|ETIMEDOUT|ENOTFOUND|fetch failed|cannot connect|network|timed? ?out/i.test(detail))
+    return { code: "MODEL_NETWORK", message: "无法连接模型服务，请检查网络和网关地址后重试。" };
+  if (status && status >= 500)
+    return { code: "MODEL_UNAVAILABLE", message: "模型服务暂时不可用，请稍后重试。" };
+  return { code: "MODEL_EXECUTION_ERROR", message: detail };
 }
 
 export function defaultModelIdForKind(kind: ModelProviderKind): string {
@@ -326,7 +357,7 @@ export class ModelGateway {
     if (stored && stored.trim().length > 0) {
       return stored.trim();
     }
-    return resolveEnvApiKeyForKind(provider.kind);
+    return resolveEnvApiKeyForKind(provider.kind, provider.baseUrl);
   }
 
   async resolveModel(profile: ModelProfileKey): Promise<{

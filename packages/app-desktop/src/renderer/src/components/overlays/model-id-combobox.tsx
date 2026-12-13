@@ -13,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -115,7 +116,13 @@ export function ModelIdCombobox({
     (Boolean(providerId) || Boolean(trimmedApiKey)) &&
     (kind !== "openai_compatible" || Boolean(trimmedBaseUrl) || Boolean(providerId));
 
-  const cacheKey = `${providerId ?? ""}|${kind}|${trimmedBaseUrl}|${trimmedApiKey ? "hasKey" : "stored"}`;
+  // Unsaved credentials must not share model lists, even on the same host.
+  const cacheKey = useMemo(() => trimmedApiKey
+    ? crypto.randomUUID()
+    : [providerId ?? "", kind, trimmedBaseUrl, "stored"].join("|"),
+    [providerId, kind, trimmedBaseUrl, trimmedApiKey],
+  );
+  const activeRequest = useRef(0);
 
   const remoteModels = useSyncExternalStore(
     subscribeModelCache,
@@ -125,7 +132,12 @@ export function ModelIdCombobox({
 
   useEffect(() => {
     setFetchError(null);
-  }, [cacheKey]);
+    setLoading(false);
+    return () => {
+      activeRequest.current++;
+      if (trimmedApiKey) remoteModelCache.delete(cacheKey);
+    };
+  }, [cacheKey, trimmedApiKey]);
 
   const fetchModels = useCallback(
     async (force = false) => {
@@ -134,6 +146,7 @@ export function ModelIdCombobox({
         setFetchError(null);
         return;
       }
+      const request = ++activeRequest.current;
       setLoading(true);
       setFetchError(null);
       const res: ModelProviderModelsResult = await listModelProviderModels({
@@ -142,6 +155,7 @@ export function ModelIdCombobox({
         baseUrl: trimmedBaseUrl || undefined,
         apiKey: trimmedApiKey || undefined,
       });
+      if (activeRequest.current !== request) return;
       setLoading(false);
       if (res.models.length > 0) {
         setCachedModels(cacheKey, res.models);

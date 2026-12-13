@@ -366,3 +366,18 @@ export function buildPendingResolvePayload(
     payload,
   };
 }
+
+// Only carry local edits over the same, still actionable approval.
+export function mergePendingDraft(next: PendingItem, previous?: PendingItem): PendingItem {
+  if (!previous?.edited || previous.status !== "pending" || next.status !== "pending" ||
+      previous.id !== next.id || previous.target !== next.target || previous.actionName !== next.actionName) {
+    return next;
+  }
+  return {
+    ...next,
+    edited: true,
+    draft: previous.draft,
+    prTitle: previous.prTitle,
+    fieldEdits: previous.fieldEdits,
+  };
+}

@@ -243,6 +243,7 @@ export class PluginHost {
       byAccount.set(sc.accountId, list);
     }
 
+    let checkedAccounts = 0;
     let ingestedCount = 0;
     let urgentCount = 0;
     const errors: string[] = [];
@@ -250,7 +251,10 @@ export class PluginHost {
 
     for (const [accountId, scopes] of byAccount.entries()) {
       const account = this.plugins.getAccount(accountId);
-      if (!account) continue;
+      if (!account) {
+        errors.push("连接账号不可用，请检查空间连接");
+        continue;
+      }
       const connector = this.connectors.get(account.connectorId);
       if (!connector?.ingest?.poll) continue;
 
@@ -334,6 +338,7 @@ export class PluginHost {
             });
           }
         }
+        checkedAccounts++;
       } catch (err) {
         errors.push(
           `${connector.displayName} (${account.displayName}): ${err instanceof Error ? err.message : String(err)}`,
@@ -350,7 +355,7 @@ export class PluginHost {
       });
     }
 
-    return { ingestedCount, urgentCount, errors };
+    return { checkedAccounts, ingestedCount, urgentCount, errors };
   }
 
   /**

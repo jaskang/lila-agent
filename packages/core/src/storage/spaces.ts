@@ -1,3 +1,4 @@
+import { mapPendingRow, type PendingRow } from "./tasks.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, resolve as resolvePath } from "node:path";
@@ -14,10 +15,7 @@ import type {
   MessageSenderType,
   MessageSummary,
   ModelProfileKey,
-  PendingExecutionResult,
   PendingItem,
-  PendingKind,
-  PendingStatus,
   Space,
   SpaceArtifact,
   SpaceMemory,
@@ -99,20 +97,6 @@ interface TaskRow {
   error_text: string | null;
   created_at: string;
   finished_at: string | null;
-}
-
-interface PendingRow {
-  id: string;
-  space_id: string;
-  topic_id: string | null;
-  task_id: string | null;
-  bot_id: string;
-  kind: PendingKind;
-  title: string;
-  preview_json: string;
-  status: PendingStatus;
-  execution_result_json: string | null;
-  created_at: string;
 }
 
 interface MemoryRow {
@@ -361,46 +345,6 @@ function mapTaskRow(row: TaskRow): Task {
     errorText: row.error_text,
     createdAt: row.created_at,
     finishedAt: row.finished_at,
-  };
-}
-
-function parsePendingExecutionResult(
-  raw: string | null | undefined,
-): PendingExecutionResult | null {
-  const parsed = safeParseJson<Record<string, unknown> | null>(raw ?? null, null);
-  if (!parsed || typeof parsed !== "object") return null;
-  const rawStatus = parsed.status;
-  const status =
-    rawStatus === "executing" || rawStatus === "succeeded" || rawStatus === "failed"
-      ? rawStatus
-      : parsed.ok === false
-        ? "failed"
-        : parsed.ok === true
-          ? "succeeded"
-          : null;
-  if (!status) return null;
-  return {
-    status,
-    ...(typeof parsed.ok === "boolean" ? { ok: parsed.ok } : {}),
-    ...("output" in parsed ? { output: parsed.output } : {}),
-    ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
-    ...(typeof parsed.updatedAt === "string" ? { updatedAt: parsed.updatedAt } : {}),
-  };
-}
-
-function mapPendingRow(row: PendingRow): PendingItem {
-  return {
-    id: row.id,
-    spaceId: row.space_id,
-    topicId: row.topic_id,
-    taskId: row.task_id,
-    botId: row.bot_id,
-    kind: row.kind,
-    title: row.title,
-    preview: safeParseJson<Record<string, unknown>>(row.preview_json, {}),
-    status: row.status,
-    executionResult: parsePendingExecutionResult(row.execution_result_json),
-    createdAt: row.created_at,
   };
 }
 
@@ -1545,7 +1489,7 @@ export class SpaceRepository {
   listOpenPendingItems(spaceId: string, limit = 15): PendingItem[] {
     const rows = this.db
       .prepare(
-        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, created_at
+        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, user_response_json, execution_result_json, created_at
          FROM pending_items
          WHERE space_id = ? AND status = 'pending'
          ORDER BY created_at DESC
@@ -1558,7 +1502,7 @@ export class SpaceRepository {
   listRecentPendingItems(spaceId: string, limit = 50): PendingItem[] {
     const rows = this.db
       .prepare(
-        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, created_at
+        `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, user_response_json, execution_result_json, created_at
          FROM pending_items
          WHERE space_id = ?
          ORDER BY created_at DESC
@@ -1616,7 +1560,7 @@ export class SpaceRepository {
     const unresolvedPending = (
       this.db
         .prepare(
-          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, execution_result_json, created_at
+          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, user_response_json, execution_result_json, created_at
            FROM pending_items
            WHERE space_id = ? AND status = 'pending'
            ORDER BY created_at DESC`,
@@ -1627,7 +1571,7 @@ export class SpaceRepository {
     const recentResolvedPending = (
       this.db
         .prepare(
-          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, execution_result_json, created_at
+          `SELECT id, space_id, topic_id, task_id, bot_id, kind, title, preview_json, status, user_response_json, execution_result_json, created_at
            FROM pending_items
            WHERE space_id = ? AND status != 'pending'
            ORDER BY created_at DESC

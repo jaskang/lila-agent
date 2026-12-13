@@ -112,12 +112,10 @@ export const whatsappConnector: ConnectorDefinition = {
         ? ["*"]
         : scopes.map((s) => s.externalId).filter(Boolean);
       if (!accountId || !runtimeBridge || jids.length === 0) {
-        return { events: [], nextCursors: {} };
+        throw new Error("WhatsApp 尚未连接，请检查账号或会话范围");
       }
 
-      const recent = await runtimeBridge
-        .getRecentMessages(accountId, { jids, limit: 200 })
-        .catch(() => ({ events: [], anchors: {} }));
+      const recent = await runtimeBridge.getRecentMessages(accountId, { jids, limit: 200 });
 
       return {
         events: recent.events.map((ev) => ({

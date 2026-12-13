@@ -32,6 +32,8 @@ import {
 } from "../context/context-engine.js";
 import {
   buildLanguageModel,
+  sameModelTarget,
+  describeModelError,
   defaultModelIdForKind,
   fetchProviderModels,
   type ModelGateway,
@@ -136,7 +138,7 @@ async function defaultProviderTester(params: {
       ok: false,
       latencyMs: Date.now() - startedAt,
       modelId: params.modelId,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeModelError(err).message,
     };
   }
 }
@@ -1085,7 +1087,7 @@ export class CoreWsServer {
         }
 
         let apiKey = cmd.apiKey?.trim() || null;
-        if (!apiKey && storedProvider) {
+        if (!apiKey && storedProvider && sameModelTarget(storedProvider, kind, baseUrl)) {
           apiKey = await this.gateway.resolveApiKey(storedProvider);
         }
 
@@ -1157,10 +1159,15 @@ export class CoreWsServer {
         }
 
         let apiKey = cmd.apiKey?.trim() || null;
-        if (!apiKey && storedProvider) {
+        if (!apiKey && storedProvider && sameModelTarget(storedProvider, kind, baseUrl)) {
           apiKey = await this.gateway.resolveApiKey(storedProvider);
         }
 
+        if (!apiKey) {
+          this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true,
+            data: { models: [], error: "请提供当前服务地址的 API Key" } });
+          return;
+        }
         const result: ModelProviderModelsResult = await fetchProviderModels({
           kind,
           baseUrl,

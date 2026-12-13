@@ -36,7 +36,7 @@ interface TaskStepRow {
   created_at: string;
 }
 
-interface PendingRow {
+export interface PendingRow {
   id: string;
   space_id: string;
   topic_id: string | null;
@@ -45,10 +45,8 @@ interface PendingRow {
   kind: PendingKind;
   title: string;
   preview_json: string;
-  action_payload_json: string | null;
   status: PendingStatus;
   user_response_json: string | null;
-  executed_at: string | null;
   execution_result_json: string | null;
   created_at: string;
 }
@@ -123,7 +121,23 @@ export function parsePendingExecutionResult(
   };
 }
 
-function mapPendingRow(row: PendingRow): PendingItem {
+export function mapPendingRow(row: PendingRow): PendingItem {
+  const preview = safeParseJson<Record<string, unknown>>(row.preview_json, {});
+  // A reopened receipt must show the approved text, including edits made before submission.
+  if (row.status === "edited_approved" || row.status === "approved") {
+    const response = safeParseJson<Record<string, unknown>>(row.user_response_json, {});
+    if (typeof response.draft === "string") preview.draft = response.draft;
+    if (typeof response.prTitle === "string") preview.prTitle = response.prTitle;
+    const edits = response.edits as Record<string, unknown> | undefined;
+    if (Array.isArray(preview.fields)) {
+      for (const field of preview.fields) {
+        if (!field?.editable || !field.fieldKey) continue;
+        const value = edits?.[field.fieldKey] ??
+          (field.fieldKey === preview.editableFieldKey ? response.draft : undefined);
+        if (typeof value === "string") field.value = value;
+      }
+    }
+  }
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -132,7 +146,7 @@ function mapPendingRow(row: PendingRow): PendingItem {
     botId: row.bot_id,
     kind: row.kind,
     title: row.title,
-    preview: safeParseJson<Record<string, unknown>>(row.preview_json, {}),
+    preview,
     status: row.status,
     executionResult: parsePendingExecutionResult(row.execution_result_json),
     createdAt: row.created_at,

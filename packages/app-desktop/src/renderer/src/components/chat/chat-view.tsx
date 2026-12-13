@@ -103,6 +103,7 @@ export function ChatView() {
   const updateMessageTopic = useWorkspaceStore((s) => s.updateMessageTopic);
   const hasSettings = useWorkspaceStore((s) => s.modelSettings !== null);
   const leadProvider = useWorkspaceStore(selectLeadProvider);
+  const verification = useWorkspaceStore((s) => s.leadVerification);
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
@@ -221,12 +222,12 @@ export function ChatView() {
     <div className="flex h-full min-h-0 flex-col">
       {/* Main Pane Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <span className="text-base font-semibold tracking-tight text-foreground">
+        <span className="min-w-0 truncate text-base font-semibold tracking-tight text-foreground" title={space.name}>
           {space.name}
         </span>
 
         {(hasMultipleTopics || isFiltered) && (
-          <div className="flex min-w-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <Select
               value={activeTopic}
               onValueChange={(topic) => { if (topic) setActiveTopic(topic); }}
@@ -377,12 +378,24 @@ export function ChatView() {
 
                       {/* Onboarding progress checklist */}
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <div className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-xs ring-1 ring-border">
-                          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success/15 text-success-foreground">
-                            <CheckIcon className="size-3" />
+                        <button
+                          type="button"
+                          onClick={() => openAppSettings("models")}
+                          className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-left text-xs ring-1 ring-border transition-colors hover:bg-accent/60"
+                        >
+                          <span className={cn(
+                            "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
+                            verification === "verified" ? "bg-success/15 text-success-foreground" : "bg-muted text-muted-foreground",
+                          )}>
+                            {verification === "verified" ? <CheckIcon className="size-3" /> : <KeyRoundIcon className="size-3" />}
                           </span>
-                          <span className="font-medium text-foreground">对话模型已就绪</span>
-                        </div>
+                          <span className="font-medium text-foreground">
+                            {verification === "verified" ? "对话模型已验证"
+                              : verification === "untested" ? "密钥已保存，未验证"
+                              : verification === "failed" ? "验证失败，检查设置"
+                              : "对话模型设置"}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => setView("scopes")}
@@ -676,29 +689,32 @@ export function ChatView() {
                                 {leadAvatar}
                               </AvatarFallback>
                             </Avatar>
-                            <span className="text-sm font-semibold text-foreground">
+                            <span className="text-sm font-semibold text-foreground" title={msg.modelLabel}>
                               {msg.author}
                             </span>
-                            <Badge
+                            {msg.tag !== "回复" && <Badge
                               variant="secondary"
                               className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
                             >
                               {msg.tag}
-                            </Badge>
+                            </Badge>}
                           </span>
                         </MessageHeader>
 
                         <div className="flex min-w-0 flex-col gap-2 pl-8">
+                          {msg.error && displayContent && displayContent !== msg.error && (
+                            <MarkdownContent content={displayContent} />
+                          )}
                           {msg.error ? (
                             <div className="flex flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-sm text-destructive-foreground">
                               <div className="flex items-start gap-2">
                                 <AlertCircleIcon className="mt-0.5 size-4 shrink-0" />
-                                <p className="select-text whitespace-pre-wrap leading-relaxed">
+                                <p className="select-text wrap-anywhere whitespace-pre-wrap leading-relaxed">
                                   {msg.error}
                                 </p>
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
-                                {msg.errorCode === "MISSING_API_KEY" && (
+                                {(msg.errorCode === "MISSING_API_KEY" || msg.errorCode === "MODEL_AUTH" || msg.errorCode === "MODEL_NETWORK") && (
                                   <Button
                                     size="xs"
                                     variant="secondary"
@@ -706,7 +722,7 @@ export function ChatView() {
                                     onClick={() => openAppSettings("models")}
                                   >
                                     <KeyRoundIcon className="size-3.5" />
-                                    <span>前往配置模型 API Key</span>
+                                    <span>{msg.errorCode === "MODEL_NETWORK" ? "检查网关设置" : "修改 API Key"}</span>
                                   </Button>
                                 )}
                                 <Button

@@ -61,7 +61,7 @@ export function App() {
   const workspaceReady =
     !isDesktop || hasHydratedOnce || (coreStatus === "connected" && coreSynced);
   const showDisconnectedBanner =
-    isDesktop && hasHydratedOnce && coreStatus !== "connected";
+    isDesktop && hasHydratedOnce && (coreStatus !== "connected" || !coreSynced);
   const lastSyncClock = lastCoreSyncAt
     ? new Date(lastCoreSyncAt).toLocaleTimeString("zh-CN", {
         hour: "2-digit",
@@ -160,7 +160,7 @@ export function App() {
   useEffect(() => {
     if (!workspaceReady) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -195,15 +195,15 @@ export function App() {
       if (e.key === "Escape") {
         const state = useWorkspaceStore.getState();
         if (state.activeDialog || state.sheetOpen) return;
+        if (document.querySelector(
+          '[role="dialog"]:not([data-slot="toast"]), [role="alertdialog"], [role="menu"], [role="listbox"]',
+        )) return;
         if (state.appSettingsOpen) {
-          // If a single-layer modal inside settings is open, let the dialog handle Escape first
-          if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
-            return;
-          }
           e.preventDefault();
           setAppSettingsOpen(false);
           return;
         }
+        if (state.view !== "chat") return;
         const activeSpace = state.spaces.find((s) => s.id === state.activeSpaceId);
         const isStreaming = activeSpace?.messages.some(
           (m) => m.kind === "lead" && m.streaming,
@@ -245,19 +245,19 @@ export function App() {
                 {syncFailed
                   ? "无法同步空间"
                   : unavailable
-                    ? "无法连接本地 Core"
+                    ? "无法连接本地服务"
                     : reconnecting
-                      ? "正在重新连接 Core"
+                      ? "正在重新连接本地服务"
                       : "正在载入你的空间"}
               </EmptyTitle>
               <EmptyDescription role="status">
                 {syncFailed
-                  ? "Core 已连接，但空间同步失败。请重试。"
+                  ? "本地服务已连接，空间同步失败。请重试。"
                   : unavailable
                     ? "连接恢复后即可继续对话与管理空间。"
                     : reconnecting
-                      ? "Core 连接已断开，正在自动重试。"
-                      : "正在连接 Core 并同步空间。"}
+                      ? "本地服务已断开，正在自动重试。"
+                      : "正在连接本地服务并同步空间。"}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
@@ -282,6 +282,7 @@ export function App() {
       {showDisconnectedBanner && (
         <div
           role="status"
+          data-connection-banner=""
           className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-xl bg-warning/10 px-3.5 py-1.5 text-xs text-warning-foreground ring-1 ring-warning/25"
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -292,10 +293,10 @@ export function App() {
             )}
             <span className="truncate">
               {coreStatus === "reconnecting"
-                ? "本地 Core 已断开，正在自动重连…"
+                ? "本地服务连接中断，正在重连…"
                 : coreStatus === "connecting"
-                  ? "正在重新连接本地 Core…"
-                  : "本地 Core 当前未连接"}
+                  ? "正在重新连接本地服务…"
+                  : coreStatus === "connected" ? (syncFailed ? "同步失败，请重试" : "正在同步空间…") : "本地服务尚未连接"}
               {lastSyncClock ? ` · 上次同步 ${lastSyncClock}` : ""}
               {" · 可继续阅读与撰写草稿，连接恢复后即可发送"}
             </span>
@@ -361,7 +362,7 @@ export function App() {
             )}
             {view === "chat" && <ChatView />}
             {view === "feed" && <FeedView />}
-            {view === "memories" && <MemoriesView />}
+            {view === "memories" && <MemoriesView key={activeSpace.id} />}
             {view === "scopes" && <ScopesView />}
             {view === "space-settings" && <SpaceSettingsView />}
           </main>

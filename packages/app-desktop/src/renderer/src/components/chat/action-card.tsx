@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { resolveSuccessLabel } from "@/store/pending-mapper";
 import {
+  isDesktopOffline,
   useWorkspaceStore,
   type PendingItem,
   type Tone,
@@ -143,7 +144,7 @@ export function ActionCard({
     : isExecutionFailed
       ? "提交失败"
       : item.status === "approved"
-        ? resolveSuccessLabel(item)
+        ? item.executionStatus === "succeeded" || isQuestion ? resolveSuccessLabel(item) : "已批准"
         : item.status === "rejected"
           ? isQuestion
             ? "暂未回答"
@@ -162,6 +163,8 @@ export function ActionCard({
       })
     : "";
   const disabled = resolved || submitting;
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const cannotSubmit = disabled || offline;
 
   const getFieldValue = (fieldKey: string | undefined, fallback: string) =>
     fieldKey ? (item.fieldEdits?.[fieldKey] ?? fallback) : fallback;
@@ -315,7 +318,7 @@ export function ActionCard({
                   >
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <FileDiffIcon className="size-3.5 shrink-0" />
-                      <span className="font-mono text-xs text-foreground">
+                      <span className="min-w-0 wrap-anywhere font-mono text-xs text-foreground">
                         {item.diffFile}
                       </span>
                       {item.diffAdd !== undefined && (
@@ -357,7 +360,7 @@ export function ActionCard({
                   >
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <FileDiffIcon className="size-3.5 shrink-0" />
-                      <span className="font-mono text-xs text-foreground">
+                      <span className="min-w-0 wrap-anywhere font-mono text-xs text-foreground">
                         {item.diffFile}
                       </span>
                       {item.diffAdd !== undefined && (
@@ -444,11 +447,11 @@ export function ActionCard({
               <ChannelGlyph icon={item.icon} />
             )}
           </span>
-          <span className="text-sm font-semibold tracking-tight text-foreground">
+          <span className="min-w-0 wrap-anywhere text-sm font-semibold tracking-tight text-foreground">
             {item.title}
           </span>
           {isPr && item.branch && item.baseBranch ? (
-            <span className="inline-flex h-5 items-center rounded-sm bg-background px-1.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
+            <span className="inline-flex min-h-5 min-w-0 items-center wrap-anywhere rounded-sm bg-background px-1.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
               {item.branch} → {item.baseBranch}
             </span>
           ) : headerSubtitle ? (
@@ -558,7 +561,7 @@ export function ActionCard({
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
-                  <span className="font-mono text-xs text-foreground">
+                  <span className="min-w-0 max-w-full wrap-anywhere font-mono text-xs text-foreground">
                     {item.diffFile}
                   </span>
                   {item.diffAdd !== undefined && (
@@ -609,7 +612,7 @@ export function ActionCard({
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
-                  <span className="font-mono text-xs text-foreground">
+                  <span className="min-w-0 max-w-full wrap-anywhere font-mono text-xs text-foreground">
                     {item.diffFile}
                   </span>
                   {item.diffAdd !== undefined && (
@@ -674,7 +677,7 @@ export function ActionCard({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={disabled}
+                    disabled={cannotSubmit}
                     className="h-7 rounded-lg px-2.5 text-xs"
                     onClick={() => onResolve("answered", { answer: opt })}
                   >
@@ -689,7 +692,7 @@ export function ActionCard({
                 disabled={disabled}
                 onChange={(e) => setAnswerText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing && answerText.trim()) {
+                  if (!cannotSubmit && e.key === "Enter" && !e.nativeEvent.isComposing && answerText.trim()) {
                     e.preventDefault();
                     onResolve("answered", { answer: answerText.trim() });
                   }
@@ -714,17 +717,17 @@ export function ActionCard({
 
       {/* Seamless Action Footer */}
       {!resolved && (
-        <div className="flex items-center justify-between gap-2.5 pt-2 pr-1 pb-0.5 pl-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 pr-1 pb-0.5 pl-2">
           <span className="text-xs text-muted-foreground">
-            {item.warning}
+            {offline ? "连接恢复后请核对状态" : item.warning}
           </span>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {isQuestion ? (
               <>
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={disabled}
+                  disabled={cannotSubmit}
                   className="h-7 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() => onResolve("rejected")}
                 >
@@ -732,7 +735,7 @@ export function ActionCard({
                 </Button>
                 <Button
                   size="sm"
-                  disabled={disabled || !answerText.trim()}
+                  disabled={cannotSubmit || !answerText.trim()}
                   className="h-7 gap-1.5 rounded-lg px-3 text-xs font-medium"
                   onClick={() =>
                     onResolve("answered", { answer: answerText.trim() })
@@ -747,7 +750,7 @@ export function ActionCard({
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={disabled}
+                  disabled={cannotSubmit}
                   className="h-7 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() =>
                     onResolve(
@@ -761,7 +764,7 @@ export function ActionCard({
                 <Button
                   variant={isCommand ? "destructive" : "default"}
                   size="sm"
-                  disabled={disabled}
+                  disabled={cannotSubmit}
                   className="h-7 gap-1.5 rounded-lg px-3 text-xs font-medium"
                   onClick={() =>
                     onResolve(

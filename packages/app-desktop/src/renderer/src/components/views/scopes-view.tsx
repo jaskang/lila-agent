@@ -891,7 +891,7 @@ export function ScopesView() {
       {/* Top Bar */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
         <div className="flex items-center gap-2">
-          <span className="text-base font-semibold tracking-tight">连接</span>
+          <span className="text-base font-semibold tracking-tight">空间连接</span>
           {lastSyncedLabel && (
             <span className="text-xs text-muted-foreground/75 tabular-nums">
               上次同步：{lastSyncedLabel}
@@ -921,7 +921,7 @@ export function ScopesView() {
             className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => openAppSettings("accounts")}
           >
-            全局账号
+            连接账号
           </Button>
         </div>
       </div>
@@ -1127,7 +1127,7 @@ export function ScopesView() {
                       )}
                       <span>粘贴路径</span>
                     </Button>
-                    {Boolean(window.lila?.pickDirectory) ? (
+                    {window.lila?.pickDirectory ? (
                       <Button
                         size="xs"
                         disabled={binding}
@@ -1196,17 +1196,7 @@ export function ScopesView() {
                       </Button>
                     )}
                   </>
-                ) : (
-                  <Button
-                    size="xs"
-                    className="h-7 rounded-lg px-3 text-xs"
-                    onClick={handleConnectActiveSource}
-                  >
-                    {activeSource.id === "whatsapp"
-                      ? "扫码连接 WhatsApp"
-                      : `连接 ${activeSource.name}`}
-                  </Button>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -1249,7 +1239,7 @@ export function ScopesView() {
                       添加本地项目目录后，工程师即可在沙箱中排查代码、修改文件并运行测试。
                     </p>
                     <div className="pt-1">
-                      {Boolean(window.lila?.pickDirectory) ? (
+                      {window.lila?.pickDirectory ? (
                         <Button
                           size="xs"
                           variant="outline"
@@ -1346,7 +1336,7 @@ export function ScopesView() {
                   尚未连接 {activeSource.name} 账号
                 </div>
                 <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-                  {activeSource.description}
+                  账号可以跨空间复用。请在连接后确认本空间使用的范围。
                 </p>
                 <div className="pt-1">
                   <Button

@@ -31,7 +31,6 @@ export function LeftNav() {
     (p) => p.status === "pending",
   ).length;
   const unreadEventsCount = space.events.filter((e) => !e.digested).length;
-  const enabledScopesCount = space.scopes.filter((s) => s.enabled).length;
 
   const primaryItems: NavItem[] = [
     {
@@ -54,14 +53,12 @@ export function LeftNav() {
       id: "memories",
       label: "记忆",
       icon: BookOpenIcon,
-      count: space.memories.length > 0 ? space.memories.length : undefined,
       badgeTone: "muted",
     },
     {
       id: "scopes",
-      label: "连接",
+      label: "空间连接",
       icon: PlugIcon,
-      count: enabledScopesCount > 0 ? enabledScopesCount : undefined,
       badgeTone: "muted",
     },
   ];
@@ -126,7 +123,7 @@ export function LeftNav() {
       className="lila-pane lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150"
     >
       <div className="lila-nav-section flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2.5">
-        <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
+        <div className="lila-nav-hide-rail truncate px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
           {space.name}
         </div>
         {primaryItems.map(renderNavBtn)}

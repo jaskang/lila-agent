@@ -24,6 +24,7 @@ import type {
 import type { ScopeDescriptor } from "./connector.js";
 
 export const PROTOCOL_VERSION = 3;
+export const MEMORY_LIMITS = { title: 120, content: 4000 } as const;
 
 export const MemoryCategorySchema = z.enum([
   "fact",
@@ -136,8 +137,8 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     id: z.string().min(1).optional(),
     topicId: z.string().nullable().optional(),
     category: MemoryCategorySchema,
-    title: z.string().min(1).max(120),
-    content: z.string().min(1).max(4000),
+    title: z.string().min(1).max(MEMORY_LIMITS.title),
+    content: z.string().min(1).max(MEMORY_LIMITS.content),
     pinned: z.boolean().optional(),
   }),
   z.object({
@@ -663,6 +664,7 @@ export interface ConnectorScopesListResult {
 }
 
 export interface SpaceSyncNowResult {
+  checkedAccounts: number;
   ingestedCount: number;
   urgentCount: number;
   errors: string[];

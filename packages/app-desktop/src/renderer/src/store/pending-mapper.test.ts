@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPendingResolvePayload,
   mapCorePendingToUiPending,
+  mergePendingDraft,
   resolveSuccessLabel,
 } from "./pending-mapper";
 
@@ -33,6 +34,10 @@ describe("pending-mapper (shared Core -> UI approval mapping)", () => {
     };
 
     const uiItem = mapCorePendingToUiPending(coreItem);
+    const localDraft = { ...uiItem, edited: true, draft: "重连前的修改" };
+    expect(mergePendingDraft(uiItem, localDraft).draft).toBe(localDraft.draft);
+    const approved = mapCorePendingToUiPending({ ...coreItem, status: "approved" });
+    expect(mergePendingDraft(approved, localDraft)).toBe(approved);
     expect(uiItem.confirmLabel).toBe("创建 Issue");
     expect(uiItem.fields).toHaveLength(3);
     expect(uiItem.shortMeta).toBe("目标仓库：acme/app");

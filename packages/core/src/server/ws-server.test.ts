@@ -170,6 +170,43 @@ describe("Core M0 end-to-end flow", () => {
     return { dir, db, token, spaces, server, defaultSpace };
   }
 
+  it("requires new credentials for tests, model lookup and saves after changing the endpoint", async () => {
+    const { server, token } = setupCore();
+    const client = await TestWsClient.connect(await server.ready(), token);
+    cleanups.push(() => client.close());
+    const provider = {
+      type: "model.provider.upsert",
+      id: "deepseek",
+      kind: "deepseek",
+      name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com",
+    };
+    await client.command({ ...provider, apiKey: "fake-local-key" });
+    const target = { providerId: provider.id, baseUrl: "http://127.0.0.1:1/v1" };
+    await expect(client.command({ type: "model.provider.test", ...target }))
+      .resolves.toMatchObject({ ok: false, error: expect.stringContaining("API Key") });
+    await expect(client.command({ type: "model.provider.models", ...target }))
+      .resolves.toMatchObject({ models: [], error: expect.stringContaining("API Key") });
+    await expect(client.command({ ...provider, baseUrl: target.baseUrl }))
+      .rejects.toThrow(/重新填写 API Key/);
+    await expect(client.command({ type: "model.provider.test", providerId: provider.id }))
+      .resolves.toMatchObject({ ok: true });
+  });
+
+  it("reports an empty model stream as a failure instead of a successful reply", async () => {
+    const { server, token, defaultSpace } = setupCore({ streamChunks: [] });
+    const client = await TestWsClient.connect(await server.ready(), token);
+    cleanups.push(() => client.close());
+    await client.command({
+      type: "model.provider.upsert", id: "deepseek", kind: "deepseek", name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com", apiKey: "fake-local-key",
+    });
+    await client.command({ type: "message.send", spaceId: defaultSpace.id, content: "你好" });
+    const failure = await client.waitForEvent((e) => e.type === "message.failed");
+    expect(failure).toMatchObject({ error: expect.stringContaining("没有返回正文") });
+    expect(client.events.some((e) => e.type === "message.completed")).toBe(false);
+  });
+
   it("encrypts API keys, persists model profiles, and streams chat responses to SQLite + FTS5", async () => {
     const { dir, token, spaces, server, defaultSpace } = setupCore({
       streamChunks: ["收到，", "已为你记录。"],

@@ -362,7 +362,7 @@ export function AppSettingsView() {
     id: AppSettingsTab;
     label: string;
     icon: typeof PlugIcon;
-    meta?: string | number;
+    meta?: number;
   }[] = [
     {
       id: "accounts",
@@ -380,20 +380,13 @@ export function AppSettingsView() {
     },
     {
       id: "models",
-      label: "模型与路由",
+      label: "模型设置",
       icon: LayersIcon,
-      meta: configuredLeadProvider?.name ?? "DeepSeek",
     },
     {
       id: "appearance",
       label: "外观与通用",
       icon: SlidersHorizontalIcon,
-      meta:
-        themeMode === "system"
-          ? "跟随系统"
-          : themeMode === "dark"
-            ? "深色"
-            : "浅色",
     },
   ];
 
@@ -427,11 +420,17 @@ export function AppSettingsView() {
     setProviderDialogOpen(true);
   };
 
+  const original = modelSettings?.providers.find((p) => p.id === form.id);
+  const changedTarget = original && (original.kind !== form.kind ||
+    (original.baseUrl ?? "") !== form.baseUrl.trim());
+  const requiresNewKey = Boolean(changedTarget && original?.hasSecret && !form.apiKey.trim());
   const handleKindChange = (nextKind: ModelProviderKind) => {
     const preset = PROVIDER_KIND_OPTIONS.find((o) => o.kind === nextKind);
     setForm((prev) => ({
       ...prev,
       kind: nextKind,
+      apiKey: "",
+      hasExistingSecret: false,
       name: prev.id ? prev.name : preset?.defaultName ?? prev.name,
       baseUrl: preset?.defaultBaseUrl ?? "",
       testModelId: "",
@@ -440,7 +439,7 @@ export function AppSettingsView() {
   };
 
   const handleSaveProvider = async () => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim() || requiresNewKey || savingProvider || testingForm) return;
     const hadNoSecret = !form.hasExistingSecret && Boolean(form.apiKey.trim());
     setSavingProvider(true);
     const ok = await upsertModelProvider({
@@ -453,6 +452,7 @@ export function AppSettingsView() {
     setSavingProvider(false);
     if (ok) {
       invalidateModelCache(form.id);
+      setProviderTestResults({});
       setProviderDialogOpen(false);
       if (hadNoSecret) {
         setJustConfiguredModel(true);
@@ -464,7 +464,7 @@ export function AppSettingsView() {
     setTestingForm(true);
     setFormTestResult(null);
     const result = await testModelProvider({
-      providerId: form.id,
+      providerId: changedTarget ? undefined : form.id,
       kind: form.kind,
       baseUrl: form.baseUrl.trim() || undefined,
       apiKey: form.apiKey.trim() || undefined,
@@ -557,7 +557,7 @@ export function AppSettingsView() {
                       {t.label}
                     </span>
                   </span>
-                  {t.meta !== undefined && (
+                  {typeof t.meta === "number" && (
                     <span className="lila-nav-hide-rail max-w-[68px] shrink-0 truncate text-xs text-muted-foreground/75 tabular-nums">
                       {t.meta}
                     </span>
@@ -936,7 +936,7 @@ export function AppSettingsView() {
                     <div className="flex items-center justify-between gap-3 rounded-xl bg-success/10 px-4 py-2.5 text-xs text-success-foreground">
                       <div className="flex items-center gap-2">
                         <CheckCircle2Icon className="size-4 shrink-0" />
-                        <span>模型已配置完成。</span>
+                        <span>密钥已保存，可测试连接。</span>
                       </div>
                       <Button
                         size="xs"
@@ -955,7 +955,7 @@ export function AppSettingsView() {
                     <>
                       <div className="flex flex-col gap-2">
                         <div className="px-1 text-xs font-medium text-muted-foreground">
-                          模型服务商与凭据
+                          模型服务商与凭据{configuredLeadProvider && " · 对话使用 " + configuredLeadProvider.name}
                         </div>
                         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                           {modelSettings.providers.map((provider) => {
@@ -1297,6 +1297,7 @@ export function AppSettingsView() {
               </Label>
               <NativeSelect
                 id="provider-kind"
+                disabled={testingForm || savingProvider}
                 value={form.kind}
                 onChange={(e) =>
                   handleKindChange(e.target.value as ModelProviderKind)
@@ -1332,10 +1333,12 @@ export function AppSettingsView() {
               </Label>
               <Input
                 id="provider-base-url"
+                disabled={testingForm || savingProvider}
                 value={form.baseUrl}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, baseUrl: e.target.value }))
-                }
+                onChange={(e) => {
+                  setFormTestResult(null);
+                  setForm((prev) => ({ ...prev, baseUrl: e.target.value, apiKey: "" }));
+                }}
                 placeholder="https://api.deepseek.com"
                 className="font-mono text-xs"
               />
@@ -1346,14 +1349,17 @@ export function AppSettingsView() {
                 API Key
               </Label>
               <PasswordInput
+                key={form.kind + form.baseUrl}
                 id="provider-api-key"
+                disabled={testingForm || savingProvider}
                 autoComplete="off"
                 value={form.apiKey}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, apiKey: e.target.value }))
-                }
+                onChange={(e) => {
+                  setFormTestResult(null);
+                  setForm((prev) => ({ ...prev, apiKey: e.target.value }));
+                }}
                 placeholder={
-                  form.hasExistingSecret ? "已有凭据，留空则保留" : "sk-..."
+                  requiresNewKey ? "地址或服务商已变更，请重新填写密钥" : form.hasExistingSecret ? "已有凭据，留空则保留" : "sk-..."
                 }
                 className="font-mono text-xs"
               />
@@ -1365,14 +1371,16 @@ export function AppSettingsView() {
               </Label>
               <ModelIdCombobox
                 id="provider-test-model"
+                disabled={testingForm || savingProvider}
                 value={form.testModelId}
                 kind={form.kind}
-                providerId={form.id}
+                providerId={changedTarget ? undefined : form.id}
                 baseUrl={form.baseUrl}
                 apiKey={form.apiKey}
-                onChange={(nextModel) =>
-                  setForm((prev) => ({ ...prev, testModelId: nextModel }))
-                }
+                onChange={(nextModel) => {
+                  setFormTestResult(null);
+                  setForm((prev) => ({ ...prev, testModelId: nextModel }));
+                }}
                 placeholder="选择或输入模型 ID"
                 className="w-full"
               />
@@ -1418,7 +1426,7 @@ export function AppSettingsView() {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={testingForm}
+                disabled={testingForm || savingProvider || requiresNewKey}
                 onClick={() => void handleTestInForm()}
               >
                 {testingForm ? (
@@ -1433,7 +1441,7 @@ export function AppSettingsView() {
               <Button
                 type="submit"
                 size="sm"
-                disabled={savingProvider || !form.name.trim()}
+                disabled={savingProvider || testingForm || requiresNewKey || !form.name.trim()}
               >
                 {savingProvider ? "保存中…" : "保存配置"}
               </Button>

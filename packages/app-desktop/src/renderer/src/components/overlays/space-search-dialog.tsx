@@ -106,27 +106,29 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
     shortcut?: string;
     run: () => void;
   }> = [
+    { label: "对话", icon: MessageSquareIcon, run: () => setView("chat") },
+    { label: "空间设置", icon: SlidersHorizontalIcon, run: () => setView("space-settings") },
     { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
-    { label: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
-    { label: "配置空间数据源", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
-    { label: "应用设置 · 模型与 API Key", icon: LayersIcon, shortcut: SHORTCUTS.settings(), run: () => openAppSettings("models") },
+    { label: "外部动态", aliases: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
+    { label: "空间连接", aliases: "配置空间数据源 连接工具", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
+    { label: "应用设置 · 模型设置", aliases: "模型与路由 API Key 密钥", icon: LayersIcon, shortcut: SHORTCUTS.settings(), run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
     { label: "应用设置 · 工具与技能", icon: PlugIcon, run: () => openAppSettings("tools") },
     ...(taskId
       ? [{ label: "查看任务轨迹", icon: TerminalIcon, run: () => openTaskSheet(taskId) }]
       : []),
     { label: "切换浅色 / 深色主题", icon: MoonIcon, run: () => setDark() },
-  ].filter(({ label }) =>
+  ].filter(({ label, aliases }) =>
     query
       .toLowerCase()
       .split(/\s+/)
-      .every((word) => label.toLowerCase().includes(word)),
+      .every((word) => (`${label} ${aliases ?? ""}`).toLowerCase().includes(word)),
   );
 
   const status =
     query &&
     (coreStatus !== "connected"
-      ? "连接 Core 后可搜索空间历史与外部动态"
+      ? "重新连接后可搜索空间历史与外部动态"
       : !currentResponse
         ? "正在搜索…"
         : !currentResponse.result
@@ -232,6 +234,24 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                 {status}
               </p>
             )}
+            {commands.length > 0 && (
+              <CommandGroup heading="快捷跳转">
+                {commands.map(({ label, icon: Icon, shortcut, run }) => (
+                  <CommandItem
+                    key={label}
+                    value={label}
+                    onSelect={() => {
+                      close();
+                      run();
+                    }}
+                  >
+                    <Icon />
+                    <span className="flex-1 truncate">{label}</span>
+                    {shortcut && <Kbd>{shortcut}</Kbd>}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
             {messages.length > 0 && (
               <CommandGroup heading="历史消息">
                 {messages.map((item) => (
@@ -325,24 +345,6 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     </CommandItem>
                   );
                 })}
-              </CommandGroup>
-            )}
-            {commands.length > 0 && (
-              <CommandGroup heading="快捷跳转">
-                {commands.map(({ label, icon: Icon, shortcut, run }) => (
-                  <CommandItem
-                    key={label}
-                    value={label}
-                    onSelect={() => {
-                      close();
-                      run();
-                    }}
-                  >
-                    <Icon />
-                    <span className="flex-1 truncate">{label}</span>
-                    {shortcut && <Kbd>{shortcut}</Kbd>}
-                  </CommandItem>
-                ))}
               </CommandGroup>
             )}
             {!query && (
