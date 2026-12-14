@@ -160,13 +160,33 @@ export const TASK_STATUS_META: Record<
 
 export const EXECUTOR_DISPLAY_NAMES: Record<
   BotExecutorKind,
-  { label: string; shortLabel: string }
+  { label: string; shortLabel: string; description: string }
 > = {
-  builtin: { label: "内置通用推理", shortLabel: "内置推理" },
-  pi_coding: { label: "内置沙箱工程师（推荐）", shortLabel: "内置沙箱工程师" },
-  agy_acp: { label: "Antigravity CLI（本机）", shortLabel: "Antigravity CLI" },
-  codex_app_server: { label: "Codex CLI（本机）", shortLabel: "Codex CLI" },
+  builtin: {
+    label: "Lila 内置模型",
+    shortLabel: "内置模型",
+    description: "由 Lila 通过已接入的模型服务商直接驱动，适合对话、分析、协调与轻任务。",
+  },
+  pi_coding: {
+    label: "Lila 内置编码（兜底）",
+    shortLabel: "内置编码",
+    description: "零外部 CLI 依赖，使用模型服务商在本地沙箱读改代码与跑测试，适合轻量改动。",
+  },
+  agy_acp: {
+    label: "Antigravity (agy)",
+    shortLabel: "Antigravity",
+    description: "调用本机已登录的 Antigravity CLI 执行复杂编码任务，并自动挂载空间只读记忆与动态。",
+  },
+  codex_app_server: {
+    label: "Codex CLI",
+    shortLabel: "Codex",
+    description: "调用本机已登录的 Codex CLI 执行复杂代码修改、重构与测试验证。",
+  },
 };
+
+export function isExternalAgentExecutor(kind?: BotExecutorKind): boolean {
+  return kind === "agy_acp" || kind === "codex_app_server";
+}
 
 export function formatRelativeTime(iso: string | undefined | null, nowMs = Date.now()): string {
   if (!iso) return "";

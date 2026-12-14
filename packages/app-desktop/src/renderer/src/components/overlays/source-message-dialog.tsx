@@ -129,13 +129,13 @@ export function SourceMessageDialog() {
                     {isTarget && (
                       <Badge
                         variant="secondary"
-                        className="h-4 rounded bg-info/15 px-1.5 text-[11px] font-medium text-info-foreground"
+                        className="h-5 rounded bg-info/15 px-1.5 text-xs font-medium text-info-foreground"
                       >
                         来源原文
                       </Badge>
                     )}
                     {msg.archivedInSummaryId && (
-                      <Badge variant="secondary" className="h-4 rounded px-1.5 text-[11px]">
+                      <Badge variant="secondary" className="h-5 rounded px-1.5 text-xs">
                         已归档
                       </Badge>
                     )}

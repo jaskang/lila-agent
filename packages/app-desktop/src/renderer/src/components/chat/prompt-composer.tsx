@@ -10,6 +10,7 @@ import {
 import { formatQuotedMessageContent } from "@/store/workspace-store";
 import {
   AlertCircleIcon,
+  ArrowLeftIcon,
   ArrowUpIcon,
   AtSignIcon,
   BookOpenIcon,
@@ -121,6 +122,9 @@ export function PromptComposer() {
   const retryQueuedMessage = useWorkspaceStore((s) => s.retryQueuedMessage);
 
   const returnToFeed = useWorkspaceStore((s) => s.returnToFeed === s.activeSpaceId);
+  const returnToFeedContext = useWorkspaceStore((s) =>
+    s.returnToFeedContext?.spaceId === s.activeSpaceId ? s.returnToFeedContext : undefined,
+  );
   const [checkId, setCheckId] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const checkDelivery = async (id: string) => {
@@ -469,13 +473,22 @@ export function PromptComposer() {
     >
       <div className="relative mx-auto max-w-[700px]">
         {returnToFeed && (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => useWorkspaceStore.getState().setView("feed")}
-          >
-            返回原动态
-          </Button>
+          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-info/10 px-3 py-1.5 text-xs text-info-foreground ring-1 ring-info/25">
+            <span className="min-w-0 truncate">
+              {returnToFeedContext?.label
+                ? `来自「${returnToFeedContext.label}」${returnToFeedContext.actionHint ? ` · ${returnToFeedContext.actionHint}` : ""}，按 Enter 发出`
+                : "已从外部动态带入上下文，确认后按 Enter 发出"}
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="h-6 shrink-0 gap-1 rounded-md px-2 text-xs text-info-foreground hover:bg-info/15 hover:text-info-foreground"
+              onClick={() => useWorkspaceStore.getState().setView("feed")}
+            >
+              <ArrowLeftIcon className="size-3" />
+              <span>返回外部动态</span>
+            </Button>
+          </div>
         )}
         <Dialog
           open={!!check}
@@ -553,15 +566,21 @@ export function PromptComposer() {
             )}
           </DialogContent>
         </Dialog>
-        {/* Queued messages list when user submits while assistant is streaming */}
+        {/* Queued / parked messages list above composer with clear visual separation */}
         {queuedMessages.length > 0 && (
           <div className="mb-1.5 flex max-h-36 flex-col gap-1 overflow-y-auto">
             {queuedMessages.map((qItem, idx) => (
               <div
                 key={qItem.id}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-1.5 text-xs ring-1",
-                  qItem.error ? "ring-destructive/40" : "ring-border",
+                  "flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs ring-1",
+                  qItem.error
+                    ? "bg-destructive/10 ring-destructive/35"
+                    : qItem.uncertain
+                      ? "bg-warning/10 ring-warning/35"
+                      : qItem.parked
+                        ? "bg-info/10 ring-info/30"
+                        : "bg-surface ring-border",
                 )}
               >
                 <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -569,12 +588,14 @@ export function PromptComposer() {
                     <Spinner className="size-3.5 shrink-0 text-info-foreground" />
                   ) : qItem.error ? (
                     <AlertCircleIcon className="size-3.5 shrink-0 text-destructive-foreground" />
+                  ) : qItem.uncertain ? (
+                    <AlertCircleIcon className="size-3.5 shrink-0 text-warning-foreground" />
                   ) : (
                     <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
                   )}
                   <span className="shrink-0 font-medium text-foreground">
                     {qItem.parked
-                      ? "草稿："
+                      ? "新请求已暂存："
                       : qItem.sending
                         ? "发送中："
                         : qItem.paused && !qItem.error
@@ -1066,29 +1087,38 @@ export function PromptComposer() {
                 {leadProvider?.kind === "chatgpt" && (
                   <ChatGptQuotaButton key={leadProvider.id} provider={leadProvider} />
                 )}
-                {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
-                  <Button type="button" variant="ghost" size="sm"
-                    className="h-7 max-w-44 text-xs text-info-foreground"
-                    onClick={() => setActiveTopic(draftTopic)}
-                    title={"返回" + activeTopicObj.name}>
-                    返回主题
-                  </Button>
-                )}
-                {(activeTopic !== "all" || draftTopic !== filter && draftTopic !== undefined) && (
+                {(activeTopic !== "all" || (draftTopic !== filter && draftTopic !== undefined)) && (
                   <DropdownMenu>
                     <DropdownMenuTrigger render={
                       <Button type="button" variant="ghost" size="sm"
-                        className="h-7 gap-1 rounded-lg bg-info/10 px-2 text-xs text-info-foreground"
-                        title="选择发送主题" />
+                        className="h-7 gap-1 rounded-lg bg-info/10 px-2 text-xs text-info-foreground hover:bg-info/15 hover:text-info-foreground"
+                        title="选择本条消息的归属主题" />
                     }>
                       <StatusDot tone={activeTopicObj.dot} />
-                      <span className="max-w-32 truncate">{missingTopic ? "原主题不可用，请重选" : activeTopic === "all" ? "通用" : activeTopicObj.name}</span>
+                      <span className="max-w-36 truncate">
+                        {missingTopic
+                          ? "原主题不可用，请重选"
+                          : `发送至：${activeTopic === "all" ? "通用" : activeTopicObj.name}`}
+                      </span>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent>
+                    <DropdownMenuContent align="start" side="top">
+                      {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
+                        <DropdownMenuItem
+                          className="text-xs text-info-foreground"
+                          onClick={() => setActiveTopic(draftTopic)}
+                        >
+                          切回「{activeTopic === "all" ? "全部主题" : activeTopicObj.name}」视图
+                        </DropdownMenuItem>
+                      )}
                       {space.topics.map((topic) => (
-                        <DropdownMenuItem key={topic.id} onClick={() =>
-                          draftTopic === undefined ? setActiveTopic(topic.id) : setDraftTopic(topic.id)
-                        }>{topic.id === "all" ? "通用" : topic.name}</DropdownMenuItem>
+                        <DropdownMenuItem
+                          key={topic.id}
+                          onClick={() =>
+                            draftTopic === undefined ? setActiveTopic(topic.id) : setDraftTopic(topic.id)
+                          }
+                        >
+                          {topic.id === "all" ? "通用（不归属主题）" : topic.name}
+                        </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
                   </DropdownMenu>

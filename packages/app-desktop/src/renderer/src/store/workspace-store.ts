@@ -16,6 +16,7 @@ import type {
   ModelProviderKind,
   ModelProviderModelsResult,
   ModelProviderTestResult,
+  ModelReasoningEffort,
   ModelSettingsSnapshot,
   PendingExecutionStatus,
   PendingItem as CorePendingItem,
@@ -74,7 +75,7 @@ export type ViewMode =
   | "space-settings";
 
 export type SpaceSettingsTab = "team" | "schedules" | "general";
-export type AppSettingsTab = "accounts" | "tools" | "models" | "appearance";
+export type AppSettingsTab = "accounts" | "tools" | "models" | "usage" | "appearance";
 export type ThemeMode = "system" | "light" | "dark";
 export type Tone = "success" | "warning" | "info" | "destructive" | "muted";
 export type ChannelIcon = "whatsapp" | "github" | "asana" | "mail" | "folder" | "plug";
@@ -483,10 +484,10 @@ function mapCoreTopicToSpaceTopic(t: CoreSpaceTopic): SpaceTopic {
 }
 
 const EXECUTOR_LABELS: Record<BotExecutorKind, string> = {
-  builtin: "内置推理",
-  pi_coding: "pi-coding-agent · 沙箱",
-  agy_acp: "agy acp · 沙箱",
-  codex_app_server: "codex app-server · 沙箱",
+  builtin: "Lila 内置模型",
+  pi_coding: "Lila 内置编码",
+  agy_acp: "Antigravity (agy)",
+  codex_app_server: "Codex CLI",
 };
 
 function mapCoreScopeToSpaceScope(sc: CoreSpaceScope): SpaceScope {
@@ -787,16 +788,25 @@ function mapCoreBotToSpaceBot(
           ? "success"
           : "muted";
 
+  const overrideModel = bot.executorConfig?.modelOverride?.modelId;
+  const effectiveModelHint = overrideModel || modelHint;
+
   return {
     id: bot.id,
     name: bot.name,
     role: bot.isLead
-      ? `主助手 · ${modelHint}`
-      : bot.executorKind === "agy_acp" && bot.executorConfig?.model
-        ? `agy acp · ${bot.executorConfig.model}`
-        : bot.executorKind !== "builtin"
-          ? EXECUTOR_LABELS[bot.executorKind]
-          : `${bot.roleKey} · ${modelHint}`,
+      ? `总管 · ${effectiveModelHint}`
+      : bot.executorKind === "agy_acp"
+        ? bot.executorConfig?.model
+          ? `Antigravity · ${bot.executorConfig.model}`
+          : "外部 Agent · Antigravity"
+        : bot.executorKind === "codex_app_server"
+          ? bot.executorConfig?.model
+            ? `Codex CLI · ${bot.executorConfig.model}`
+            : "外部 Agent · Codex CLI"
+          : bot.executorKind === "pi_coding"
+            ? `内置编码 · ${effectiveModelHint}`
+            : `${bot.roleKey} · ${effectiveModelHint}`,
     roleKey: bot.roleKey,
     modelProfile: bot.modelProfile,
     executorKind: bot.executorKind,
@@ -1025,6 +1035,12 @@ export interface WorkspaceStore {
   feedFilter: string;
   eventTargetId?: string;
   returnToFeed?: string;
+  returnToFeedContext?: {
+    spaceId: string;
+    label?: string;
+    actionHint?: string;
+  };
+  coreReconnectNonce: number;
   activeSpaceId: string;
   activeTopic: string;
   leftClosed: boolean;
@@ -1198,9 +1214,20 @@ export interface WorkspaceStore {
   ) => void;
   setActiveDialog: (dialog: ActiveDialog) => void;
   setComposerText: (text: string) => void;
-  setComposerQuote: (quote: ComposerQuote | null) => void;
+  setComposerQuote: (
+    quote: ComposerQuote | null,
+    options?: { returnContext?: { label?: string; actionHint?: string } },
+  ) => void;
   clearComposerQuote: () => void;
-  fillComposer: (text: string, options?: { mode?: "append" | "replace" }) => void;
+  fillComposer: (
+    text: string,
+    options?: {
+      mode?: "append" | "replace";
+      returnContext?: { label?: string; actionHint?: string };
+    },
+  ) => void;
+  focusComposer: () => void;
+  requestCoreReconnect: () => void;
   mentionMember: (name: string) => void;
   setEditingMemoryId: (id: string | null) => void;
   setMemorySearch: (q: string) => void;
@@ -1237,6 +1264,7 @@ export interface WorkspaceStore {
     profile: ModelProfileKey;
     providerId: string;
     modelId: string;
+    reasoningEffort?: ModelReasoningEffort | null;
   }) => Promise<boolean>;
   openSpaceSettings: (tab?: SpaceSettingsTab) => void;
   openAppSettings: (tab?: AppSettingsTab) => void;
@@ -1325,6 +1353,7 @@ function parkRequest(
   s: WorkspaceStore,
   text: string,
   quote?: ComposerQuote,
+  returnContext?: { label?: string; actionHint?: string },
 ): Partial<WorkspaceStore> {
   const spaceId = s.activeSpaceId;
   const topicId = s.activeTopic === "all" ? null : s.activeTopic;
@@ -1342,7 +1371,11 @@ function parkRequest(
     view: "chat",
     appSettingsOpen: false,
     composerFocusNonce: s.composerFocusNonce + 1,
-    returnToFeed: s.view === "feed" ? spaceId : undefined,
+    returnToFeed: s.view === "feed" ? spaceId : s.returnToFeed,
+    returnToFeedContext:
+      s.view === "feed"
+        ? { spaceId, ...returnContext }
+        : s.returnToFeedContext,
     queuedMessagesBySpace: {
       ...s.queuedMessagesBySpace,
       [spaceId]: [...(s.queuedMessagesBySpace[spaceId] ?? []), parked],
@@ -1413,6 +1446,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   memorySearch: "",
   coreStatus: typeof window !== "undefined" && window.lila ? "connecting" : "standalone",
   coreUrl: "ws://127.0.0.1:47890",
+  coreReconnectNonce: 0,
   coreSynced: false,
   hasHydratedOnce: false,
   lastCoreSyncAt: null,
@@ -1470,6 +1504,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       view,
       eventTargetId: undefined,
       returnToFeed: undefined,
+      returnToFeedContext: undefined,
       appSettingsOpen: false,
       lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view },
     })),
@@ -1507,6 +1542,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       detachedReceiptId: undefined,
       eventTargetId: undefined,
       returnToFeed: undefined,
+      returnToFeedContext: undefined,
       activeTopic: sameSpace ? s.activeTopic : validTopic,
       view: rememberedView,
       appSettingsOpen: false,
@@ -2850,8 +2886,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         .then(() => {
           toast.add({
             title: kindChanged
-              ? `已切换「${bot.name}」执行引擎为 ${EXECUTOR_LABELS[executorKind]}`
-              : `已更新「${bot.name}」执行配置`,
+              ? `已切换「${bot.name}」驱动为 ${EXECUTOR_LABELS[executorKind]}`
+              : `已更新「${bot.name}」驱动配置`,
             type: "success",
           });
         })
@@ -2873,9 +2909,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 executorKind,
                 executorConfig: nextConfig,
                 role:
-                  executorKind === "agy_acp" && nextConfig?.model
-                    ? `agy acp · ${nextConfig.model}`
-                    : EXECUTOR_LABELS[executorKind],
+                  executorKind === "agy_acp"
+                    ? nextConfig?.model
+                      ? `Antigravity · ${nextConfig.model}`
+                      : "外部 Agent · Antigravity"
+                    : executorKind === "codex_app_server"
+                      ? nextConfig?.model
+                        ? `Codex CLI · ${nextConfig.model}`
+                        : "外部 Agent · Codex CLI"
+                      : nextConfig?.modelOverride?.modelId
+                        ? `${bot.isLead ? "总管" : EXECUTOR_LABELS[executorKind]} · ${nextConfig.modelOverride.modelId}`
+                        : EXECUTOR_LABELS[executorKind],
               }
             : b,
         ),
@@ -2895,15 +2939,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       persistDrafts(nextDrafts);
       return { draftsBySpace: nextDrafts };
     }),
-  setComposerQuote: (quote) =>
+  setComposerQuote: (quote, options) =>
     set((s) => {
-      if (quote && s.quoteBySpace[s.activeSpaceId]) return parkRequest(s, "", quote);
+      if (quote && s.quoteBySpace[s.activeSpaceId]) {
+        toast.add({
+          title: "当前输入框已有引用，新请求已暂存在输入框上方",
+          type: "info",
+        });
+        return parkRequest(s, "", quote, options?.returnContext);
+      }
       const nextQuotes = { ...s.quoteBySpace, [s.activeSpaceId]: quote };
       persistQuotes(nextQuotes);
       return {
         view: "chat",
         appSettingsOpen: false,
-        returnToFeed: s.view === "feed" ? s.activeSpaceId : undefined,
+        returnToFeed: s.view === "feed" ? s.activeSpaceId : s.returnToFeed,
+        returnToFeedContext:
+          s.view === "feed"
+            ? { spaceId: s.activeSpaceId, ...options?.returnContext }
+            : s.returnToFeedContext,
         quoteBySpace: nextQuotes,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
@@ -2922,7 +2976,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         !options?.mode &&
         (existing.trim() || s.quoteBySpace[spaceId] || s.attachmentsBySpace[spaceId]?.length)
       ) {
-        return parkRequest(s, text);
+        toast.add({
+          title: "已保留当前草稿，新请求已暂存在输入框上方",
+          type: "info",
+        });
+        return parkRequest(s, text, undefined, options?.returnContext);
       }
       const nextText =
         options?.mode === "replace" || !existing.trim()
@@ -2933,11 +2991,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return {
         view: "chat",
         appSettingsOpen: false,
-        returnToFeed: s.view === "feed" ? spaceId : undefined,
+        returnToFeed: s.view === "feed" ? spaceId : s.returnToFeed,
+        returnToFeedContext:
+          s.view === "feed"
+            ? { spaceId, ...options?.returnContext }
+            : s.returnToFeedContext,
         draftsBySpace: nextDrafts,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
+  focusComposer: () =>
+    set((s) => ({
+      view: "chat",
+      appSettingsOpen: false,
+      composerFocusNonce: s.composerFocusNonce + 1,
+    })),
+  requestCoreReconnect: () =>
+    set((s) => ({ coreReconnectNonce: s.coreReconnectNonce + 1 })),
   mentionMember: (name) =>
     set((s) => {
       const draft = s.draftsBySpace[s.activeSpaceId] ?? "";
@@ -4981,7 +5051,15 @@ export function useActiveSpace(): WorkspaceSpace {
 export function selectLeadProvider(state: WorkspaceStore) {
   const settings = state.modelSettings;
   const space = state.spaces.find((item) => item.id === state.activeSpaceId);
-  const profile = space?.bots.find((bot) => bot.isLead)?.modelProfile ?? "lead";
+  const leadBot = space?.bots.find((bot) => bot.isLead);
+  const overrideProviderId = leadBot?.executorConfig?.modelOverride?.providerId;
+  if (overrideProviderId) {
+    const overrideProvider = settings?.providers.find(
+      (provider) => provider.id === overrideProviderId,
+    );
+    if (overrideProvider) return overrideProvider;
+  }
+  const profile = leadBot?.modelProfile ?? "lead";
   const binding = settings?.profiles.find((item) => item.profile === profile);
   return settings?.providers.find((provider) => provider.id === binding?.providerId);
 }

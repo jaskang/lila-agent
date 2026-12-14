@@ -749,7 +749,11 @@ export class LeadChatService {
     });
 
     try {
-      const resolved = await this.gateway.resolveModel(params.modelProfile);
+      const leadBot = this.spaces.getBot(params.leadBotId);
+      const resolved = await this.gateway.resolveModel(
+        params.modelProfile,
+        leadBot?.executorConfig?.modelOverride,
+      );
       resolvedMeta = {
         binding: resolved.binding,
         provider: resolved.provider,

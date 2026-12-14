@@ -58,6 +58,20 @@ export const BotExecutorKindSchema = z.enum([
   "codex_app_server",
 ]);
 
+export const ModelReasoningEffortSchema = z.enum([
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+]);
+
+export const BotModelOverrideSchema = z.object({
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  reasoningEffort: ModelReasoningEffortSchema.optional(),
+});
+
 export const BotExecutorConfigSchema = z
   .object({
     binaryPath: z.string().optional(),
@@ -66,6 +80,7 @@ export const BotExecutorConfigSchema = z
     mode: z.enum(["default", "accept-edits", "auto", "plan"]).optional(),
     sandboxMode: z.enum(["read-only", "workspace-write"]).optional(),
     extraArgs: z.array(z.string()).optional(),
+    modelOverride: BotModelOverrideSchema.nullable().optional(),
   })
   .nullable()
   .optional();
@@ -386,6 +401,17 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("model.chatgpt.quota"),
     reqId: z.string().min(1),
     providerId: z.string().min(1),
+    force: z.boolean().optional(),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.usage.summary"),
+    range: z.enum(["today", "7d", "30d"]).default("7d"),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("model.provider.balance"),
+    providerId: z.string().min(1),
   }),
   z.object({
     type: z.literal("model.chatgpt.logout"),
@@ -431,6 +457,7 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     providerId: z.string().min(1),
     modelId: z.string().min(1).max(120),
     temperature: z.number().min(0).max(2).optional(),
+    reasoningEffort: ModelReasoningEffortSchema.nullable().optional(),
   }),
 ]);
 
@@ -594,6 +621,10 @@ export type ServerEvent =
   | {
       kind: "event";
       type: "model.chatgpt.quota.changed";
+    }
+  | {
+      kind: "event";
+      type: "model.usage.recorded";
     }
   | {
       kind: "event";

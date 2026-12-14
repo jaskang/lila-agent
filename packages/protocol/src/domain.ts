@@ -1,5 +1,7 @@
 export type ModelProfileKey = "lead" | "worker_reasoning" | "worker_coding" | "utility";
 
+export type ModelReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
+
 export type ModelProviderKind =
   | "chatgpt"
   | "deepseek"
@@ -30,6 +32,7 @@ export interface ModelProfileBinding {
   providerId: string;
   modelId: string;
   temperature?: number;
+  reasoningEffort?: ModelReasoningEffort;
 }
 
 export interface ModelSettingsSnapshot {
@@ -47,6 +50,67 @@ export interface ChatGptQuotaWindow {
 export type ChatGptQuota =
   | { status: "ok"; windows: ChatGptQuotaWindow[]; updatedAt: number; plan: string }
   | { status: "missing_cli" | "login" | "mismatch" | "workspace" | "unavailable" | "empty" };
+
+export type ModelUsageRange = "today" | "7d" | "30d";
+
+export interface ModelUsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  totalTokens: number;
+  requests: number;
+  avgLatencyMs: number;
+}
+
+export interface ModelUsageDailyPoint {
+  /** YYYY-MM-DD in local timezone of core */
+  date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  totalTokens: number;
+  requests: number;
+}
+
+export interface ModelUsageByProvider extends ModelUsageTotals {
+  providerId: string;
+  providerName: string;
+  providerKind: ModelProviderKind;
+  modelId: string;
+}
+
+export interface ModelUsageByProfile extends ModelUsageTotals {
+  profile: ModelProfileKey;
+}
+
+export interface ModelUsageSummary {
+  range: ModelUsageRange;
+  since: string;
+  updatedAt: number;
+  totals: ModelUsageTotals;
+  daily: ModelUsageDailyPoint[];
+  byProvider: ModelUsageByProvider[];
+  byProfile: ModelUsageByProfile[];
+}
+
+export interface ProviderBalanceEntry {
+  currency: string;
+  totalBalance: string;
+  grantedBalance?: string;
+  toppedUpBalance?: string;
+}
+
+export type ProviderBalanceResult =
+  | {
+      status: "ok";
+      isAvailable: boolean;
+      balances: ProviderBalanceEntry[];
+      updatedAt: number;
+    }
+  | {
+      status: "unsupported" | "missing_key" | "unavailable";
+      error?: string;
+    };
 
 export interface ModelProviderTestResult {
   ok: boolean;
@@ -91,6 +155,12 @@ export type BotExecutorKind = "builtin" | CodingExecutorKind;
 
 export type AgyAcpMode = "default" | "accept-edits" | "auto" | "plan";
 
+export interface BotModelOverride {
+  providerId: string;
+  modelId: string;
+  reasoningEffort?: ModelReasoningEffort;
+}
+
 export interface BotExecutorConfig {
   binaryPath?: string;
   model?: string;
@@ -98,6 +168,7 @@ export interface BotExecutorConfig {
   mode?: AgyAcpMode;
   sandboxMode?: "read-only" | "workspace-write";
   extraArgs?: string[];
+  modelOverride?: BotModelOverride | null;
 }
 
 export interface Bot {

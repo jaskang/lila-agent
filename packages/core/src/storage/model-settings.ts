@@ -6,6 +6,7 @@ import type {
   ModelProviderConfig,
   ModelProviderKind,
   ModelProviderView,
+  ModelReasoningEffort,
   ModelSettingsSnapshot,
 } from "@lila/protocol";
 import {
@@ -29,6 +30,7 @@ interface ProfileRow {
   provider_id: string;
   model_id: string;
   temperature: number | null;
+  reasoning_effort: ModelReasoningEffort | null;
 }
 
 const DEFAULT_PROVIDER_ID = "deepseek";
@@ -60,6 +62,7 @@ function mapProfileRow(row: ProfileRow): ModelProfileBinding {
     providerId: row.provider_id,
     modelId: row.model_id,
     temperature: row.temperature ?? undefined,
+    reasoningEffort: row.reasoning_effort ?? undefined,
   };
 }
 
@@ -138,7 +141,7 @@ export class ModelSettingsRepository {
   listProfiles(): ModelProfileBinding[] {
     const rows = this.db
       .prepare(
-        `SELECT profile, provider_id, model_id, temperature
+        `SELECT profile, provider_id, model_id, temperature, reasoning_effort
          FROM model_profiles`,
       )
       .all() as unknown as ProfileRow[];
@@ -251,6 +254,7 @@ export class ModelSettingsRepository {
       providerId: string;
       modelId: string;
       temperature?: number;
+      reasoningEffort?: ModelReasoningEffort | null;
     },
     secrets: SecretStore,
     gateway: ModelGateway,
@@ -263,12 +267,13 @@ export class ModelSettingsRepository {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO model_profiles (profile, provider_id, model_id, temperature, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO model_profiles (profile, provider_id, model_id, temperature, reasoning_effort, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(profile) DO UPDATE SET
            provider_id = excluded.provider_id,
            model_id = excluded.model_id,
            temperature = excluded.temperature,
+           reasoning_effort = excluded.reasoning_effort,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -276,6 +281,7 @@ export class ModelSettingsRepository {
         input.providerId,
         input.modelId.trim(),
         input.temperature ?? null,
+        input.reasoningEffort ?? null,
         now,
       );
 

@@ -20,8 +20,12 @@ export function formatShortcut(key: string, options?: { shift?: boolean }): stri
 export const SHORTCUTS = {
   search: () => formatShortcut("K"),
   toggleLeft: () => formatShortcut("B"),
+  toggleRight: () => formatShortcut("\\"),
+  focusComposer: () => formatShortcut("L"),
+  newSpace: () => formatShortcut("N", { shift: true }),
   settings: () => formatShortcut(","),
   switchSpace: () => formatShortcut("1–9"),
   sendMessage: () => (isMacPlatform() ? "Enter" : "Enter"),
+  submitCard: () => formatShortcut("Enter"),
   newLine: () => (isMacPlatform() ? "⇧Enter" : "Shift+Enter"),
 } as const;

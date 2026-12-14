@@ -734,7 +734,10 @@ export class SpaceOrchestrator {
     brief: StoredTaskBrief,
     signal: AbortSignal,
   ): Promise<string> {
-    const resolved = await this.gateway.resolveModel(bot.modelProfile);
+    const resolved = await this.gateway.resolveModel(
+      bot.modelProfile,
+      bot.executorConfig?.modelOverride,
+    );
     const result = await generateModelText(resolved.provider.kind, {
       model: resolved.model,
       system: bot.systemPrompt,

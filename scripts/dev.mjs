@@ -60,6 +60,7 @@ const sharedEnv = {
   LILA_SECRET_STORE: process.env.LILA_SECRET_STORE ?? "file",
   LILA_CORE_PORT: String(port),
   LILA_CORE_AUTOSTART: "0",
+  NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? "1",
 };
 
 let buildVersion = 0;

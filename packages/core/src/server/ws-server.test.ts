@@ -15,7 +15,11 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelMessage } from "ai";
 import { WebSocket } from "ws";
-import { ModelGateway, generateModelText } from "../model/gateway.js";
+import {
+  ModelGateway,
+  fetchProviderModels,
+  generateModelText,
+} from "../model/gateway.js";
 import { CoreSecretStore } from "../secrets/secret-store.js";
 import { AttachmentRepository } from "../storage/attachments.js";
 import { openCoreDatabase } from "../storage/db.js";
@@ -664,5 +668,38 @@ describe("Core M0 end-to-end flow", () => {
     expect(imgGet.headers.get("content-disposition")).toContain("inline");
     const fetchedBuf = Buffer.from(await imgGet.arrayBuffer());
     expect(fetchedBuf.equals(pngBytes)).toBe(true);
+  });
+
+  it("retries transient TLS ECONNRESET when fetching provider models and formats cause on failure", async () => {
+    const resetErr = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(
+        new Error("Client network socket disconnected before secure TLS connection was established"),
+        { code: "ECONNRESET" },
+      ),
+    });
+
+    let attempts = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      attempts += 1;
+      if (attempts === 1) throw resetErr;
+      return new Response(
+        JSON.stringify({
+          models: [{ slug: "gpt-6.3-astra", display_name: "GPT-6.3-Astra", visibility: "list" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const recovered = await fetchProviderModels({ kind: "chatgpt", apiKey: "token" });
+    expect(recovered).toEqual({
+      models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra" }],
+    });
+    expect(attempts).toBe(2);
+
+    fetchSpy.mockRejectedValue(resetErr);
+    const failed = await fetchProviderModels({ kind: "chatgpt", apiKey: "token" });
+    expect(failed.models).toEqual([]);
+    expect(failed.error).toContain("TLS 握手中断");
+    expect(failed.error).not.toBe("fetch failed");
   });
 });

@@ -2,10 +2,17 @@ import {
   BookOpenIcon,
   MessageSquareIcon,
   PlugIcon,
+  RefreshCwIcon,
   RssIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore, type ViewMode } from "@/store/workspace-store";
@@ -24,8 +31,19 @@ export function LeftNav() {
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const view = useWorkspaceStore((s) => s.view);
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
+  const coreUrl = useWorkspaceStore((s) => s.coreUrl);
+  const lastCoreSyncAt = useWorkspaceStore((s) => s.lastCoreSyncAt);
   const setView = useWorkspaceStore((s) => s.setView);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const requestCoreReconnect = useWorkspaceStore((s) => s.requestCoreReconnect);
+
+  const lastSyncClock = lastCoreSyncAt
+    ? new Date(lastCoreSyncAt).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : null;
 
   const pendingCount = space.pendingItems.filter(
     (p) => p.status === "pending",
@@ -142,36 +160,94 @@ export function LeftNav() {
         })}
 
         {coreStatus !== "connected" && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={() => openAppSettings("appearance")}
-                  className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
-                  aria-label="查看后台服务状态"
-                />
-              }
-            >
-              <StatusDot
-                tone={
-                  coreStatus === "connecting" || coreStatus === "reconnecting"
-                    ? "warning"
-                    : "muted"
+          <Popover>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PopoverTrigger
+                    render={
+                      <button
+                        type="button"
+                        className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                        aria-label="查看后台服务状态"
+                      />
+                    }
+                  />
                 }
-              />
-              <span className="lila-nav-hide-rail truncate">
-                {coreStatus === "reconnecting"
-                  ? "重连中…"
-                  : coreStatus === "connecting"
-                    ? "连接中…"
-                    : "预览模式"}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="right" className="hidden max-[1200px]:block">
-              本地服务状态
-            </TooltipContent>
-          </Tooltip>
+              >
+                <StatusDot
+                  tone={
+                    coreStatus === "connecting" || coreStatus === "reconnecting"
+                      ? "warning"
+                      : "muted"
+                  }
+                />
+                <span className="lila-nav-hide-rail truncate">
+                  {coreStatus === "reconnecting"
+                    ? "重连中…"
+                    : coreStatus === "connecting"
+                      ? "连接中…"
+                      : "预览模式"}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="right" className="hidden max-[1200px]:block">
+                本地服务状态
+              </TooltipContent>
+            </Tooltip>
+            <PopoverContent side="right" align="end" className="w-64 p-3">
+              <div className="flex flex-col gap-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-foreground">
+                    本地后台服务（Core）
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <StatusDot
+                      tone={
+                        coreStatus === "connecting" || coreStatus === "reconnecting"
+                          ? "warning"
+                          : "muted"
+                      }
+                    />
+                    {coreStatus === "reconnecting"
+                      ? "重连中"
+                      : coreStatus === "connecting"
+                        ? "连接中"
+                        : "未连接"}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface px-2.5 py-2 text-muted-foreground">
+                  <div className="select-text truncate font-mono text-xs text-foreground">
+                    {coreUrl}
+                  </div>
+                  <div className="mt-0.5">
+                    {lastSyncClock ? `上次同步 ${lastSyncClock}` : "尚未完成桌面同步"}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => openAppSettings("appearance")}
+                  >
+                    服务设置
+                  </Button>
+                  {window.lila !== undefined && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      onClick={requestCoreReconnect}
+                    >
+                      <RefreshCwIcon className="size-3" />
+                      <span>重试连接</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
         )}
       </div>
     </nav>

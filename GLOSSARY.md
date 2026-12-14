@@ -34,3 +34,9 @@ _Avoid_: Group、Session、Thread、Conversation。
 
 **External Event（外部事件）**:
 连接器经长连接推送或定时轮询采集入库的标准化增量记录（按账号与源 ID 严格去重）。默认静默入库并由总管定时汇总，仅高优规则实时提醒。
+
+**Model Provider（模型服务商）**:
+接入的 LLM API 或订阅服务（DeepSeek、OpenAI、Anthropic、Google、ChatGPT 账号、OpenAI 兼容网关等），为总管对话、后台辅助（归档与简报）及模型驱动的专业 Bot 提供推理算力，调用 Token 由 Lila 统一统计。
+
+**External Agent（外部 Agent / 本机代理）**:
+用户本机已安装并登录的专业自治代理工具（如 Antigravity `agy`、Codex CLI 等）。可直接指派给专业 Bot 执行复杂编码任务，复用本机工具自有额度并自动挂载空间只读记忆与动态，对外写操作仍收口回 Lila 签字确认。

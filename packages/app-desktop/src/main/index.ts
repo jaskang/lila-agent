@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   app,
   BrowserWindow,
@@ -9,6 +9,7 @@ import {
   nativeImage,
   nativeTheme,
   Notification,
+  screen,
   shell,
   Tray,
 } from "electron";
@@ -88,12 +89,86 @@ function createTray(): void {
   }
 }
 
+interface WindowState {
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+  isMaximized?: boolean;
+}
+
+const DEFAULT_WINDOW_STATE: WindowState = { width: 1320, height: 860 };
+
+function getWindowStatePath(): string {
+  return join(app.getPath("userData"), "window-state.json");
+}
+
+function loadWindowState(): WindowState {
+  try {
+    const raw = readFileSync(getWindowStatePath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<WindowState>;
+    const width =
+      typeof parsed.width === "number" && parsed.width >= 960
+        ? Math.round(parsed.width)
+        : DEFAULT_WINDOW_STATE.width;
+    const height =
+      typeof parsed.height === "number" && parsed.height >= 640
+        ? Math.round(parsed.height)
+        : DEFAULT_WINDOW_STATE.height;
+    const state: WindowState = {
+      width,
+      height,
+      isMaximized: Boolean(parsed.isMaximized),
+    };
+    if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+      const visibleOnAnyDisplay = screen.getAllDisplays().some((display) => {
+        const area = display.workArea;
+        return (
+          parsed.x! + width > area.x + 80 &&
+          parsed.x! < area.x + area.width - 80 &&
+          parsed.y! + height > area.y + 80 &&
+          parsed.y! < area.y + area.height - 80
+        );
+      });
+      if (visibleOnAnyDisplay) {
+        state.x = Math.round(parsed.x);
+        state.y = Math.round(parsed.y);
+      }
+    }
+    return state;
+  } catch {
+    return DEFAULT_WINDOW_STATE;
+  }
+}
+
+function saveWindowState(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  try {
+    const isMaximized = win.isMaximized();
+    const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
+    const payload: WindowState = {
+      width: Math.max(960, bounds.width),
+      height: Math.max(640, bounds.height),
+      x: bounds.x,
+      y: bounds.y,
+      isMaximized,
+    };
+    writeFileSync(getWindowStatePath(), JSON.stringify(payload), "utf8");
+  } catch {
+    // Ignore filesystem errors when persisting window geometry
+  }
+}
+
 function createMainWindow(): BrowserWindow {
   const isMac = process.platform === "darwin";
+  const saved = loadWindowState();
 
   const win = new BrowserWindow({
-    width: 1320,
-    height: 860,
+    width: saved.width,
+    height: saved.height,
+    ...(saved.x !== undefined && saved.y !== undefined
+      ? { x: saved.x, y: saved.y }
+      : {}),
     minWidth: 960,
     minHeight: 640,
     title: devProfile ? "Lila Dev" : "Lila",
@@ -106,6 +181,20 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+
+  if (saved.isMaximized) {
+    win.maximize();
+  }
+
+  let saveBoundsTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleSaveBounds = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => saveWindowState(win), 250);
+  };
+  win.on("resize", scheduleSaveBounds);
+  win.on("move", scheduleSaveBounds);
+  win.on("maximize", scheduleSaveBounds);
+  win.on("unmaximize", scheduleSaveBounds);
 
   if (devProfile) {
     win.on("page-title-updated", (event) => event.preventDefault());
@@ -123,6 +212,7 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.on("close", (event) => {
+    saveWindowState(win);
     if (process.platform === "darwin" && !isQuitting) {
       event.preventDefault();
       win.hide();

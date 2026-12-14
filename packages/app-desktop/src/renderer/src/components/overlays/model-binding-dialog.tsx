@@ -2,6 +2,7 @@ import type {
   ModelProfileKey,
   ModelProviderTestResult,
   ModelProviderView,
+  ModelReasoningEffort,
   ModelSettingsSnapshot,
 } from "@lila/protocol";
 import { ExternalLinkIcon, CheckCircle2Icon } from "lucide-react";
@@ -16,10 +17,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
-import { ChatGptQuotaPanel } from "./chatgpt-quota";
+import { Switch } from "@/components/ui/switch";
+import {
+  getReasoningEffortOptions,
+  supportsReasoningEffort,
+} from "@/lib/model-presets";
+import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace-store";
 import { invalidateModelCache, ModelIdCombobox } from "./model-id-combobox";
 
@@ -129,20 +135,39 @@ export function ModelBindingDialog({
   const [model, setModel] = useState(
     initialModel ?? (binding?.providerId === id ? binding.modelId : ""),
   );
+  const [effort, setEffort] = useState<"" | ModelReasoningEffort>(
+    binding?.providerId === id ? (binding.reasoningEffort ?? "") : "",
+  );
   const [result, setResult] = useState<ModelProviderTestResult>();
+  const [applyToAll, setApplyToAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const update = useWorkspaceStore((s) => s.updateModelProfile);
   const test = useWorkspaceStore((s) => s.testModelProvider);
   const provider = settings.providers.find((item) => item.id === id);
   const plan = provider?.kind === "chatgpt";
+  const effortOptions = provider ? getReasoningEffortOptions(provider.kind) : [];
+  const showEffort = Boolean(provider && supportsReasoningEffort(provider.kind));
   const canApply = !busy && provider?.hasSecret && Boolean(model.trim());
   const apply = async () => {
     if (!canApply) return;
     setBusy(true);
-    const ok = await update({ profile, providerId: id, modelId: model });
+    const targets: ModelProfileKey[] = applyToAll
+      ? ["lead", "worker_reasoning", "worker_coding", "utility"]
+      : [profile];
+    const resolvedEffort = showEffort && effort ? effort : null;
+    let ok = true;
+    for (const targetProfile of targets) {
+      const saved = await update({
+        profile: targetProfile,
+        providerId: id,
+        modelId: model,
+        reasoningEffort: resolvedEffort,
+      });
+      if (!saved) ok = false;
+    }
     setBusy(false);
     if (ok) {
-      if (result && profile === "lead") {
+      if (result && targets.includes("lead")) {
         useWorkspaceStore.setState({ leadVerification: result.ok ? "verified" : "failed" });
       }
       onClose();
@@ -166,7 +191,9 @@ export function ModelBindingDialog({
         <DialogHeader>
           <DialogTitle>选择{profileNames[profile]}模型</DialogTitle>
           <DialogDescription>
-            应用后仅更改{profileNames[profile]}使用的模型，其他用途保持不变。
+            {applyToAll
+              ? "应用后将同时更新全部 4 项任务分工（对话、深度分析、工程师、后台归档）使用的模型。"
+              : `应用后仅更改${profileNames[profile]}使用的模型，其他用途保持不变。`}
           </DialogDescription>
         </DialogHeader>
         <FieldGroup className="gap-4">
@@ -178,8 +205,15 @@ export function ModelBindingDialog({
               disabled={busy}
               value={id}
               onChange={(e) => {
-                setId(e.target.value);
-                setModel("");
+                const nextId = e.target.value;
+                setId(nextId);
+                if (binding?.providerId === nextId) {
+                  setModel(binding.modelId);
+                  setEffort(binding.reasoningEffort ?? "");
+                } else {
+                  setModel("");
+                  setEffort("");
+                }
                 setResult(undefined);
               }}
             >
@@ -211,20 +245,57 @@ export function ModelBindingDialog({
               />
             </Field>
           )}
+          {showEffort && effortOptions.length > 0 && (
+            <Field>
+              <FieldLabel>推理档位（思考深度）</FieldLabel>
+              <div
+                role="radiogroup"
+                aria-label="推理档位"
+                className="grid grid-cols-5 gap-1 rounded-lg bg-surface p-1 ring-1 ring-border/70"
+              >
+                {effortOptions.map((opt) => {
+                  const active = effort === opt.value;
+                  return (
+                    <button
+                      key={opt.value || "default"}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={busy}
+                      onClick={() => setEffort(opt.value)}
+                      className={cn(
+                        "h-7 rounded-md px-2 text-xs font-medium transition-colors",
+                        active
+                          ? "bg-background text-foreground shadow-2xs ring-1 ring-border"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <FieldDescription>
+                档位越高思考越深入，但响应更慢且消耗更多推理额度；普通对话推荐「默认」或「中」。
+              </FieldDescription>
+            </Field>
+          )}
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-xs text-muted-foreground">
+            <span>同时应用于全部 4 项任务分工</span>
+            <Switch
+              checked={applyToAll}
+              disabled={busy}
+              onCheckedChange={setApplyToAll}
+              aria-label="同时应用于全部 4 项任务分工"
+            />
+          </label>
         </FieldGroup>
         {plan && (
-          <Alert>
-            <AlertDescription>
-              <p>
-                {profile === "utility"
-                  ? "启用后，后台自动归档和定时简报也会使用 ChatGPT 套餐额度。"
-                  : "测试和使用此模型会消耗 ChatGPT 套餐额度或已授权的点数。"}
-              </p>
-              {provider.hasSecret && (
-                <ChatGptQuotaPanel key={provider.id} providerId={provider.id} />
-              )}
-            </AlertDescription>
-          </Alert>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {profile === "utility"
+              ? "启用后，后台自动归档和定时简报也会使用 ChatGPT 套餐额度，可在「用量与额度」查看剩余。"
+              : "将使用 ChatGPT 套餐额度或已授权点数，可在「用量与额度」中查看剩余。"}
+          </p>
         )}
         <TestStatus result={result} />
         <DialogFooter>
@@ -235,7 +306,8 @@ export function ModelBindingDialog({
             测试连接
           </Button>
           <Button size="sm" disabled={!canApply} onClick={apply}>
-            {busy && <Spinner />}设为{profileNames[profile]}模型
+            {busy && <Spinner />}
+            {applyToAll ? "应用于全部任务" : `设为${profileNames[profile]}模型`}
           </Button>
         </DialogFooter>
       </DialogContent>

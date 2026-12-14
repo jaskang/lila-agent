@@ -1,19 +1,45 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type {
+  BotModelOverride,
   ModelOption,
   ModelProfileBinding,
   ModelProfileKey,
   ModelProviderConfig,
   ModelProviderKind,
   ModelProviderModelsResult,
+  ModelReasoningEffort,
+  ProviderBalanceResult,
 } from "@lila/protocol";
-import { generateText, streamText, wrapLanguageModel, type LanguageModel } from "ai";
+import {
+  generateText,
+  streamText,
+  wrapLanguageModel,
+  type LanguageModel,
+  type LanguageModelMiddleware,
+} from "ai";
+import { z } from "zod";
 import type { SecretStore } from "../secrets/secret-store.js";
 import { ChatGptAuth } from "./chatgpt.js";
+
+export interface ModelUsageEvent {
+  profile: ModelProfileKey;
+  providerId: string;
+  providerName: string;
+  providerKind: ModelProviderKind;
+  modelId: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+}
+
+export type ModelUsageRecorder = (event: ModelUsageEvent) => void;
 
 export interface SecretResolver {
   resolve(secretRef: string): Promise<string | null>;
@@ -25,7 +51,7 @@ export class MissingModelSecretError extends Error {
   readonly providerName: string;
 
   constructor(providerId: string, providerName: string) {
-    super(`尚未配置模型服务商「${providerName}」的 API Key，请前往「应用设置 → 模型设置」填写。`);
+    super(`尚未配置模型服务商「${providerName}」的 API Key，请前往「应用设置 → 模型与 Agent」填写。`);
     this.name = "MissingModelSecretError";
     this.providerId = providerId;
     this.providerName = providerName;
@@ -152,6 +178,96 @@ async function extractHttpErrorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
+const TRANSIENT_FETCH_CODES = new Set([
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function extractFetchCause(err: unknown): { code?: string; message?: string } {
+  if (!err || typeof err !== "object") return {};
+  const cause = (err as { cause?: unknown }).cause;
+  if (!cause || typeof cause !== "object") return {};
+  const code = typeof (cause as { code?: unknown }).code === "string"
+    ? (cause as { code: string }).code
+    : undefined;
+  const message = typeof (cause as { message?: unknown }).message === "string"
+    ? (cause as { message: string }).message
+    : undefined;
+  return { code, message };
+}
+
+function isTransientFetchError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TimeoutError") return true;
+  const { code, message } = extractFetchCause(err);
+  if (code && TRANSIENT_FETCH_CODES.has(code)) return true;
+  const combined = `${err.message} ${message ?? ""}`;
+  return /ECONNRESET|ETIMEDOUT|EPIPE|UND_ERR_SOCKET|socket disconnected|TLS connection/i.test(
+    combined,
+  );
+}
+
+export function formatFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  if (err.name === "TimeoutError" || err.name === "AbortError") {
+    return "连接服务商超时，请检查网络或代理设置后重试。";
+  }
+  const { code, message } = extractFetchCause(err);
+  if (code === "ECONNRESET" || /socket disconnected|TLS connection/i.test(message ?? "")) {
+    return "网络连接被重置（TLS 握手中断），请检查网络或代理设置后重试。";
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return `无法解析服务商域名（${code}），请检查网络或 DNS 设置。`;
+  }
+  if (code === "ECONNREFUSED") {
+    return "连接被拒绝（ECONNREFUSED），请检查服务地址或本地代理端口。";
+  }
+  if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+    return "连接服务商超时，请检查网络或代理设置后重试。";
+  }
+  if (err.message === "fetch failed" && (code || message)) {
+    return `网络请求失败（${code ?? message}），请检查网络或代理设置后重试。`;
+  }
+  return err.message;
+}
+
+async function fetchWithTransientRetry(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  options: { timeoutMs: number; retries?: number; retryDelaysMs?: number[] },
+): Promise<Response> {
+  const retries = options.retries ?? 2;
+  const retryDelays = options.retryDelaysMs ?? [300, 700];
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt > 0) {
+      const waitMs = retryDelays[attempt - 1] ?? 500;
+      await delay(waitMs);
+    }
+    try {
+      return await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(options.timeoutMs),
+      });
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries && isTransientFetchError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 export async function fetchProviderModels(params: {
   kind: ModelProviderKind;
   baseUrl?: string;
@@ -169,7 +285,6 @@ export async function fetchProviderModels(params: {
   }
 
   try {
-    const signal = AbortSignal.timeout(params.timeoutMs ?? 8000);
     let url = endpoint;
     const headers: Record<string, string> = { Accept: "application/json" };
 
@@ -183,7 +298,15 @@ export async function fetchProviderModels(params: {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const res = await fetch(url, { method: "GET", headers, signal, redirect: params.kind === "chatgpt" ? "error" : "follow" });
+    const res = await fetchWithTransientRetry(
+      url,
+      {
+        method: "GET",
+        headers,
+        redirect: params.kind === "chatgpt" ? "error" : "follow",
+      },
+      { timeoutMs: params.timeoutMs ?? 10000, retries: 2 },
+    );
     if (!res.ok) {
       if (params.kind === "chatgpt") {
         return { models: [], error: res.status === 429 ? "ChatGPT 用量受限，请检查套餐用量。" :
@@ -280,8 +403,203 @@ export async function fetchProviderModels(params: {
   } catch (err) {
     return {
       models: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: formatFetchError(err),
     };
+  }
+}
+
+const deepSeekBalanceSchema = z.object({
+  is_available: z.boolean(),
+  balance_infos: z
+    .array(
+      z.object({
+        currency: z.string(),
+        total_balance: z.string(),
+        granted_balance: z.string().optional(),
+        topped_up_balance: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+
+export async function fetchProviderBalance(params: {
+  kind: ModelProviderKind;
+  baseUrl?: string;
+  apiKey?: string | null;
+  timeoutMs?: number;
+}): Promise<ProviderBalanceResult> {
+  if (params.kind !== "deepseek") {
+    return { status: "unsupported" };
+  }
+
+  const custom = params.baseUrl?.trim() ? trimTrailingSlashes(params.baseUrl.trim()) : "";
+  if (custom) {
+    if (!URL.canParse(custom) || new URL(custom).origin !== "https://api.deepseek.com") {
+      return { status: "unsupported" };
+    }
+  }
+
+  const apiKey = params.apiKey?.trim();
+  if (!apiKey) {
+    return { status: "missing_key" };
+  }
+
+  try {
+    const res = await fetchWithTransientRetry(
+      "https://api.deepseek.com/user/balance",
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+      },
+      { timeoutMs: params.timeoutMs ?? 10000, retries: 1 },
+    );
+
+    if (!res.ok) {
+      return {
+        status: "unavailable",
+        error: await extractHttpErrorMessage(res),
+      };
+    }
+
+    const parsed = deepSeekBalanceSchema.parse(await res.json());
+    return {
+      status: "ok",
+      isAvailable: parsed.is_available,
+      balances: parsed.balance_infos.map((info) => ({
+        currency: info.currency,
+        totalBalance: info.total_balance,
+        grantedBalance: info.granted_balance,
+        toppedUpBalance: info.topped_up_balance,
+      })),
+      updatedAt: Date.now(),
+    };
+  } catch (err) {
+    return {
+      status: "unavailable",
+      error: formatFetchError(err),
+    };
+  }
+}
+
+function extractTokenCounts(usage: {
+  inputTokens?: {
+    total?: number;
+    noCache?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
+  outputTokens?: {
+    total?: number;
+    text?: number;
+    reasoning?: number;
+  };
+}): {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  totalTokens: number;
+} {
+  const cacheRead = usage.inputTokens?.cacheRead ?? 0;
+  const cacheWrite = usage.inputTokens?.cacheWrite ?? 0;
+  const inputTokens =
+    usage.inputTokens?.total ??
+    (usage.inputTokens?.noCache ?? 0) + cacheRead + cacheWrite;
+  const outputTokens =
+    usage.outputTokens?.total ??
+    (usage.outputTokens?.text ?? 0) + (usage.outputTokens?.reasoning ?? 0);
+  return {
+    inputTokens: Math.max(0, Math.round(inputTokens)),
+    outputTokens: Math.max(0, Math.round(outputTokens)),
+    cachedInputTokens: Math.max(0, Math.round(cacheRead)),
+    totalTokens: Math.max(0, Math.round(inputTokens + outputTokens)),
+  };
+}
+
+export function createUsageTrackingMiddleware(
+  meta: {
+    profile: ModelProfileKey;
+    providerId: string;
+    providerName: string;
+    providerKind: ModelProviderKind;
+    modelId: string;
+  },
+  onUsage: ModelUsageRecorder,
+): LanguageModelMiddleware {
+  const emit = (
+    usage: Parameters<typeof extractTokenCounts>[0] | undefined,
+    latencyMs: number,
+  ) => {
+    if (!usage) return;
+    try {
+      const counts = extractTokenCounts(usage);
+      onUsage({
+        ...meta,
+        ...counts,
+        latencyMs: Math.max(0, Math.round(latencyMs)),
+      });
+    } catch {
+      // Usage recording must never break model inference
+    }
+  };
+
+  return {
+    wrapGenerate: async ({ doGenerate }) => {
+      const startedAt = Date.now();
+      const result = await doGenerate();
+      emit(result.usage, Date.now() - startedAt);
+      return result;
+    },
+    wrapStream: async ({ doStream }) => {
+      const startedAt = Date.now();
+      const result = await doStream();
+      let recorded = false;
+      const transform = new TransformStream({
+        transform(chunk, controller) {
+          if (chunk.type === "finish" && !recorded) {
+            recorded = true;
+            emit(chunk.usage, Date.now() - startedAt);
+          }
+          controller.enqueue(chunk);
+        },
+      });
+      return {
+        ...result,
+        stream: result.stream.pipeThrough(transform),
+      };
+    },
+  };
+}
+
+function mapAnthropicThinkingBudget(effort: ModelReasoningEffort): number | null {
+  switch (effort) {
+    case "none":
+      return null;
+    case "low":
+      return 2048;
+    case "medium":
+      return 6144;
+    case "high":
+      return 12288;
+    case "xhigh":
+      return 20480;
+  }
+}
+
+function mapGoogleThinkingBudget(effort: ModelReasoningEffort): number {
+  switch (effort) {
+    case "none":
+      return 0;
+    case "low":
+      return 2048;
+    case "medium":
+      return 8192;
+    case "high":
+      return 16384;
+    case "xhigh":
+      return 24576;
   }
 }
 
@@ -291,6 +609,7 @@ export function buildLanguageModel(params: {
   baseUrl?: string;
   apiKey: string;
   modelId: string;
+  reasoningEffort?: ModelReasoningEffort;
   planAccess?: () => Promise<string>;
 }): LanguageModel {
   const baseURL = params.baseUrl?.trim() ? params.baseUrl.trim() : undefined;
@@ -328,14 +647,23 @@ export function buildLanguageModel(params: {
           return response;
         },
       });
+      const effort = params.reasoningEffort;
       return wrapLanguageModel({
         model: openai.responses(params.modelId),
         middleware: {
-          transformParams: async ({ params, type }) => {
+          transformParams: async ({ params: callParams, type }) => {
             if (type !== "stream") throw new Error("ChatGPT 套餐仅支持流式请求。");
-            return { ...params, providerOptions: { ...params.providerOptions, openai: {
-              ...params.providerOptions?.openai, store: false,
-            } } };
+            return {
+              ...callParams,
+              providerOptions: {
+                ...callParams.providerOptions,
+                openai: {
+                  ...callParams.providerOptions?.openai,
+                  store: false,
+                  ...(effort ? { reasoningEffort: effort } : {}),
+                },
+              },
+            };
           },
         },
       });
@@ -345,21 +673,79 @@ export function buildLanguageModel(params: {
         apiKey: params.apiKey,
         baseURL,
       });
-      return openai(params.modelId);
+      const baseModel = openai(params.modelId);
+      const effort = params.reasoningEffort;
+      if (!effort) return baseModel;
+      return wrapLanguageModel({
+        model: baseModel,
+        middleware: {
+          transformParams: async ({ params: callParams }) => ({
+            ...callParams,
+            providerOptions: {
+              ...callParams.providerOptions,
+              openai: {
+                ...callParams.providerOptions?.openai,
+                reasoningEffort: effort,
+              },
+            },
+          }),
+        },
+      });
     }
     case "anthropic": {
       const anthropic = createAnthropic({
         apiKey: params.apiKey,
         baseURL,
       });
-      return anthropic(params.modelId);
+      const baseModel = anthropic(params.modelId);
+      const effort = params.reasoningEffort;
+      if (!effort) return baseModel;
+      const budgetTokens = mapAnthropicThinkingBudget(effort);
+      return wrapLanguageModel({
+        model: baseModel,
+        middleware: {
+          transformParams: async ({ params: callParams }) => ({
+            ...callParams,
+            providerOptions: {
+              ...callParams.providerOptions,
+              anthropic: {
+                ...callParams.providerOptions?.anthropic,
+                thinking:
+                  budgetTokens === null
+                    ? { type: "disabled" }
+                    : { type: "enabled", budgetTokens },
+              },
+            },
+          }),
+        },
+      });
     }
     case "google": {
       const google = createGoogleGenerativeAI({
         apiKey: params.apiKey,
         baseURL,
       });
-      return google(params.modelId);
+      const baseModel = google(params.modelId);
+      const effort = params.reasoningEffort;
+      if (!effort) return baseModel;
+      const thinkingBudget = mapGoogleThinkingBudget(effort);
+      return wrapLanguageModel({
+        model: baseModel,
+        middleware: {
+          transformParams: async ({ params: callParams }) => ({
+            ...callParams,
+            providerOptions: {
+              ...callParams.providerOptions,
+              google: {
+                ...callParams.providerOptions?.google,
+                thinkingConfig: {
+                  thinkingBudget,
+                },
+              },
+            },
+          }),
+        },
+      });
     }
   }
 }
@@ -385,10 +771,16 @@ export class ModelGateway {
   private readonly providers = new Map<string, ModelProviderConfig>();
   private readonly profiles = new Map<ModelProfileKey, ModelProfileBinding>();
   private readonly secrets: SecretResolver;
+  private usageRecorder?: ModelUsageRecorder;
 
-  constructor(secrets: SecretStore) {
+  constructor(secrets: SecretStore, options?: { onUsage?: ModelUsageRecorder }) {
     this.chatgpt = new ChatGptAuth(secrets);
     this.secrets = secrets;
+    this.usageRecorder = options?.onUsage;
+  }
+
+  setUsageRecorder(recorder?: ModelUsageRecorder): void {
+    this.usageRecorder = recorder;
   }
 
   replaceAll(providers: ModelProviderConfig[], profiles: ModelProfileBinding[]): void {
@@ -440,12 +832,25 @@ export class ModelGateway {
     }
   }
 
-  async resolveModel(profile: ModelProfileKey): Promise<{
+  async resolveModel(
+    profile: ModelProfileKey,
+    override?: BotModelOverride | null,
+  ): Promise<{
     model: LanguageModel;
     binding: ModelProfileBinding;
     provider: ModelProviderConfig;
   }> {
-    const binding = this.profiles.get(profile);
+    const profileBinding = this.profiles.get(profile);
+    const binding: ModelProfileBinding | undefined =
+      override?.providerId && override?.modelId
+        ? {
+            profile,
+            providerId: override.providerId,
+            modelId: override.modelId,
+            temperature: profileBinding?.temperature,
+            reasoningEffort: override.reasoningEffort,
+          }
+        : profileBinding;
     if (!binding) {
       throw new Error(`No model profile configured for "${profile}"`);
     }
@@ -460,14 +865,32 @@ export class ModelGateway {
       throw new MissingModelSecretError(provider.id, provider.name);
     }
 
-    const model = buildLanguageModel({
+    const rawModel = buildLanguageModel({
       kind: provider.kind,
       name: provider.name,
       baseUrl: provider.baseUrl,
       apiKey,
       modelId: binding.modelId,
+      reasoningEffort: binding.reasoningEffort,
       planAccess: provider.kind === "chatgpt" ? () => this.chatgpt.access(provider.secretRef) : undefined,
     });
+
+    const model =
+      this.usageRecorder && typeof rawModel !== "string"
+        ? wrapLanguageModel({
+            model: rawModel,
+            middleware: createUsageTrackingMiddleware(
+              {
+                profile,
+                providerId: provider.id,
+                providerName: provider.name,
+                providerKind: provider.kind,
+                modelId: binding.modelId,
+              },
+              this.usageRecorder,
+            ),
+          })
+        : rawModel;
 
     return { model, binding, provider };
   }

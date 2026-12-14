@@ -1,10 +1,12 @@
 import type { ConnectorAccountView } from "@lila/protocol";
 import {
   ArrowLeftIcon,
+  BarChart3Icon,
   BlocksIcon,
   LayersIcon,
   PlugIcon,
   PlusIcon,
+  RefreshCwIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
@@ -17,6 +19,7 @@ import {
   type AuthDialogConnectorId,
 } from "@/components/overlays/connector-auth-dialog";
 import { ModelSettingsPanel } from "./model-settings-panel";
+import { ModelUsagePanel } from "./model-usage-panel";
 import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -105,6 +108,7 @@ export function AppSettingsView() {
     (s) => s.deleteConnectorAccount,
   );
   const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
+  const requestCoreReconnect = useWorkspaceStore((s) => s.requestCoreReconnect);
 
   // Single-layer modal states (no nested dialog-in-dialog)
   const [authDialogConnector, setAuthDialogConnector] =
@@ -158,8 +162,13 @@ export function AppSettingsView() {
     },
     {
       id: "models",
-      label: "模型设置",
+      label: "模型与 Agent",
       icon: LayersIcon,
+    },
+    {
+      id: "usage",
+      label: "用量与额度",
+      icon: BarChart3Icon,
     },
     {
       id: "appearance",
@@ -302,6 +311,17 @@ export function AppSettingsView() {
                   <span>新增服务商</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                onClick={() => setOpen(false)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                <span className="max-w-28 truncate">返回 {activeSpace.name}</span>
+                <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+              </Button>
             </div>
           </div>
 
@@ -419,7 +439,7 @@ export function AppSettingsView() {
                                     aria-label={`移除 ${cleanName}`}
                                     title="移除账号"
                                     onClick={() => setConfirmDeleteAccount(acc)}
-                                    className="size-7 rounded-lg text-muted-foreground opacity-0 transition-opacity hover:text-destructive-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+                                    className="size-7 rounded-lg text-muted-foreground opacity-45 transition-opacity hover:text-destructive-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
                                   >
                                     <Trash2Icon className="size-3.5" />
                                   </Button>
@@ -550,7 +570,7 @@ export function AppSettingsView() {
                                   aria-label={`移除 ${cleanName}`}
                                   title="移除 MCP"
                                   onClick={() => setConfirmDeleteAccount(acc)}
-                                  className="size-7 rounded-lg text-muted-foreground opacity-0 transition-opacity hover:text-destructive-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+                                  className="size-7 rounded-lg text-muted-foreground opacity-45 transition-opacity hover:text-destructive-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
                                 >
                                   <Trash2Icon className="size-3.5" />
                                 </Button>
@@ -591,7 +611,7 @@ export function AppSettingsView() {
                       <span>技能（Skills）</span>
                       <Badge
                         variant="secondary"
-                        className="h-[18px] rounded-md bg-surface px-1.5 text-[11px] font-normal text-muted-foreground ring-1 ring-border/70"
+                        className="h-5 rounded-md bg-surface px-1.5 text-xs font-normal text-muted-foreground ring-1 ring-border/70"
                       >
                         即将支持
                       </Badge>
@@ -616,8 +636,12 @@ export function AppSettingsView() {
               {tab === "models" && (
                 <>
                   {isCoreConnected && modelSettings ? (
-                    <ModelSettingsPanel settings={modelSettings} adding={providerDialogOpen}
-                      onAdded={() => setProviderDialogOpen(false)} />
+                    <ModelSettingsPanel
+                      settings={modelSettings}
+                      adding={providerDialogOpen}
+                      onAdded={() => setProviderDialogOpen(false)}
+                      onOpenUsage={() => setTab("usage")}
+                    />
                   ) : (
                     <div className="flex flex-col gap-2">
                       <div className="rounded-xl bg-info/10 px-4 py-2.5 text-xs text-info-foreground">
@@ -644,6 +668,21 @@ export function AppSettingsView() {
                           </Badge>
                         </div>
                       ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {tab === "usage" && (
+                <>
+                  {isCoreConnected && modelSettings ? (
+                    <ModelUsagePanel
+                      settings={modelSettings}
+                      onOpenModels={() => setTab("models")}
+                    />
+                  ) : (
+                    <div className="rounded-xl bg-info/10 px-4 py-3 text-xs text-info-foreground">
+                      当前为浏览器预览模式，启动桌面应用连接本地 Core 后可查看套餐剩余额度、账户余额与本机 Token 调用统计。
                     </div>
                   )}
                 </>
@@ -699,25 +738,39 @@ export function AppSettingsView() {
                         · 关闭窗口后继续保活外部连接与定时汇报
                       </div>
                     </div>
-                    <Badge
-                      variant="secondary"
-                      className={cn(
-                        "h-5 shrink-0 rounded-md px-2 text-xs font-medium",
-                        coreStatus === "connected"
-                          ? "bg-success/10 text-success-foreground"
+                    <div className="flex shrink-0 items-center gap-2">
+                      {window.lila !== undefined && coreStatus !== "connected" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+                          onClick={requestCoreReconnect}
+                        >
+                          <RefreshCwIcon className="size-3" />
+                          <span>重试连接</span>
+                        </Button>
+                      )}
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          "h-5 shrink-0 rounded-md px-2 text-xs font-medium",
+                          coreStatus === "connected"
+                            ? "bg-success/10 text-success-foreground"
+                            : coreStatus === "connecting" ||
+                                coreStatus === "reconnecting"
+                              ? "bg-warning/10 text-warning-foreground"
+                              : "bg-info/10 text-info-foreground",
+                        )}
+                      >
+                        {coreStatus === "connected"
+                          ? "已连接"
                           : coreStatus === "connecting" ||
                               coreStatus === "reconnecting"
-                            ? "bg-warning/10 text-warning-foreground"
-                            : "bg-info/10 text-info-foreground",
-                      )}
-                    >
-                      {coreStatus === "connected"
-                        ? "已连接"
-                        : coreStatus === "connecting" ||
-                            coreStatus === "reconnecting"
-                          ? "连接中"
-                          : "预览模式"}
-                    </Badge>
+                            ? "连接中"
+                            : "预览模式"}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
               )}

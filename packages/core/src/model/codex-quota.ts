@@ -46,9 +46,12 @@ function createClient() {
 
 type Client = Pick<JsonRpcStdioClient, "request" | "notify" | "close">;
 
+const QUOTA_CACHE_TTL_MS = 60_000;
+
 export class CodexQuotaReader {
   private readonly clients = new Set<Client>();
   private readonly pending = new Map<string, Promise<ChatGptQuota>>();
+  private readonly cache = new Map<string, { data: ChatGptQuota; fetchedAt: number }>();
 
   constructor(private readonly connect: () => Client = createClient) {}
 
@@ -56,13 +59,41 @@ export class CodexQuotaReader {
     for (const client of this.clients) client.close();
   }
 
-  async read(email?: string, workspaceId?: string): Promise<ChatGptQuota> {
+  invalidate() {
+    this.cache.clear();
+  }
+
+  async read(
+    email?: string,
+    workspaceId?: string,
+    options?: { force?: boolean },
+  ): Promise<ChatGptQuota> {
     if (!email?.trim()) return { status: "mismatch" };
     const normalized = email.trim().toLowerCase();
     const key = JSON.stringify([normalized, workspaceId]);
+    if (!options?.force) {
+      const cached = this.cache.get(key);
+      if (cached && cached.data.status === "ok") {
+        const now = Date.now();
+        const expired = now - cached.fetchedAt > QUOTA_CACHE_TTL_MS;
+        const resetPassed = cached.data.windows.some(
+          (w) => w.resetsAt !== undefined && now >= w.resetsAt,
+        );
+        if (!expired && !resetPassed) {
+          return cached.data;
+        }
+      }
+    }
     const active = this.pending.get(key);
     if (active) return active;
-    const request = this.query(normalized, workspaceId).finally(() => this.pending.delete(key));
+    const request = this.query(normalized, workspaceId)
+      .then((res) => {
+        if (res.status === "ok") {
+          this.cache.set(key, { data: res, fetchedAt: Date.now() });
+        }
+        return res;
+      })
+      .finally(() => this.pending.delete(key));
     this.pending.set(key, request);
     return request;
   }

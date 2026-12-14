@@ -209,14 +209,18 @@
   grid-template-columns: auto minmax(0, 1fr);
 }
 .lila-panes-grid.left-closed:not(.subview) {
-  grid-template-columns: 0 minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.lila-panes-grid.right-closed:not(.subview):not(.left-closed) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.lila-panes-grid.left-closed.right-closed:not(.subview),
+.lila-panes-grid.subview.left-closed {
+  grid-template-columns: minmax(0, 1fr);
 }
 .lila-panes-grid.left-closed .lila-left-pane,
 .lila-panes-grid.right-closed .lila-right-pane {
-  opacity: 0;
-  pointer-events: none;
-  border-color: transparent;
-  box-shadow: none;
+  display: none;
 }
 .lila-panes-grid.subview .lila-right-pane {
   display: none;
@@ -226,9 +230,6 @@
 .lila-left-slot {
   width: clamp(52px, 100vw - 1068px, 188px);
 }
-.left-closed > .lila-left-pane {
-  width: 0;
-}
 .lila-left-slot {
   transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -237,6 +238,9 @@
 }
 
 @media (max-width: 1200px) {
+  .lila-left-pane {
+    width: 52px;
+  }
   .lila-left-slot,
   .lila-left-slot.left-closed {
     width: auto;

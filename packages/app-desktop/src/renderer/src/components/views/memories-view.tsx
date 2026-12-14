@@ -32,6 +32,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
@@ -115,8 +116,9 @@ function MemoryEditorCard({
     content: mem.content,
     category: mem.category ?? ("rule" as MemoryCategory),
     topicId: mem.topic || "all",
+    pinned: mem.pinned,
   });
-  const { title, content, category, topicId } = draft;
+  const { title, content, category, topicId, pinned } = draft;
   const [saving, setSaving] = useState(false);
   const offline = useWorkspaceStore(isDesktopOffline);
   const tooLong = content.trim().length > MEMORY_LIMITS.content || title.trim().length > MEMORY_LIMITS.title;
@@ -133,7 +135,7 @@ function MemoryEditorCard({
       content: trimmedContent,
       category,
       topicId: topicId === "all" ? null : topicId,
-      pinned: mem.pinned,
+      pinned,
     });
     if (saved) clear();
     setSaving(false);
@@ -189,26 +191,36 @@ function MemoryEditorCard({
       />
 
       {tooLong && <p role="alert" className="text-xs text-destructive-foreground">标题最多 120 字，正文最多 4,000 字。请精简后保存。</p>}
-      <div className="flex items-center justify-end gap-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 rounded-lg px-2.5 text-xs"
-          onClick={() => {
-            clear();
-            onCancel();
-          }}
-        >
-          取消
-        </Button>
-        <Button
-          size="sm"
-          disabled={saving || offline || tooLong || !content.trim()}
-          className="h-7 rounded-lg px-3 text-xs"
-          onClick={() => void commit()}
-        >
-          {saving ? "保存中…" : isNew ? "创建" : "保存"}
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+          <Switch
+            checked={pinned}
+            onCheckedChange={(checked) => update({ ...draft, pinned: checked })}
+            aria-label="置顶优先"
+          />
+          <span>置顶优先</span>
+        </label>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 rounded-lg px-2.5 text-xs"
+            onClick={() => {
+              clear();
+              onCancel();
+            }}
+          >
+            取消
+          </Button>
+          <Button
+            size="sm"
+            disabled={saving || offline || tooLong || !content.trim()}
+            className="h-7 rounded-lg px-3 text-xs"
+            onClick={() => void commit()}
+          >
+            {saving ? "保存中…" : isNew ? "创建" : "保存"}
+          </Button>
+        </div>
       </div>
     </fieldset>
   );
@@ -254,6 +266,7 @@ export function MemoriesView() {
     return keys;
   }, [space.id, editingMemoryId]);
   const [onlyAiReview, setOnlyAiReview] = useState(false);
+  const [confirmingAllAi, setConfirmingAllAi] = useState(false);
   const [summariesOpen, setSummariesOpen] = useState(false);
   const [confirmDeleteMem, setConfirmDeleteMem] = useState<SpaceMemory | null>(null);
 
@@ -335,6 +348,29 @@ export function MemoriesView() {
       topicId: mem.topic === "all" ? null : mem.topic,
       pinned: mem.pinned,
     });
+  };
+
+  const confirmAllAiMemories = async () => {
+    if (confirmingAllAi || offline || aiMemories.length === 0) return;
+    setConfirmingAllAi(true);
+    try {
+      for (const mem of aiMemories) {
+        await upsertMemory(
+          {
+            id: mem.id,
+            title: mem.title,
+            content: mem.content,
+            category: mem.category ?? "fact",
+            topicId: mem.topic === "all" ? null : mem.topic,
+            pinned: mem.pinned,
+          },
+          { quick: true },
+        );
+      }
+      setOnlyAiReview(false);
+    } finally {
+      setConfirmingAllAi(false);
+    }
   };
 
   const renderMemoryCard = (mem: SpaceMemory) => {
@@ -451,14 +487,13 @@ export function MemoriesView() {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setEditingMemoryId(mem.id)}
-          title="点击编辑标题、分类、主题或正文"
-          className="min-w-0 cursor-text wrap-anywhere whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground"
+        <p
+          onDoubleClick={() => setEditingMemoryId(mem.id)}
+          title="可直接划选复制，双击或点击右上角铅笔按钮编辑"
+          className="min-w-0 select-text wrap-anywhere whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground"
         >
           {mem.content}
-        </button>
+        </p>
 
         {(mem.sourceMessageId || dateLabel) && (
           <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground/75">
@@ -595,15 +630,30 @@ export function MemoriesView() {
                   AI 新提炼 <strong>{aiMemories.length}</strong> 条记忆
                 </span>
               </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2.5 text-xs text-warning-foreground hover:bg-warning/15 hover:text-warning-foreground"
-                onClick={() => setOnlyAiReview((v) => !v)}
-              >
-                {onlyAiReview ? "查看全部记忆" : "仅看 AI 新提炼"}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs text-warning-foreground hover:bg-warning/15 hover:text-warning-foreground"
+                  onClick={() => setOnlyAiReview((v) => !v)}
+                >
+                  {onlyAiReview ? "查看全部记忆" : "仅看 AI 新提炼"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={confirmingAllAi || offline}
+                  className="h-7 gap-1 rounded-md px-2.5 text-xs"
+                  onClick={() => void confirmAllAiMemories()}
+                >
+                  <CheckIcon className="size-3.5" />
+                  <span>
+                    {confirmingAllAi ? "确认中…" : `全部确认 (${aiMemories.length})`}
+                  </span>
+                </Button>
+              </div>
             </div>
           )}
 
@@ -653,7 +703,7 @@ export function MemoriesView() {
                 content: "",
                 category: "rule",
                 topic: draftMemory.topicId ?? "all",
-                pinned: true,
+                pinned: false,
               }}
               topics={space.topics}
               onSave={upsertMemory}

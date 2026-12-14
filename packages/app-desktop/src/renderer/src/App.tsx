@@ -1,4 +1,9 @@
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -7,9 +12,9 @@ import {
 } from "@/components/ui/sheet";
 import { offlinePreview, selectRightClosed } from "@/store/workspace-store";
 import { useEffect, useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { ChatView } from "@/components/chat/chat-view";
-import { StatusDot } from "@/components/icons/brand-icons";
+import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { LeftNav } from "@/components/layout/left-nav";
 import { RightPane } from "@/components/layout/right-pane";
 import { TopTitlebar } from "@/components/layout/top-titlebar";
@@ -53,13 +58,17 @@ export function App() {
   const handleCoreEvent = useWorkspaceStore((s) => s.handleCoreEvent);
   const syncSystemTheme = useWorkspaceStore((s) => s.syncSystemTheme);
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
+  const toggleRight = useWorkspaceStore((s) => s.toggleRight);
+  const focusComposer = useWorkspaceStore((s) => s.focusComposer);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setAppSettingsOpen = useWorkspaceStore((s) => s.setAppSettingsOpen);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
   const setView = useWorkspaceStore((s) => s.setView);
   const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
+  const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const abortStreaming = useWorkspaceStore((s) => s.abortStreaming);
-  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const connectionAttempt = useWorkspaceStore((s) => s.coreReconnectNonce);
+  const requestCoreReconnect = useWorkspaceStore((s) => s.requestCoreReconnect);
   const [syncFailed, setSyncFailed] = useState(false);
   const [resizingRight, setResizingRight] = useState(false);
   // Keep already-loaded workspace visible on subsequent Core disconnects so users never lose reading/draft context
@@ -204,6 +213,24 @@ export function App() {
         toggleLeft();
         return;
       }
+      if (mod && e.key === "\\") {
+        const state = useWorkspaceStore.getState();
+        if (!state.appSettingsOpen && state.view === "chat") {
+          e.preventDefault();
+          toggleRight();
+        }
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        focusComposer();
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setActiveDialog("new-space");
+        return;
+      }
       if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
         const index = Number(e.key) - 1;
         const target = useWorkspaceStore.getState().spaces[index];
@@ -240,17 +267,22 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     abortStreaming,
+    focusComposer,
     openAppSettings,
     setActiveDialog,
     setActiveSpace,
     setAppSettingsOpen,
     toggleLeft,
+    toggleRight,
     workspaceReady,
   ]);
 
   const isSubview = view !== "chat";
   const pendingInSpace = activeSpace.pendingItems.filter(
     (p) => p.status === "pending",
+  );
+  const runningBotsInSpace = activeSpace.bots.filter(
+    (b) => Boolean(b.taskTitle) && b.busy,
   );
 
   if (!workspaceReady) {
@@ -286,7 +318,7 @@ export function App() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setConnectionAttempt((attempt) => attempt + 1)}
+                onClick={requestCoreReconnect}
               >
                 重试连接
               </Button>
@@ -324,12 +356,16 @@ export function App() {
             )}
             <span className="truncate">
               {coreStatus === "reconnecting"
-                ? "本地服务连接中断，正在重连…"
+                ? "本地服务已断开，正在重连…"
                 : coreStatus === "connecting"
-                  ? "正在重新连接本地服务…"
-                  : coreStatus === "connected" ? (syncFailed ? "同步失败，请重试" : "正在同步空间…") : "本地服务尚未连接"}
-              {lastSyncClock ? ` · 上次同步 ${lastSyncClock}` : ""}
-              {" · 可继续阅读与撰写草稿，连接恢复后即可发送"}
+                  ? "正在连接本地服务…"
+                  : coreStatus === "connected"
+                    ? syncFailed
+                      ? "空间同步失败，请重试"
+                      : "正在同步空间…"
+                    : "本地服务未连接"}
+              {lastSyncClock ? `（${lastSyncClock}）` : ""}
+              {" · 草稿已保留"}
             </span>
           </span>
           <Button
@@ -337,7 +373,7 @@ export function App() {
             variant="outline"
             size="xs"
             className="h-6 shrink-0 rounded-md px-2 text-xs"
-            onClick={() => setConnectionAttempt((attempt) => attempt + 1)}
+            onClick={requestCoreReconnect}
           >
             重试连接
           </Button>
@@ -359,30 +395,149 @@ export function App() {
           <LeftNav />
 
           <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
-            {isSubview && pendingInSpace.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  jumpToElement(`card-${pendingInSpace[0]!.id}`, {
-                    clearTopic: true,
-                  })
-                }
-                className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <StatusDot tone="warning" pulse />
-                  <span className="shrink-0 font-medium">
-                    有 {pendingInSpace.length} 项待你拍板
+            {isSubview && (pendingInSpace.length > 0 || runningBotsInSpace.length > 0) && (
+              pendingInSpace.length === 1 && runningBotsInSpace.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    jumpToElement(`card-${pendingInSpace[0]!.id}`, {
+                      clearTopic: true,
+                    })
+                  }
+                  className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <StatusDot tone="warning" pulse />
+                    <span className="shrink-0 font-medium">
+                      有 1 项待你拍板
+                    </span>
+                    <span className="truncate opacity-85">
+                      {pendingInSpace[0]!.shortTitle}
+                    </span>
                   </span>
-                  <span className="truncate opacity-85">
-                    {pendingInSpace[0]!.shortTitle}
+                  <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
+                    <span>前往处理</span>
+                    <ChevronRightIcon className="size-3.5" />
                   </span>
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
-                  <span>前往处理</span>
-                  <ChevronRightIcon className="size-3.5" />
-                </span>
-              </button>
+                </button>
+              ) : (
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <button
+                        type="button"
+                        className={cn(
+                          "flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-2 text-left text-xs transition-colors",
+                          pendingInSpace.length > 0
+                            ? "bg-warning/10 text-warning-foreground hover:bg-warning/15"
+                            : "bg-info/10 text-info-foreground hover:bg-info/15",
+                        )}
+                      />
+                    }
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <StatusDot
+                        tone={pendingInSpace.length > 0 ? "warning" : "info"}
+                        pulse
+                      />
+                      {pendingInSpace.length > 0 ? (
+                        <>
+                          <span className="shrink-0 font-medium">
+                            有 {pendingInSpace.length} 项待你拍板
+                          </span>
+                          <span className="truncate opacity-85">
+                            {pendingInSpace[0]!.shortTitle}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="shrink-0 font-medium">
+                            {runningBotsInSpace.length} 项后台任务进行中
+                          </span>
+                          <span className="truncate opacity-85">
+                            {runningBotsInSpace[0]!.name} · {runningBotsInSpace[0]!.taskTitle}
+                          </span>
+                        </>
+                      )}
+                      {pendingInSpace.length > 0 && runningBotsInSpace.length > 0 && (
+                        <span className="shrink-0 rounded bg-background/70 px-1.5 py-0.5 text-xs text-foreground">
+                          另有 {runningBotsInSpace.length} 项任务运行中
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 font-medium">
+                      <span>展开处理</span>
+                      <ChevronDownIcon className="size-3.5" />
+                    </span>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 p-2">
+                    <div className="flex flex-col gap-2">
+                      {pendingInSpace.length > 0 && (
+                        <div className="flex flex-col gap-0.5">
+                          <div className="px-2 py-1 text-xs font-semibold text-muted-foreground">
+                            待我拍板 ({pendingInSpace.length})
+                          </div>
+                          {pendingInSpace.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() =>
+                                jumpToElement(`card-${item.id}`, {
+                                  clearTopic: true,
+                                })
+                              }
+                              className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                            >
+                              <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                                <ChannelGlyph icon={item.icon} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-medium text-foreground">
+                                  {item.shortTitle}
+                                </span>
+                                <span className="block truncate text-muted-foreground">
+                                  {item.shortMeta}
+                                </span>
+                              </span>
+                              <StatusDot
+                                tone={item.kind === "command" ? "destructive" : "warning"}
+                                className="mt-1.5 shrink-0"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {runningBotsInSpace.length > 0 && (
+                        <div className="flex flex-col gap-0.5">
+                          <div className="px-2 py-1 text-xs font-semibold text-muted-foreground">
+                            后台任务 ({runningBotsInSpace.length})
+                          </div>
+                          {runningBotsInSpace.map((bot) => (
+                            <button
+                              key={bot.id}
+                              type="button"
+                              onClick={() => openTaskSheet(bot.taskId)}
+                              className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-medium text-foreground">
+                                  {bot.name} · {bot.taskTitle}
+                                </span>
+                                {bot.taskDesc && (
+                                  <span className="block truncate text-muted-foreground">
+                                    {bot.taskDesc}
+                                  </span>
+                                )}
+                              </span>
+                              <StatusDot tone={bot.tone} className="shrink-0" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )
             )}
             {view === "chat" && <ChatView key={activeSpace.id} />}
             {view === "feed" && <FeedView key={activeSpace.id} />}
@@ -401,7 +556,7 @@ export function App() {
                   <SheetTitle>空间状态</SheetTitle>
                   <SheetDescription>{activeSpace.name}</SheetDescription>
                 </SheetHeader>
-                <RightPane key={activeSpace.id} />
+                <RightPane key={activeSpace.id} embedded />
               </SheetContent>
             </Sheet>
           ) : (

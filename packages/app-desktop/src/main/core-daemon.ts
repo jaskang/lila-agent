@@ -165,6 +165,7 @@ async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> 
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
         LILA_CORE_PORT: String(port),
+        NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? "1",
       },
     });
     child.unref();

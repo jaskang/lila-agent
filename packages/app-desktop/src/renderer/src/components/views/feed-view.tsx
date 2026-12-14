@@ -364,15 +364,26 @@ export function FeedView() {
           onQuote={(label, rawText) => {
             const trimmed = rawText.trim();
             const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
-            setComposerQuote({
-              label,
-              snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
-              fullText: trimmed,
-              sourceKind: "event",
-            });
+            setComposerQuote(
+              {
+                label,
+                snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+                fullText: trimmed,
+                sourceKind: "event",
+              },
+              { returnContext: { label, actionHint: "引用追问" } },
+            );
           }}
-          onAskLila={(prompt) => fillComposer(prompt)}
-          onAssignBot={(_botName, prompt) => fillComposer(prompt)}
+          onAskLila={(prompt) =>
+            fillComposer(prompt, {
+              returnContext: { label: "WhatsApp", actionHint: "已填入草稿" },
+            })
+          }
+          onAssignBot={(botName, prompt) =>
+            fillComposer(prompt, {
+              returnContext: { label: "WhatsApp", actionHint: `交给 ${botName}` },
+            })
+          }
         />
       ) : (
         <DetailFeed
@@ -386,15 +397,30 @@ export function FeedView() {
           onQuote={(label, rawText) => {
             const trimmed = rawText.trim();
             const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
-            setComposerQuote({
-              label,
-              snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
-              fullText: trimmed,
-              sourceKind: "event",
+            setComposerQuote(
+              {
+                label,
+                snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
+                fullText: trimmed,
+                sourceKind: "event",
+              },
+              { returnContext: { label, actionHint: "引用追问" } },
+            );
+          }}
+          onAskLila={(prompt) => {
+            const channelLabel =
+              CHANNEL_META.find((c) => c.id === activeTab)?.label ?? "外部动态";
+            fillComposer(prompt, {
+              returnContext: { label: channelLabel, actionHint: "已填入草稿" },
             });
           }}
-          onAskLila={(prompt) => fillComposer(prompt)}
-          onAssignBot={(_botName, prompt) => fillComposer(prompt)}
+          onAssignBot={(botName, prompt) => {
+            const channelLabel =
+              CHANNEL_META.find((c) => c.id === activeTab)?.label ?? "外部动态";
+            fillComposer(prompt, {
+              returnContext: { label: channelLabel, actionHint: `交给 ${botName}` },
+            });
+          }}
         />
       )}
     </div>

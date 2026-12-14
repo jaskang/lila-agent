@@ -387,6 +387,7 @@ export function ScopesView() {
   const [editKeywords, setEditKeywords] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmRemoveScope, setConfirmRemoveScope] = useState<SpaceScope | null>(null);
+  const [showEnabledSummary, setShowEnabledSummary] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -812,7 +813,7 @@ export function ScopesView() {
         {topicLabel && (
           <Badge
             variant="secondary"
-            className="h-4 rounded bg-background px-1.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border"
+            className="h-5 rounded bg-background px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
           >
             {topicLabel}
           </Badge>
@@ -820,7 +821,7 @@ export function ScopesView() {
         {sc.urgentKeywords && sc.urgentKeywords.length > 0 && (
           <Badge
             variant="secondary"
-            className="h-4 rounded bg-warning/15 px-1.5 text-[11px] font-medium text-warning-foreground"
+            className="h-5 rounded bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground"
           >
             提醒：{sc.urgentKeywords.join("、")}
           </Badge>
@@ -935,13 +936,80 @@ export function ScopesView() {
             className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => openAppSettings("accounts")}
           >
-            连接账号
+            管理全部账号
           </Button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
         <div className="mx-auto flex max-w-[780px] flex-col gap-6">
+          {/* Active Scopes Audit Summary */}
+          {(() => {
+            const allEnabled = space.scopes.filter((sc) => sc.enabled);
+            if (allEnabled.length === 0) return null;
+            const resolveSourceId = (sc: SpaceScope): SourceId => {
+              for (const src of SOURCE_CATALOG) {
+                if (scopeMatchesSource(sc, src.id)) return src.id;
+              }
+              return "local";
+            };
+            return (
+              <section className="rounded-xl bg-surface px-4 py-3 ring-1 ring-border/70">
+                <button
+                  type="button"
+                  onClick={() => setShowEnabledSummary((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 text-left text-xs"
+                >
+                  <span className="flex items-center gap-2 font-medium text-foreground">
+                    <span>当前空间已生效连接</span>
+                    <Badge
+                      variant="secondary"
+                      className="h-5 rounded-md bg-success/10 px-1.5 text-xs font-medium text-success-foreground tabular-nums"
+                    >
+                      {allEnabled.length}
+                    </Badge>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <span>{showEnabledSummary ? "收起清单" : "展开盘点"}</span>
+                    {showEnabledSummary ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                  </span>
+                </button>
+                {showEnabledSummary && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/70 pt-2.5">
+                    {allEnabled.map((sc) => {
+                      const sourceId = resolveSourceId(sc);
+                      const topicName =
+                        sc.topicId && sc.topicId !== "all"
+                          ? topicNameById.get(sc.topicId)
+                          : null;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => handleSelectSource(sourceId)}
+                          title={`${sc.name}${sc.detail ? ` (${sc.detail})` : ""} · 点击定位配置`}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-background px-2.5 py-1 text-xs text-foreground ring-1 ring-border transition-colors hover:bg-accent"
+                        >
+                          <ChannelGlyph icon={sc.icon} className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="max-w-[200px] truncate font-medium">{sc.name}</span>
+                          {topicName && (
+                            <span className="shrink-0 rounded bg-surface px-1 text-xs text-muted-foreground">
+                              {topicName}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
           {/* Top Source Selector Cards */}
           <section className="flex flex-col gap-3">
             <div
@@ -1619,7 +1687,7 @@ export function ScopesView() {
                                   : "（可选）"}
                               </span>
                             </span>
-                            <span className="text-[11px]">
+                            <span className="text-xs">
                               {showPerChat ? "收起" : "展开"}
                             </span>
                           </button>
@@ -1976,7 +2044,7 @@ export function ScopesView() {
                                           </span>
                                           <Badge
                                             variant="secondary"
-                                            className="h-4 rounded bg-background px-1.5 text-[11px] font-normal text-muted-foreground ring-1 ring-border"
+                                            className="h-5 rounded bg-background px-1.5 text-xs font-normal text-muted-foreground ring-1 ring-border"
                                           >
                                             {isOrg
                                               ? "组织"
@@ -1992,7 +2060,7 @@ export function ScopesView() {
                                           {ownerEnabled && (
                                             <Badge
                                               variant="secondary"
-                                              className="h-4 rounded bg-success/10 px-1.5 text-[11px] font-medium text-success-foreground"
+                                              className="h-5 rounded bg-success/10 px-1.5 text-xs font-medium text-success-foreground"
                                             >
                                               {isOrg ? "整个组织" : "全部仓库"}
                                             </Badge>
@@ -2000,7 +2068,7 @@ export function ScopesView() {
                                           {!ownerEnabled && enabledRepoCount > 0 && (
                                             <Badge
                                               variant="secondary"
-                                              className="h-4 rounded bg-info/10 px-1.5 text-[11px] font-medium text-info-foreground tabular-nums"
+                                              className="h-5 rounded bg-info/10 px-1.5 text-xs font-medium text-info-foreground tabular-nums"
                                             >
                                               已启用 {enabledRepoCount}
                                             </Badge>
@@ -2103,7 +2171,7 @@ export function ScopesView() {
 
                                             <div className="flex shrink-0 items-center gap-1.5">
                                               {ownerEnabled ? (
-                                                <span className="text-[11px] text-muted-foreground">
+                                                <span className="text-xs text-muted-foreground">
                                                   {isOrg
                                                     ? "已随组织启用"
                                                     : "已随账号启用"}
@@ -2473,7 +2541,7 @@ export function ScopesView() {
                                   {parsed.readOnly === true && (
                                     <Badge
                                       variant="secondary"
-                                      className="h-4 rounded bg-background px-1.5 text-[11px] font-normal text-muted-foreground ring-1 ring-border"
+                                      className="h-5 rounded bg-background px-1.5 text-xs font-normal text-muted-foreground ring-1 ring-border"
                                     >
                                       只读
                                     </Badge>
@@ -2481,7 +2549,7 @@ export function ScopesView() {
                                   {parsed.readOnly === false && (
                                     <Badge
                                       variant="secondary"
-                                      className="h-4 rounded bg-warning/15 px-1.5 text-[11px] font-normal text-warning-foreground"
+                                      className="h-5 rounded bg-warning/15 px-1.5 text-xs font-normal text-warning-foreground"
                                     >
                                       需确认
                                     </Badge>

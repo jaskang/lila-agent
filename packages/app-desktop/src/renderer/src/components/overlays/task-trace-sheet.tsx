@@ -1,8 +1,8 @@
 import { useDraft } from "@/hooks/use-draft";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { isDesktopOffline } from "@/store/workspace-store";
-import { AlertCircleIcon, PlayIcon, RotateCwIcon, SquareIcon } from "lucide-react";
-import { useState } from "react";
+import { AlertCircleIcon, ChevronDownIcon, PlayIcon, RotateCwIcon, SquareIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -27,7 +27,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { TASK_STATUS_META } from "@/lib/formatters";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  EXECUTOR_DISPLAY_NAMES,
+  isExternalAgentExecutor,
+  TASK_STATUS_META,
+} from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -39,21 +44,27 @@ const STEP_TYPE_LABELS: Record<string, string> = {
   artifact: "生成任务产出",
 };
 
+const DIFF_PREVIEW_LIMIT = 160;
+
+const stepClockFormat = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
 function parseDiffLines(
   diffText: string,
 ): Array<{ variant?: "added" | "removed"; text: string }> {
-  return diffText
-    .split("\n")
-    .slice(0, 160)
-    .map((line) => {
-      if (line.startsWith("+") && !line.startsWith("+++")) {
-        return { variant: "added" as const, text: line };
-      }
-      if (line.startsWith("-") && !line.startsWith("---")) {
-        return { variant: "removed" as const, text: line };
-      }
-      return { text: line };
-    });
+  return diffText.split("\n").map((line) => {
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      return { variant: "added" as const, text: line };
+    }
+    if (line.startsWith("-") && !line.startsWith("---")) {
+      return { variant: "removed" as const, text: line };
+    }
+    return { text: line };
+  });
 }
 
 function formatStepText(
@@ -93,6 +104,11 @@ export function TaskTraceSheet() {
   const [sending, setSending] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [cancelId, setCancelId] = useState<string | null>(null);
+  const [showFullDiff, setShowFullDiff] = useState(false);
+
+  useEffect(() => {
+    setShowFullDiff(false);
+  }, [activeTaskId]);
   const jump = useWorkspaceStore((s) => s.jumpToElement);
   const pending = space.pendingItems.find(
     (item) => activeTaskId && item.taskId === activeTaskId && item.status === "pending",
@@ -127,10 +143,18 @@ export function TaskTraceSheet() {
         task.status === "cancelled"),
   );
 
+  const isWaitingApproval = Boolean(task?.status === "waiting_user" && pending);
+  const isActivelyRunning = Boolean(
+    task && (task.status === "running" || task.status === "queued"),
+  );
+
   const displaySteps = activeTaskDetail
-    ? activeTaskDetail.steps.map((st) => ({
+    ? activeTaskDetail.steps.map((st, idx, arr) => ({
         id: st.id,
-        done: st.stepType !== "steer",
+        stepType: st.stepType,
+        inProgress: isActivelyRunning && idx === arr.length - 1,
+        isSteer: st.stepType === "steer",
+        timeLabel: st.createdAt ? stepClockFormat.format(new Date(st.createdAt)) : "",
         text: formatStepText(st.stepType, st.payload),
       }))
     : [];
@@ -142,7 +166,14 @@ export function TaskTraceSheet() {
     diffArtifact && typeof diffArtifact.meta.diffText === "string"
       ? diffArtifact.meta.diffText
       : null;
-  const diffLines = liveDiffText ? parseDiffLines(liveDiffText) : [];
+  const allDiffLines = liveDiffText ? parseDiffLines(liveDiffText) : [];
+  const diffTruncatedCount =
+    !showFullDiff && allDiffLines.length > DIFF_PREVIEW_LIMIT
+      ? allDiffLines.length - DIFF_PREVIEW_LIMIT
+      : 0;
+  const diffLines = showFullDiff
+    ? allDiffLines
+    : allDiffLines.slice(0, DIFF_PREVIEW_LIMIT);
 
   const submitSteer = async () => {
     if (
@@ -212,7 +243,15 @@ export function TaskTraceSheet() {
               <div className="flex items-center justify-between gap-2">
                 <SheetDescription className="select-text truncate text-xs text-muted-foreground">
                   {displayTask
-                    ? `${taskBot?.name ?? "专业成员"} · ${displayTask.progressText || "后台隔离上下文执行轨迹"}`
+                    ? [
+                        taskBot?.name ?? "专业成员",
+                        taskBot?.executorKind && isExternalAgentExecutor(taskBot.executorKind)
+                          ? `${EXECUTOR_DISPLAY_NAMES[taskBot.executorKind].shortLabel}（本机额度）`
+                          : null,
+                        displayTask.progressText || "后台隔离上下文执行轨迹",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
                     : "查看后台任务的执行步骤与产出"}
                 </SheetDescription>
                 {task && (
@@ -288,20 +327,31 @@ export function TaskTraceSheet() {
                         key={step.id}
                         className="flex items-start gap-2.5 text-sm leading-relaxed"
                       >
-                        <StatusDot
-                          tone={step.done ? "success" : "warning"}
-                          className="mt-2"
-                        />
-                        <span
-                          className={cn(
-                            "select-text break-words",
-                            step.done
-                              ? "font-normal text-muted-foreground"
-                              : "font-medium text-foreground",
-                          )}
-                        >
-                          {step.text}
-                        </span>
+                        {step.inProgress ? (
+                          <Spinner className="mt-1.5 size-3.5 shrink-0 text-info-foreground" />
+                        ) : (
+                          <StatusDot
+                            tone={step.isSteer ? "warning" : "success"}
+                            className="mt-2 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={cn(
+                              "select-text break-words",
+                              step.inProgress || step.isSteer
+                                ? "font-medium text-foreground"
+                                : "font-normal text-muted-foreground",
+                            )}
+                          >
+                            {step.text}
+                          </span>
+                        </div>
+                        {step.timeLabel && (
+                          <span className="mt-0.5 shrink-0 font-mono text-xs text-muted-foreground/75 tabular-nums">
+                            {step.timeLabel}
+                          </span>
+                        )}
                       </div>
                     ))
                   )}
@@ -363,6 +413,16 @@ export function TaskTraceSheet() {
                         </CodeBlockLine>
                       ))}
                     </CodeBlockContent>
+                    {diffTruncatedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowFullDiff(true)}
+                        className="flex w-full items-center justify-center gap-1.5 border-t border-border bg-surface px-3 py-2 text-xs font-medium text-info-foreground transition-colors hover:bg-muted"
+                      >
+                        <ChevronDownIcon className="size-3.5" />
+                        <span>还有 {diffTruncatedCount} 行变更未展开 · 显示全部</span>
+                      </button>
+                    )}
                   </CodeBlock>
                 </div>
               )}
@@ -382,18 +442,20 @@ export function TaskTraceSheet() {
           onConfirm={cancelActiveTask}
         />
         {pending && (
-          <div className="flex items-center justify-between gap-2 p-3 bg-warning/10">
-            <span className="text-xs wrap-anywhere">
-              {pending.shortTitle} · 补充说明不能代替审批
+          <div className="flex items-center justify-between gap-2 border-t border-border bg-warning/10 px-4 py-3 text-warning-foreground">
+            <span className="min-w-0 text-xs wrap-anywhere">
+              <strong className="font-medium">等待你的拍板：</strong>
+              {pending.shortTitle}
             </span>
             <Button
               size="sm"
+              className="h-7 shrink-0 rounded-lg px-3 text-xs"
               onClick={() => {
                 setSheetOpen(false);
                 jump("card-" + pending.id, { clearTopic: true });
               }}
             >
-              查看并拍板
+              前往拍板确认
             </Button>
           </div>
         )}
@@ -408,7 +470,7 @@ export function TaskTraceSheet() {
             </Button>
           </div>
         )}
-        {isRunning ? (
+        {isRunning && !isWaitingApproval ? (
           <SheetFooter className="flex-row items-center gap-2 bg-surface px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
             <Input
               value={steerText}
@@ -439,7 +501,7 @@ export function TaskTraceSheet() {
                     : "发送"}
             </Button>
           </SheetFooter>
-        ) : (
+        ) : !isWaitingApproval ? (
           <SheetFooter className="flex-row items-center justify-between gap-2 bg-surface px-4 py-3 text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)]">
             <span>
               任务状态：{statusMeta?.label ?? "未加载"}
@@ -464,7 +526,7 @@ export function TaskTraceSheet() {
               </Button>
             )}
           </SheetFooter>
-        )}
+        ) : null}
       </SheetContent>
     </Sheet>
   );

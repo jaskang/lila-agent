@@ -9,6 +9,7 @@ import { CoreWsServer, loadOrCreateCoreToken } from "./server/ws-server.js";
 import { openCoreDatabase } from "./storage/db.js";
 import { AttachmentRepository } from "./storage/attachments.js";
 import { ModelSettingsRepository } from "./storage/model-settings.js";
+import { ModelUsageRepository } from "./storage/model-usage.js";
 import { PluginRepository } from "./storage/plugins.js";
 import { SpaceRepository } from "./storage/spaces.js";
 import { TaskRepository } from "./storage/tasks.js";
@@ -24,6 +25,7 @@ async function bootstrap(): Promise<void> {
   const tasks = new TaskRepository(db);
   const plugins = new PluginRepository(db);
   const modelSettings = new ModelSettingsRepository(db);
+  const modelUsage = new ModelUsageRepository(db);
   const secrets = new CoreSecretStore({ dataDir: paths.dataDir });
   const gateway = new ModelGateway(secrets);
   const connectors = createDefaultConnectorRegistry();
@@ -52,6 +54,7 @@ async function bootstrap(): Promise<void> {
     plugins,
     connectors,
     modelSettings,
+    modelUsage,
     gateway,
     secrets,
     dataDir: paths.dataDir,

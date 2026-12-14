@@ -164,7 +164,7 @@ export function DigestSection({
                       </span>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
                       {onQuoteItem && (
                         <Button
                           type="button"

@@ -69,7 +69,10 @@ export class PiCodingExecutor implements CodingExecutor {
     },
   ): Promise<CodingExecutionResult> {
     const allowedRoots = [brief.workspaceDir, ...(brief.additionalDirs ?? [])];
-    const resolved = await this.gateway.resolveModel("worker_coding");
+    const resolved = await this.gateway.resolveModel(
+      "worker_coding",
+      brief.executorConfig?.modelOverride,
+    );
 
     const piRead = createReadTool(brief.workspaceDir);
     const piEdit = createEditTool(brief.workspaceDir);

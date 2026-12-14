@@ -20,29 +20,36 @@ const messages = {
   empty: "Codex 暂未返回有效的额度周期，请稍后刷新。",
 };
 
+const QUOTA_CLIENT_CACHE_TTL_MS = 60_000;
+const quotaCache = new Map<string, { data: ChatGptQuota; fetchedAt: number }>();
+
+function getFreshCachedQuota(providerId: string): ChatGptQuota | undefined {
+  const entry = quotaCache.get(providerId);
+  if (!entry) return undefined;
+  if (entry.data.status !== "ok") return undefined;
+  const now = Date.now();
+  if (now - entry.fetchedAt > QUOTA_CLIENT_CACHE_TTL_MS) return undefined;
+  const resetPassed = entry.data.windows.some(
+    (w) => w.resetsAt !== undefined && now >= w.resetsAt,
+  );
+  if (resetPassed) return undefined;
+  return entry.data;
+}
+
 function useQuota(providerId: string, activeChat = false) {
-  const [data, setData] = useState<ChatGptQuota>();
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<ChatGptQuota | undefined>(
+    () => quotaCache.get(providerId)?.data,
+  );
+  const [loading, setLoading] = useState(() => !getFreshCachedQuota(providerId));
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    const cached = quotaCache.get(providerId)?.data;
+    setData(cached);
     let active = true;
     let pending = false;
     let timer: number;
     let eventTimer: number;
-    const read = async () => {
-      if (!active || pending || document.hidden) return;
-      pending = true;
-      setLoading(true);
-      const result = await coreClient
-        .request<ChatGptQuota>({
-          type: "model.chatgpt.quota",
-          providerId,
-        })
-        .catch(() => ({ status: "unavailable" }) as const);
-      if (!active) return;
-      pending = false;
-      setData(result);
-      setLoading(false);
+    const scheduleNext = (result: ChatGptQuota) => {
       const reset =
         result.status === "ok"
           ? Math.min(...result.windows.map((w) => w.resetsAt ?? Infinity))
@@ -50,11 +57,45 @@ function useQuota(providerId: string, activeChat = false) {
       window.clearTimeout(timer);
       timer = window.setTimeout(
         () => {
-          if (Date.now() >= reset) setData(undefined);
-          void read();
+          if (Date.now() >= reset) {
+            quotaCache.delete(providerId);
+          }
+          void read(false);
         },
-        Math.min(result.status === "ok" ? 60000 : 180000, Math.max(1000, reset - Date.now() + 500)),
+        Math.min(
+          result.status === "ok" ? 60000 : 180000,
+          Math.max(1000, reset - Date.now() + 500),
+        ),
       );
+    };
+    const read = async (force = false) => {
+      if (!active || pending || document.hidden) return;
+      if (!force) {
+        const fresh = getFreshCachedQuota(providerId);
+        if (fresh) {
+          setData(fresh);
+          setLoading(false);
+          scheduleNext(fresh);
+          return;
+        }
+      }
+      pending = true;
+      setLoading(true);
+      const result = await coreClient
+        .request<ChatGptQuota>({
+          type: "model.chatgpt.quota",
+          providerId,
+          ...(force ? { force: true } : {}),
+        })
+        .catch(() => ({ status: "unavailable" }) as const);
+      if (!active) return;
+      pending = false;
+      if (result.status === "ok" || !quotaCache.has(providerId)) {
+        quotaCache.set(providerId, { data: result, fetchedAt: Date.now() });
+        setData(result);
+      }
+      setLoading(false);
+      scheduleNext(result);
     };
     const unsubscribe = coreClient.onEvent((event) => {
       if (
@@ -62,15 +103,19 @@ function useQuota(providerId: string, activeChat = false) {
         !(activeChat && (event.type === "message.completed" || event.type === "message.failed"))
       )
         return;
+      quotaCache.delete(providerId);
       window.clearTimeout(eventTimer);
-      eventTimer = window.setTimeout(read, 1500);
+      eventTimer = window.setTimeout(() => void read(true), 1500);
     });
-    document.addEventListener("visibilitychange", read);
-    void read();
+    const onVisibility = () => {
+      if (!document.hidden) void read(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    void read(revision > 0);
     return () => {
       active = false;
       unsubscribe();
-      document.removeEventListener("visibilitychange", read);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearTimeout(timer);
       window.clearTimeout(eventTimer);
     };

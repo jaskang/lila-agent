@@ -71,6 +71,18 @@ try {
             {minutes:300,remainingPercent:82,resetsAt:Date.now()+3600000},
             {minutes:10080,remainingPercent:12,resetsAt:Date.now()+86400000},
           ]};
+        case "model.usage.summary":
+          return {
+            range: cmd.range,
+            since: new Date().toISOString(),
+            updatedAt: Date.now(),
+            totals: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, totalTokens: 0, requests: 0, avgLatencyMs: 0 },
+            daily: [{ date: "2026-12-14", inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, totalTokens: 0, requests: 0 }],
+            byProvider: [],
+            byProfile: [],
+          };
+        case "model.provider.balance":
+          return { status: "unsupported" };
         case "model.chatgpt.start":
           return { attempt: "demo", url: "https://auth.openai.com/api/accounts/authorize" };
         case "model.chatgpt.finish":
@@ -100,7 +112,9 @@ try {
   await page.getByRole("progressbar", {name:"每周剩余额度"}).waitFor();
   await key("Escape");
   await page.evaluate(() => store.getState().openAppSettings("models"));
-  await text("当前对话模型").waitFor();
+  await text("任务模型分工").waitFor();
+  await text("查看用量与额度").click();
+  await text("套餐额度与账户余额").waitFor();
   await text("剩余 82%").waitFor();
   await page.evaluate(() => { window.quotaOverride = {status:"ok",plan:"pro",updatedAt:Date.now(),
     windows:[{minutes:10080,remainingPercent:0}]}; });

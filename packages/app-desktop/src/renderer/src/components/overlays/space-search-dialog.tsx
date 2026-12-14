@@ -1,11 +1,13 @@
 import type {
   ExternalEventRecord,
   SpaceHistorySearchResult,
+  SpaceMemory,
   SpaceMessage,
 } from "@lila/protocol";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
+  ExternalLinkIcon,
   LayersIcon,
   LayoutGridIcon,
   MessageSquareIcon,
@@ -16,7 +18,7 @@ import {
   SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,10 +34,44 @@ import {
 import { formatShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
+type SearchScope = "current" | "all";
+
+type ScopedMessage = SpaceMessage & { spaceName?: string };
+type ScopedMemory = SpaceMemory & { spaceName?: string };
+type ScopedEvent = ExternalEventRecord & { spaceName?: string };
+
 type HistoryResponse = {
   query: string;
-  result: SpaceHistorySearchResult | null;
+  scope: SearchScope;
+  messages: ScopedMessage[];
+  memories: ScopedMemory[];
+  events: ScopedEvent[];
+  failed: boolean;
 };
+
+function highlightMatch(text: string, query: string): ReactNode {
+  const tokens = query
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+  if (tokens.length === 0) return text;
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <mark
+        key={i}
+        className="rounded-xs bg-warning/25 px-0.5 text-foreground"
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
@@ -53,20 +89,27 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setView = useWorkspaceStore((s) => s.setView);
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
+  const openSourceMessage = useWorkspaceStore((s) => s.openSourceMessage);
+  const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
   const setComposerQuote = useWorkspaceStore((s) => s.setComposerQuote);
-  const setDark = useWorkspaceStore((s) => s.setDark);
+  const dark = useWorkspaceStore((s) => s.dark);
+  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
 
   const quoting = useRef(false);
   const [input, setInput] = useState("");
+  const [searchScope, setSearchScope] = useState<SearchScope>("current");
   const [response, setResponse] = useState<HistoryResponse | null>(null);
   const [preview, setPreview] = useState<{
     kind: "event" | "memory";
     title: string;
     body: string;
     id: string;
+    spaceId: string;
+    spaceName?: string;
+    connectorId?: string;
   } | null>(null);
-  const [message, setMessage] = useState<SpaceMessage | null>(null);
+  const [message, setMessage] = useState<ScopedMessage | null>(null);
   const query = input.trim();
 
   useEffect(() => {
@@ -75,10 +118,70 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const result = await searchSpaceHistory(space.id, query);
-        if (!cancelled) setResponse({ query, result });
+        if (searchScope === "current" || spaces.length <= 1) {
+          const result = await searchSpaceHistory(space.id, query);
+          if (!cancelled) {
+            setResponse({
+              query,
+              scope: searchScope,
+              messages: result?.messages ?? [],
+              memories: result?.memories ?? [],
+              events: result?.events ?? [],
+              failed: result === null,
+            });
+          }
+          return;
+        }
+        const results = await Promise.all(
+          spaces.map(async (sp) => {
+            try {
+              const res: SpaceHistorySearchResult | null = await searchSpaceHistory(
+                sp.id,
+                query,
+              );
+              return { sp, res };
+            } catch {
+              return { sp, res: null };
+            }
+          }),
+        );
+        if (cancelled) return;
+        const allMessages: ScopedMessage[] = [];
+        const allMemories: ScopedMemory[] = [];
+        const allEvents: ScopedEvent[] = [];
+        let anyOk = false;
+        for (const { sp, res } of results) {
+          if (!res) continue;
+          anyOk = true;
+          for (const m of res.messages ?? []) allMessages.push({ ...m, spaceName: sp.name });
+          for (const mem of res.memories ?? []) allMemories.push({ ...mem, spaceName: sp.name });
+          for (const ev of res.events ?? []) allEvents.push({ ...ev, spaceName: sp.name });
+        }
+        allMessages.sort(
+          (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+        );
+        allEvents.sort(
+          (a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
+        );
+        setResponse({
+          query,
+          scope: searchScope,
+          messages: allMessages.slice(0, 20),
+          memories: allMemories.slice(0, 20),
+          events: allEvents.slice(0, 20),
+          failed: !anyOk,
+        });
       } catch {
-        if (!cancelled) setResponse({ query, result: null });
+        if (!cancelled) {
+          setResponse({
+            query,
+            scope: searchScope,
+            messages: [],
+            memories: [],
+            events: [],
+            failed: true,
+          });
+        }
       }
     }, 160);
 
@@ -86,12 +189,13 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [coreStatus, open, query, searchSpaceHistory, space.id]);
+  }, [coreStatus, open, query, searchScope, searchSpaceHistory, space.id, spaces]);
 
-  const currentResponse = response?.query === query ? response : null;
-  const memories = currentResponse?.result?.memories ?? [];
-  const messages = currentResponse?.result?.messages ?? [];
-  const events: ExternalEventRecord[] = currentResponse?.result?.events ?? [];
+  const currentResponse =
+    response?.query === query && response?.scope === searchScope ? response : null;
+  const memories = currentResponse?.memories ?? [];
+  const messages = currentResponse?.messages ?? [];
+  const events = currentResponse?.events ?? [];
   const close = () => setActiveDialog(null);
   const taskId =
     space.bots.find((bot) => bot.taskId)?.taskId ??
@@ -118,13 +222,18 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
     { label: "管理空间记忆", icon: BookOpenIcon, run: () => openMemoriesView() },
     { label: "外部动态", aliases: "查看动态与简报", icon: RssIcon, run: () => setView("feed") },
     { label: "空间连接", aliases: "配置空间数据源 连接工具", icon: SlidersHorizontalIcon, run: () => setView("scopes") },
-    { label: "应用设置 · 模型设置", aliases: "模型与路由 API Key 密钥", icon: LayersIcon, shortcut: SHORTCUTS.settings(), run: () => openAppSettings("models") },
+    { label: "应用设置 · 模型与 Agent", aliases: "模型设置 模型与路由 API Key 密钥 外部 Agent agy codex", icon: LayersIcon, shortcut: SHORTCUTS.settings(), run: () => openAppSettings("models") },
     { label: "应用设置 · 连接账号", icon: PlugIcon, run: () => openAppSettings("accounts") },
     { label: "应用设置 · 工具与技能", icon: PlugIcon, run: () => openAppSettings("tools") },
     ...(taskId
       ? [{ label: "查看任务轨迹", icon: TerminalIcon, run: () => openTaskSheet(taskId) }]
       : []),
-    { label: "切换浅色 / 深色主题", icon: MoonIcon, run: () => setDark() },
+    {
+      label: dark ? "切换到浅色主题" : "切换到深色主题",
+      aliases: "切换浅色 深色 主题 外观",
+      icon: MoonIcon,
+      run: () => setThemeMode(dark ? "light" : "dark"),
+    },
   ].filter(({ label, aliases }) =>
     query
       .toLowerCase()
@@ -138,7 +247,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
       ? "重新连接后可搜索空间历史与外部动态"
       : !currentResponse
         ? "正在搜索…"
-        : !currentResponse.result
+        : currentResponse.failed
           ? "暂时无法搜索空间历史，请稍后再试"
           : !memories.length &&
               !messages.length &&
@@ -194,32 +303,58 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                 size="sm"
                 onClick={() => {
                   close();
+                  if (preview.spaceId !== space.id) setActiveSpace(preview.spaceId);
                   openMemoriesView(preview.id);
                 }}
               >
                 编辑记忆
               </Button>
             ) : (
-              <Button
-                size="sm"
-                onClick={() => {
-                  quoting.current = true;
-                  close();
-                  setComposerQuote({
-                    label: preview.title,
-                    snippet: preview.body.slice(0, 140),
-                    fullText: preview.body,
-                    sourceId: preview.id,
-                    sourceKind: "event",
-                  });
-                }}
-              >
-                引用追问
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    close();
+                    if (preview.spaceId !== space.id) setActiveSpace(preview.spaceId);
+                    useWorkspaceStore.setState({ eventTargetId: preview.id });
+                    setView("feed");
+                  }}
+                >
+                  <ExternalLinkIcon className="size-3.5" />
+                  <span>在动态中查看</span>
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    quoting.current = true;
+                    close();
+                    if (preview.spaceId !== space.id) setActiveSpace(preview.spaceId);
+                    setComposerQuote({
+                      label: preview.title,
+                      snippet: preview.body.slice(0, 140),
+                      fullText: preview.body,
+                      sourceId: preview.id,
+                      sourceKind: "event",
+                    });
+                  }}
+                >
+                  引用追问
+                </Button>
+              </div>
             )}
           </div>
-          <strong className="wrap-anywhere">{preview.title}</strong>
-          <p className="overflow-auto whitespace-pre-wrap wrap-anywhere text-sm">{preview.body}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="wrap-anywhere">{highlightMatch(preview.title, query)}</strong>
+            {preview.spaceName && searchScope === "all" && (
+              <Badge variant="secondary" className="text-xs">
+                {preview.spaceName}
+              </Badge>
+            )}
+          </div>
+          <p className="select-text overflow-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+            {highlightMatch(preview.body, query)}
+          </p>
         </div>
       ) : message ? (
         <div className="flex max-h-[55vh] min-w-0 flex-col">
@@ -231,6 +366,31 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
             <div className="flex items-center gap-1.5">
               {message.archivedInSummaryId && <Badge variant="secondary">已归档</Badge>}
               <Button
+                variant="outline"
+                size="xs"
+                className="h-7 gap-1 rounded-md px-2.5 text-xs"
+                onClick={() => {
+                  const targetMsgId = message.id;
+                  const targetSpaceId = message.spaceId;
+                  const loadedInSpace = spaces
+                    .find((sp) => sp.id === targetSpaceId)
+                    ?.messages.some((m) => m.id === targetMsgId);
+                  close();
+                  if (loadedInSpace) {
+                    jumpToElement(`msg-${targetMsgId}`, {
+                      spaceId: targetSpaceId,
+                      clearTopic: true,
+                    });
+                  } else {
+                    if (targetSpaceId !== space.id) setActiveSpace(targetSpaceId);
+                    void openSourceMessage(targetMsgId);
+                  }
+                }}
+              >
+                <MessageSquareIcon className="size-3" />
+                <span>查看上下文</span>
+              </Button>
+              <Button
                 variant="secondary"
                 size="xs"
                 className="h-7 gap-1 rounded-md px-2.5 text-xs"
@@ -239,6 +399,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                   const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
                   quoting.current = true;
                   close();
+                  if (message.spaceId !== space.id) setActiveSpace(message.spaceId);
                   setComposerQuote({
                     label: `${sender} 的历史消息`,
                     snippet: `${snippet}${trimmed.length > 140 ? "…" : ""}`,
@@ -256,6 +417,11 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
           <div className="min-h-0 overflow-auto px-4 py-3">
             <p className="mb-2 flex flex-wrap items-baseline gap-2 text-sm font-medium">
               {sender}
+              {message.spaceName && searchScope === "all" && (
+                <Badge variant="secondary" className="text-xs font-normal">
+                  {message.spaceName}
+                </Badge>
+              )}
               <time
                 className="text-xs font-normal text-muted-foreground"
                 dateTime={message.createdAt}
@@ -265,7 +431,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
             </p>
             {message.senderType === "user" ? (
               <p className="select-text text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-                {message.content}
+                {highlightMatch(message.content, query)}
               </p>
             ) : (
               <MarkdownContent content={message.content} />
@@ -281,8 +447,51 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
               if (value.trim() !== query) setResponse(null);
               setInput(value);
             }}
-            placeholder={`搜索「${space.name}」对话、记忆、外部动态，或切空间…`}
+            placeholder={
+              searchScope === "all"
+                ? "搜索全部空间的对话、记忆、外部动态，或执行命令…"
+                : `搜索「${space.name}」对话、记忆、外部动态，或切空间…`
+            }
           />
+          {spaces.length > 1 && (
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-xs">
+              <span className="text-muted-foreground">搜索范围</span>
+              <div className="inline-flex items-center gap-1 rounded-lg bg-surface p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (searchScope !== "current") {
+                      setResponse(null);
+                      setSearchScope("current");
+                    }
+                  }}
+                  className={
+                    searchScope === "current"
+                      ? "rounded-md bg-background px-2 py-0.5 font-medium text-foreground shadow-2xs"
+                      : "rounded-md px-2 py-0.5 text-muted-foreground hover:text-foreground"
+                  }
+                >
+                  当前空间（{space.name}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (searchScope !== "all") {
+                      setResponse(null);
+                      setSearchScope("all");
+                    }
+                  }}
+                  className={
+                    searchScope === "all"
+                      ? "rounded-md bg-background px-2 py-0.5 font-medium text-foreground shadow-2xs"
+                      : "rounded-md px-2 py-0.5 text-muted-foreground hover:text-foreground"
+                  }
+                >
+                  全部空间 ({spaces.length})
+                </button>
+              </div>
+            </div>
+          )}
           <CommandList label="搜索结果">
             {status && (
               <p role="status" className="px-3 py-5 text-center text-sm text-muted-foreground">
@@ -316,7 +525,14 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                     onSelect={() => setMessage(item)}
                   >
                     <MessageSquareIcon />
-                    <span className="min-w-0 flex-1 truncate">{item.content}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {highlightMatch(item.content, query)}
+                    </span>
+                    {searchScope === "all" && item.spaceName && (
+                      <Badge variant="secondary" className="shrink-0 text-xs font-normal">
+                        {item.spaceName}
+                      </Badge>
+                    )}
                     {item.archivedInSummaryId && (
                       <span className="text-xs text-muted-foreground">已归档</span>
                     )}
@@ -336,14 +552,23 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                         title: item.title,
                         body: item.content,
                         id: item.id,
+                        spaceId: item.spaceId,
+                        spaceName: item.spaceName,
                       })
                     }
                   >
                     <BookOpenIcon />
-                    <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
-                    <span className="max-w-1/2 truncate text-xs text-muted-foreground">
-                      {item.content}
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {highlightMatch(item.title, query)}
                     </span>
+                    <span className="max-w-1/2 truncate text-xs text-muted-foreground">
+                      {highlightMatch(item.content, query)}
+                    </span>
+                    {searchScope === "all" && item.spaceName && (
+                      <Badge variant="secondary" className="shrink-0 text-xs font-normal">
+                        {item.spaceName}
+                      </Badge>
+                    )}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -360,13 +585,21 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                         title: ev.connectorId + " · " + ev.author,
                         body: [ev.title, ev.body].filter(Boolean).join("\n\n"),
                         id: ev.id,
+                        spaceId: ev.spaceId,
+                        spaceName: ev.spaceName,
+                        connectorId: ev.connectorId,
                       })
                     }
                   >
                     <RssIcon />
                     <span className="min-w-0 flex-1 truncate font-medium">
-                      {ev.title ?? ev.body}
+                      {highlightMatch(ev.title ?? ev.body, query)}
                     </span>
+                    {searchScope === "all" && ev.spaceName && (
+                      <Badge variant="secondary" className="shrink-0 text-xs font-normal">
+                        {ev.spaceName}
+                      </Badge>
+                    )}
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {ev.author}
                     </span>
@@ -401,7 +634,15 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <Kbd>{SHORTCUTS.toggleLeft()}</Kbd>
-                  <span>收起左栏</span>
+                  <span>左栏</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>{SHORTCUTS.toggleRight()}</Kbd>
+                  <span>右栏</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>{SHORTCUTS.focusComposer()}</Kbd>
+                  <span>聚焦输入</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Kbd>{SHORTCUTS.settings()}</Kbd>

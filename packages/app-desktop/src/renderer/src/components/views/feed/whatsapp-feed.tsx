@@ -894,15 +894,16 @@ export function WhatsAppFeed({
                           )}
                         </div>
 
-                        {/* Floating hover toolbar positioned outside the bubble */}
+                        {/* Floating hover toolbar with seamless bridge padding (no hover gap flicker) */}
                         <div
                           className={cn(
-                            "absolute bottom-1 flex items-center gap-0.5 rounded-lg bg-popover/95 p-0.5 opacity-0 shadow-xs ring-1 ring-border transition-opacity group-hover/bubble:opacity-100 focus-within:opacity-100",
+                            "pointer-events-none absolute bottom-1 opacity-0 transition-opacity group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100",
                             msg.isFromMe
-                              ? "right-full mr-1.5"
-                              : "left-full ml-1.5",
+                              ? "right-full pr-1.5"
+                              : "left-full pl-1.5",
                           )}
                         >
+                          <div className="flex items-center gap-0.5 rounded-lg bg-popover/95 p-0.5 shadow-xs ring-1 ring-border">
                           <Button
                             type="button"
                             variant="ghost"
@@ -970,6 +971,7 @@ export function WhatsAppFeed({
                               <CopyIcon className="size-3.5" />
                             )}
                           </Button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -998,16 +1000,17 @@ export function WhatsAppFeed({
               aria-label={"回复 " + activeThread.name}
               value={replyIntent}
               onChange={(e) => setReplyIntent(e.target.value)}
-              placeholder="输入要点，让 Lila 起草回复…"
+              placeholder="输入回复要点，转到主对话让 Lila 起草…"
               className="h-9 flex-1 rounded-lg bg-surface text-sm"
             />
             <Button
               type="submit"
               size="sm"
+              title="带入主对话输入框，确认后由 Lila 起草并请你签字发送"
               className="h-9 shrink-0 gap-1.5 rounded-lg px-3.5 text-xs"
             >
               <SendIcon className="size-3.5" />
-              <span>起草回复</span>
+              <span>去对话起草</span>
             </Button>
           </form>
         </div>

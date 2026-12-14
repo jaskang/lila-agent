@@ -40,6 +40,7 @@ import {
   sameModelTarget,
   describeModelError,
   defaultModelIdForKind,
+  fetchProviderBalance,
   fetchProviderModels,
   type ModelGateway,
 } from "../model/gateway.js";
@@ -55,6 +56,10 @@ import {
   type AttachmentRepository,
 } from "../storage/attachments.js";
 import type { ModelSettingsRepository } from "../storage/model-settings.js";
+import {
+  createEmptyUsageSummary,
+  type ModelUsageRepository,
+} from "../storage/model-usage.js";
 import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 import type { TaskRepository } from "../storage/tasks.js";
@@ -157,6 +162,7 @@ export interface CoreServerOptions {
   plugins?: PluginRepository;
   connectors: ConnectorRegistry;
   modelSettings: ModelSettingsRepository;
+  modelUsage?: ModelUsageRepository;
   gateway: ModelGateway;
   secrets: SecretStore;
   dataDir?: string;
@@ -181,6 +187,7 @@ export class CoreWsServer {
   private readonly plugins?: PluginRepository;
   private readonly connectors: ConnectorRegistry;
   private readonly modelSettings: ModelSettingsRepository;
+  private readonly modelUsage?: ModelUsageRepository;
   private readonly quota = new CodexQuotaReader();
   private readonly gateway: ModelGateway;
   private readonly secrets: SecretStore;
@@ -201,15 +208,24 @@ export class CoreWsServer {
     this.plugins = options.plugins;
     this.connectors = options.connectors;
     this.modelSettings = options.modelSettings;
+    this.modelUsage = options.modelUsage;
     this.gateway = options.gateway;
+    if (this.modelUsage) {
+      const usageRepo = this.modelUsage;
+      this.gateway.setUsageRecorder((event) => {
+        usageRepo.record(event);
+        this.broadcast({ kind: "event", type: "model.usage.recorded" });
+      });
+    }
     this.secrets = options.secrets;
     this.providerTester = options.providerTester ?? defaultProviderTester;
     this.executors = new CodingExecutorRegistry(
       options.gateway,
       {
-        codex_app_server: new CodexAppServerExecutor(() =>
-          this.broadcast({ kind: "event", type: "model.chatgpt.quota.changed" }),
-        ),
+        codex_app_server: new CodexAppServerExecutor(() => {
+          this.quota.invalidate();
+          this.broadcast({ kind: "event", type: "model.chatgpt.quota.changed" });
+        }),
         ...options.executorOverrides,
       },
     );
@@ -1054,7 +1070,28 @@ export class CoreWsServer {
         if (provider?.kind !== "chatgpt") throw new Error("请选择 ChatGPT 账号。");
         const account = await readChatGptAccount(this.secrets, provider.secretRef);
         if (!account?.session) throw new Error("请先登录 ChatGPT。");
-        const data = await this.quota.read(account.email, account.workspaceId);
+        const data = await this.quota.read(account.email, account.workspaceId, {
+          force: cmd.force,
+        });
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data });
+        return;
+      }
+      case "model.usage.summary": {
+        const data = this.modelUsage
+          ? this.modelUsage.getSummary(cmd.range)
+          : createEmptyUsageSummary(cmd.range);
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data });
+        return;
+      }
+      case "model.provider.balance": {
+        const provider = this.modelSettings.getProvider(cmd.providerId);
+        if (!provider) throw new Error("找不到所选模型服务商。");
+        const apiKey = await this.gateway.resolveApiKey(provider);
+        const data = await fetchProviderBalance({
+          kind: provider.kind,
+          baseUrl: provider.baseUrl,
+          apiKey,
+        });
         this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data });
         return;
       }
@@ -1282,6 +1319,7 @@ export class CoreWsServer {
             providerId: cmd.providerId,
             modelId: cmd.modelId,
             temperature: cmd.temperature,
+            reasoningEffort: cmd.reasoningEffort,
           },
           this.secrets,
           this.gateway,

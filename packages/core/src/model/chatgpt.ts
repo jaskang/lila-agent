@@ -67,17 +67,48 @@ function parseSession(tokens: z.infer<typeof tokenResponse>, previous?: Session)
   };
 }
 
+function isPreConnectNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause;
+  const code = typeof cause?.code === "string" ? cause.code : "";
+  const message = typeof cause?.message === "string" ? cause.message : "";
+  return (
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    /before secure TLS connection was established/i.test(message)
+  );
+}
+
 async function exchange(params: Record<string, string>, signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(15000);
-  const response = await fetch(issuer + "/api/accounts/oauth/token", {
-    method: "POST",
-    redirect: "error",
-    body: new URLSearchParams({ ...params, resource }),
-    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-  });
-  if (!response.ok) {
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await delay(350);
+    const timeout = AbortSignal.timeout(15000);
+    try {
+      response = await fetch(issuer + "/api/accounts/oauth/token", {
+        method: "POST",
+        redirect: "error",
+        body: new URLSearchParams({ ...params, resource }),
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      });
+      break;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (attempt === 0 && isPreConnectNetworkError(err)) continue;
+      const cause = (err as { cause?: { code?: unknown; message?: unknown } })?.cause;
+      const detail =
+        typeof cause?.code === "string"
+          ? cause.code
+          : typeof cause?.message === "string"
+            ? cause.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+      throw new Error(`无法连接 ChatGPT 认证服务（${detail}），请检查网络或代理设置后重试。`);
+    }
+  }
+  if (!response || !response.ok) {
     throw new Error(
-      response.status >= 500
+      response && response.status >= 500
         ? "ChatGPT 暂时无法连接，请稍后重试。"
         : "ChatGPT 授权已失效，请重新登录。",
     );

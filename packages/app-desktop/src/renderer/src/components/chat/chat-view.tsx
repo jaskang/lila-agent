@@ -9,7 +9,9 @@ import {
   ChevronUpIcon,
   CopyIcon,
   KeyRoundIcon,
+  PencilIcon,
   PlugIcon,
+  PlusIcon,
   QuoteIcon,
   RotateCwIcon,
   SparklesIcon,
@@ -113,6 +115,7 @@ export function ChatView() {
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const setComposerQuote = useWorkspaceStore((s) => s.setComposerQuote);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
+  const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const resolvingPendingIds = useWorkspaceStore((s) => s.resolvingPendingIds);
@@ -260,6 +263,18 @@ export function ChatView() {
       : ["如何把本地代码目录或外部工具接入这个空间？"]),
   ];
 
+  const retryFailedActionCard = (pendingItem: (typeof space.pendingItems)[number]) => {
+    const details = [
+      pendingItem.prTitle ? `标题：${pendingItem.prTitle}` : "",
+      pendingItem.draft ? `内容：${pendingItem.draft}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    fillComposer(
+      `刚才「${pendingItem.title}」执行失败${pendingItem.executionError ? `（${pendingItem.executionError}）` : ""}，请帮我核对参数并重新发起一次确认：\n${details}`.trim(),
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Main Pane Header */}
@@ -268,50 +283,58 @@ export function ChatView() {
           {space.name}
         </span>
 
-        {(hasMultipleTopics || isFiltered) && (
-          <div className="flex shrink-0 items-center gap-1">
-            <Select
-              value={activeTopic}
-              onValueChange={(topic) => { if (topic) setActiveTopic(topic); }}
+        <div className="flex shrink-0 items-center gap-1">
+          <Select
+            value={activeTopic}
+            onValueChange={(topic) => {
+              if (topic === "__manage_topics__") {
+                openSpaceSettings("general");
+                return;
+              }
+              if (topic) setActiveTopic(topic);
+            }}
+          >
+            <SelectTrigger
+              ref={topicTrigger}
+              size="sm"
+              aria-label="按主题筛选"
+              className={cn("max-w-44", isFiltered && "text-info-foreground")}
             >
-              <SelectTrigger
-                ref={topicTrigger}
-                size="sm"
-                aria-label="按主题筛选"
-                className={cn("max-w-44", isFiltered && "text-info-foreground")}
-              >
-                <SelectValue>
-                  {isFiltered && <StatusDot tone={topicObj.dot} />}
-                  <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent align="end" alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {space.topics.map((topic) => (
-                    <SelectItem key={topic.id} value={topic.id}>
-                      {topic.id !== "all" && <StatusDot tone={topic.dot} />}
-                      {topic.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {isFiltered && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="清除主题筛选"
-                onClick={() => {
-                  setActiveTopic("all");
-                  topicTrigger.current?.focus();
-                }}
-              >
-                <XIcon />
-              </Button>
-            )}
-          </div>
-        )}
+              <SelectValue>
+                {isFiltered && <StatusDot tone={topicObj.dot} />}
+                <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {space.topics.map((topic) => (
+                  <SelectItem key={topic.id} value={topic.id}>
+                    {topic.id !== "all" && <StatusDot tone={topic.dot} />}
+                    {topic.name}
+                  </SelectItem>
+                ))}
+                <SelectItem value="__manage_topics__" className="text-muted-foreground">
+                  <PlusIcon className="size-3.5" />
+                  <span>管理 / 新建主题…</span>
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {isFiltered && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="清除主题筛选"
+              onClick={() => {
+                setActiveTopic("all");
+                topicTrigger.current?.focus();
+              }}
+            >
+              <XIcon />
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Sticky pending banner when right pane is collapsed */}
@@ -669,6 +692,30 @@ export function ChatView() {
                                   variant="ghost"
                                   size="icon-sm"
                                   className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                  aria-label="编辑并重发"
+                                  title="填入输入框重新编辑"
+                                  onClick={() => fillComposer(msg.content)}
+                                >
+                                  <PencilIcon className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                                  aria-label="引用追问"
+                                  title="引用追问"
+                                  onClick={() =>
+                                    quoteMessage("我的消息", msg.content, msg.id)
+                                  }
+                                >
+                                  <QuoteIcon className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-7 rounded-md text-muted-foreground hover:text-foreground"
                                   aria-label="复制消息"
                                   title="复制消息"
                                   onClick={() => copyMessageText(msg.id, msg.content)}
@@ -886,6 +933,9 @@ export function ChatView() {
                                     onOpenDiff={() =>
                                       openTaskSheet(pendingItem.taskId)
                                     }
+                                    onRetryFailed={() =>
+                                      retryFailedActionCard(pendingItem)
+                                    }
                                     onResolve={(decision, extra) =>
                                       resolvePending(
                                         pendingItem.id,
@@ -1019,6 +1069,7 @@ export function ChatView() {
                             updatePendingField(pendingItem.id, key, val)
                           }
                           onOpenDiff={() => openTaskSheet(pendingItem.taskId)}
+                          onRetryFailed={() => retryFailedActionCard(pendingItem)}
                           onResolve={(decision, extra) =>
                             resolvePending(pendingItem.id, decision, extra)
                           }

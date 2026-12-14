@@ -8,6 +8,8 @@ import {
   ExternalLinkIcon,
   FileDiffIcon,
   HelpCircleIcon,
+  MessageSquareIcon,
+  RotateCwIcon,
   TerminalIcon,
   XIcon,
 } from "lucide-react";
@@ -16,6 +18,7 @@ import { ChannelGlyph, StatusDot } from "@/components/icons/brand-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { resolveSuccessLabel } from "@/store/pending-mapper";
 import {
@@ -33,6 +36,7 @@ interface ActionCardProps {
   onPrTitleChange: (title: string) => void;
   onFieldChange?: (fieldKey: string, value: string) => void;
   onOpenDiff: () => void;
+  onRetryFailed?: () => void;
   onResolve: (
     decision: "approved" | "rejected" | "answered",
     extra?: { answer?: string; note?: string },
@@ -65,6 +69,7 @@ export function ActionCard({
   onPrTitleChange,
   onFieldChange,
   onOpenDiff,
+  onRetryFailed,
   onResolve,
 }: ActionCardProps) {
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
@@ -90,6 +95,8 @@ export function ActionCard({
         field.value.includes(item.baseBranch!),
     );
   const [commandNote, setCommandNote] = useState("");
+  const [showRejectNote, setShowRejectNote] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
   const [answerText, setAnswerText] = useState("");
   const [expanded, setExpanded] = useState(isExecutionFailed);
   const draftRef = useRef<HTMLTextAreaElement>(null);
@@ -189,6 +196,22 @@ export function ActionCard({
       onPrTitleChange(value);
     } else {
       onDraftChange(value);
+    }
+  };
+
+  const handleShortcutSubmit = (e: React.KeyboardEvent) => {
+    if (
+      !cannotSubmit &&
+      !isQuestion &&
+      (e.metaKey || e.ctrlKey) &&
+      e.key === "Enter" &&
+      !e.nativeEvent.isComposing
+    ) {
+      e.preventDefault();
+      onResolve(
+        "approved",
+        commandNote.trim() ? { note: commandNote.trim() } : undefined,
+      );
     }
   };
 
@@ -297,16 +320,32 @@ export function ActionCard({
         {expanded && (
           <div className="flex flex-col gap-2.5 border-t border-border/70 px-3 py-2.5">
             {isExecutionFailed && (
-              <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-xs leading-relaxed text-destructive-foreground">
-                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium">外部系统提交未成功，请核对后决定是否重新发起</div>
-                  {item.executionError && (
-                    <div className="mt-0.5 select-text break-words opacity-90">
-                      {item.executionError}
-                    </div>
-                  )}
+              <div className="flex flex-col gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-xs leading-relaxed text-destructive-foreground">
+                <div className="flex items-start gap-2">
+                  <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">外部系统提交未成功，请核对后决定是否重新发起</div>
+                    {item.executionError && (
+                      <div className="mt-0.5 select-text break-words opacity-90">
+                        {item.executionError}
+                      </div>
+                    )}
+                  </div>
                 </div>
+                {onRetryFailed && (
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                      onClick={onRetryFailed}
+                    >
+                      <RotateCwIcon className="size-3" />
+                      <span>修改后重新发起</span>
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -316,7 +355,7 @@ export function ActionCard({
                   const val = getFieldValue(field.fieldKey, field.value);
                   return (
                     <div key={`${field.label}-${idx}`} className="flex flex-col gap-0.5">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {field.label}
                       </span>
                       <p className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
@@ -538,15 +577,16 @@ export function ActionCard({
                 const singleLine = isSingleLineField(field.fieldKey, field.label);
                 return (
                   <div key={`ed-${key}`} className="flex flex-col gap-1 px-3.5 py-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                       <span>{field.label}</span>
-                      <span className="opacity-75">可编辑</span>
+                      <span className="text-muted-foreground/75">可编辑</span>
                     </div>
                     {singleLine ? (
                       <input
                         type="text"
                         value={val}
                         disabled={disabled}
+                        onKeyDown={handleShortcutSubmit}
                         onChange={(e) =>
                           handleStructuredFieldChange(key, e.target.value)
                         }
@@ -558,6 +598,7 @@ export function ActionCard({
                         rows={Math.min(8, Math.max(2, val.split("\n").length))}
                         value={val}
                         disabled={disabled}
+                        onKeyDown={handleShortcutSubmit}
                         onChange={(e) =>
                           handleStructuredFieldChange(key, e.target.value)
                         }
@@ -609,6 +650,7 @@ export function ActionCard({
                 type="text"
                 value={item.prTitle ?? ""}
                 disabled={disabled}
+                onKeyDown={handleShortcutSubmit}
                 onChange={(e) => onPrTitleChange(e.target.value)}
                 aria-label="Pull Request 标题"
                 className="w-full border-0 bg-transparent text-sm font-semibold tracking-tight text-foreground outline-none disabled:opacity-75"
@@ -619,6 +661,7 @@ export function ActionCard({
               rows={2}
               value={item.draft}
               disabled={disabled}
+              onKeyDown={handleShortcutSubmit}
               onChange={(e) => onDraftChange(e.target.value)}
               aria-label="Pull Request 说明"
               className="block w-full resize-none border-0 bg-transparent px-3.5 pt-0.5 pb-2.5 text-sm leading-relaxed text-muted-foreground outline-none disabled:opacity-75"
@@ -727,12 +770,61 @@ export function ActionCard({
             rows={2}
             value={item.draft}
             disabled={disabled}
+            onKeyDown={handleShortcutSubmit}
             onChange={(e) => onDraftChange(e.target.value)}
             aria-label="消息草稿"
             className="block w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 py-3 text-sm leading-relaxed text-foreground outline-none disabled:opacity-75"
           />
         )}
       </div>
+
+      {/* Optional inline revision note when rejecting a write action */}
+      {!resolved && !isQuestion && !isCommand && showRejectNote && (
+        <div className="flex items-center gap-1.5 px-2 pt-2">
+          <Input
+            autoFocus
+            value={rejectNote}
+            disabled={disabled}
+            onChange={(e) => setRejectNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (!cannotSubmit && e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                onResolve(
+                  "rejected",
+                  rejectNote.trim() ? { note: rejectNote.trim() } : undefined,
+                );
+              }
+            }}
+            placeholder="填写驳回或修改意见（如：语气再委婉些），Enter 驳回…"
+            className="h-7 flex-1 rounded-md bg-background text-xs"
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            disabled={cannotSubmit}
+            className="h-7 shrink-0 rounded-md px-2.5 text-xs"
+            onClick={() =>
+              onResolve(
+                "rejected",
+                rejectNote.trim() ? { note: rejectNote.trim() } : undefined,
+              )
+            }
+          >
+            确认驳回
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="size-7 shrink-0 rounded-md text-muted-foreground"
+            aria-label="收起修改意见"
+            onClick={() => setShowRejectNote(false)}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        </div>
+      )}
 
       {/* Seamless Action Footer */}
       {!resolved && (
@@ -766,17 +858,29 @@ export function ActionCard({
               </>
             ) : (
               <>
+                {!isCommand && !showRejectNote && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={cannotSubmit}
+                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                    title="带修改意见驳回，便于让 Lila 重写"
+                    onClick={() => setShowRejectNote(true)}
+                  >
+                    <MessageSquareIcon className="size-3" />
+                    <span>提意见</span>
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"
                   disabled={cannotSubmit}
                   className="h-7 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() =>
-                    onResolve(
-                      "rejected",
-                      commandNote.trim() ? { note: commandNote.trim() } : undefined,
-                    )
-                  }
+                  onClick={() => {
+                    const note = (isCommand ? commandNote : rejectNote).trim();
+                    onResolve("rejected", note ? { note } : undefined);
+                  }}
                 >
                   驳回
                 </Button>
@@ -784,6 +888,7 @@ export function ActionCard({
                   variant={isCommand ? "destructive" : "default"}
                   size="sm"
                   disabled={cannotSubmit}
+                  title={`快捷提交（${SHORTCUTS.submitCard()}）`}
                   className="h-7 gap-1.5 rounded-lg px-3 text-xs font-medium"
                   onClick={() =>
                     onResolve(

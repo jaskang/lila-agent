@@ -1,6 +1,9 @@
-import type { BotExecutorKind } from "@lila/protocol";
 import { ArrowLeftIcon, CheckIcon } from "lucide-react";
 import { useState } from "react";
+import {
+  BotDriverEditor,
+  type BotDriverValue,
+} from "@/components/overlays/bot-driver-config";
 import { SpaceSearchDialog } from "@/components/overlays/space-search-dialog";
 import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -16,11 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
-import { EXECUTOR_DISPLAY_NAMES } from "@/lib/formatters";
+import { isExternalAgentExecutor } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
@@ -128,11 +127,10 @@ export function WorkspaceDialogs() {
     useState<string>("work-default");
   const [selectedPreset, setSelectedPreset] = useState<BotPreset | null>(null);
   const [customBotName, setCustomBotName] = useState("");
-  const [selectedExecutor, setSelectedExecutor] =
-    useState<BotExecutorKind>("builtin");
-
-  const unavailable = executorStatuses.find((st) => st.kind === selectedExecutor && !st.available);
-  const agyStatus = executorStatuses.find((st) => st.kind === "agy_acp");
+  const [botDriver, setBotDriver] = useState<BotDriverValue>({
+    executorKind: "builtin",
+    executorConfig: null,
+  });
 
   const close = () => {
     setActiveDialog(null);
@@ -144,12 +142,20 @@ export function WorkspaceDialogs() {
     space.bots.map((b) => b.roleKey).filter(Boolean),
   );
 
+  const override = botDriver.executorConfig?.modelOverride;
+  const incompleteCustomModel = Boolean(
+    !isExternalAgentExecutor(botDriver.executorKind) &&
+      override &&
+      (!override.providerId || !override.modelId.trim()),
+  );
+
   const confirmAddBot = () => {
-    if (!selectedPreset) return;
+    if (!selectedPreset || incompleteCustomModel) return;
     const trimmed = customBotName.trim() || selectedPreset.name;
     addBot({
       ...selectedPreset,
-      executorKind: selectedExecutor,
+      executorKind: botDriver.executorKind,
+      executorConfig: botDriver.executorConfig,
       name: trimmed,
       avatar: trimmed.slice(0, 1) || selectedPreset.avatar,
     });
@@ -172,14 +178,14 @@ export function WorkspaceDialogs() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-[460px]">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle className="text-base">
               {selectedPreset ? `配置「${selectedPreset.name}」` : `为「${space.name}」添加成员`}
             </DialogTitle>
             <DialogDescription className="text-xs">
               {selectedPreset
-                ? "确认称呼后即可加入当前空间，之后可以在空间设置中调整执行引擎。"
+                ? "确认称呼并选择驱动方式（模型服务商或本机外部 Agent），之后可随时在空间设置中调整。"
                 : "在对话中 @ 成员即可在后台异步处理任务。"}
             </DialogDescription>
           </DialogHeader>
@@ -222,54 +228,14 @@ export function WorkspaceDialogs() {
                 />
               </div>
 
-              <details className="text-xs" open={unavailable ? true : undefined}>
-                <summary className="cursor-pointer text-muted-foreground">
-                  执行引擎 · {EXECUTOR_DISPLAY_NAMES[selectedExecutor].label}
-                </summary>
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <Label htmlFor="new-bot-executor" className="text-xs">
-                    执行引擎
-                  </Label>
-                  <NativeSelect
-                    id="new-bot-executor"
-                    value={selectedExecutor}
-                    onChange={(e) => setSelectedExecutor(e.target.value as BotExecutorKind)}
-                    className="w-full bg-background text-sm"
-                  >
-                    <NativeSelectOption value="builtin">
-                      {EXECUTOR_DISPLAY_NAMES.builtin.label}
-                    </NativeSelectOption>
-                    <NativeSelectOption value="agy_acp">
-                      {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
-                      {agyStatus?.available ? " · 已就绪" : ""}
-                    </NativeSelectOption>
-                    <NativeSelectOption value="pi_coding">
-                      {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
-                    </NativeSelectOption>
-                    <NativeSelectOption value="codex_app_server">
-                      {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
-                    </NativeSelectOption>
-                  </NativeSelect>
-                  {unavailable && (
-                    <div className="flex flex-wrap items-center gap-2 text-warning-foreground">
-                      {unavailable.reason || "当前引擎不可用"}
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setSelectedExecutor("builtin")}
-                      >
-                        改用内置引擎
-                      </Button>
-                    </div>
-                  )}
-                  {!unavailable && selectedExecutor === "agy_acp" && (
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      将复用本机 Antigravity CLI
-                      沙箱执行，并自动挂载当前空间的只读记忆与动态查询能力。
-                    </p>
-                  )}
-                </div>
-              </details>
+              <div className="flex flex-col gap-1.5">
+                <Label className="text-xs">驱动方式</Label>
+                <BotDriverEditor
+                  roleKey={selectedPreset.roleKey}
+                  value={botDriver}
+                  onChange={setBotDriver}
+                />
+              </div>
 
               <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
                 <Button
@@ -288,6 +254,7 @@ export function WorkspaceDialogs() {
                 <Button
                   type="button"
                   size="sm"
+                  disabled={incompleteCustomModel}
                   onClick={confirmAddBot}
                 >
                   确认添加
@@ -304,7 +271,22 @@ export function WorkspaceDialogs() {
                     type="button"
                     onClick={() => {
                       setSelectedPreset(tpl);
-                      setSelectedExecutor(tpl.executorKind);
+                      // Prefer ready external coding agent (agy / codex) for engineers; fall back to model-driven
+                      let defaultKind: BotDriverValue["executorKind"] = tpl.executorKind;
+                      if (tpl.roleKey === "engineer") {
+                        const readyAgy = executorStatuses.find(
+                          (st) => st.kind === "agy_acp" && st.available,
+                        );
+                        const readyCodex = executorStatuses.find(
+                          (st) => st.kind === "codex_app_server" && st.available,
+                        );
+                        if (readyAgy) defaultKind = "agy_acp";
+                        else if (readyCodex) defaultKind = "codex_app_server";
+                      }
+                      setBotDriver({
+                        executorKind: defaultKind,
+                        executorConfig: null,
+                      });
                       setCustomBotName(
                         alreadyAdded ? `${tpl.name} 2` : tpl.name,
                       );
@@ -436,7 +418,7 @@ export function WorkspaceDialogs() {
                             <div className="mt-0.5 text-xs text-muted-foreground">
                               {tpl.desc}
                             </div>
-                            <div className="mt-1 text-[11px] text-muted-foreground/85">
+                            <div className="mt-1 text-xs text-muted-foreground/75">
                               {tpl.defaultsMeta}
                             </div>
                           </div>

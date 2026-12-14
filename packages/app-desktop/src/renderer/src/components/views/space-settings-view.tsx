@@ -1,22 +1,25 @@
 import { NAME_LIMITS } from "@lila/protocol";
 import { useDraft } from "@/hooks/use-draft";
 import { isDesktopOffline } from "@/store/workspace-store";
-import type { AgyAcpMode, BotExecutorKind } from "@lila/protocol";
 import { useEffect, useState, useRef } from "react";
 import {
   ArchiveIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  ArrowUpRightIcon,
   ClockIcon,
+  CpuIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   SlidersHorizontalIcon,
+  TerminalIcon,
   Trash2Icon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
+import {
+  BotConfigDialog,
+  describeBotDriver,
+} from "@/components/overlays/bot-driver-config";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -32,10 +35,10 @@ import {
   buildCronFromPreset,
   schedulePreset,
   computePresetNextRun,
-  EXECUTOR_DISPLAY_NAMES,
   formatCronHuman,
   formatNextRunTime,
   getLocalTimezone,
+  isExternalAgentExecutor,
   type ScheduleFrequency,
 } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -56,10 +59,9 @@ export function SpaceSettingsView() {
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const removeBot = useWorkspaceStore((s) => s.removeBot);
   const updateBotExecutor = useWorkspaceStore((s) => s.updateBotExecutor);
+  const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
+  const modelSettings = useWorkspaceStore((s) => s.modelSettings);
   const executorStatuses = useWorkspaceStore((s) => s.executorStatuses);
-  const refreshExecutorStatuses = useWorkspaceStore(
-    (s) => s.refreshExecutorStatuses,
-  );
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const toggleSchedule = useWorkspaceStore((s) => s.toggleSchedule);
   const upsertSchedule = useWorkspaceStore((s) => s.upsertSchedule);
@@ -109,10 +111,13 @@ export function SpaceSettingsView() {
   const editForm = useRef<HTMLInputElement>(null);
 
   const [confirmRemoveBot, setConfirmRemoveBot] = useState<SpaceBot | null>(null);
+  const [configuringBot, setConfiguringBot] = useState<SpaceBot | null>(null);
   const [confirmDeleteSched, setConfirmDeleteSched] = useState<SpaceSchedule | null>(null);
+  const [confirmArchiveTopic, setConfirmArchiveTopic] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [confirmArchiveSpace, setConfirmArchiveSpace] = useState(false);
-  const [showAdvancedExecutor, setShowAdvancedExecutor] = useState(false);
-  const [refreshingExecutors, setRefreshingExecutors] = useState(false);
 
   useEffect(() => {
     setNameDraft(space.name);
@@ -146,23 +151,6 @@ export function SpaceSettingsView() {
   ];
 
   const customTopics = space.topics.filter((t) => t.id !== "all");
-  const workerBots = space.bots.filter(
-    (b) => !(b.isLead ?? b.id.startsWith("lead")),
-  );
-  const agyStatus = executorStatuses.find((st) => st.kind === "agy_acp");
-  const agyModels = agyStatus?.availableModels ?? [];
-  const agyThoughtLevels = agyStatus?.availableThoughtLevels ?? [
-    { id: "low", name: "Low" },
-    { id: "medium", name: "Medium" },
-    { id: "high", name: "High" },
-    { id: "xhigh", name: "Extra" },
-  ];
-  const agyModes = agyStatus?.availableModes ?? [
-    { id: "auto", name: "Auto（推荐）" },
-    { id: "accept-edits", name: "Accept edits" },
-    { id: "default", name: "Default" },
-    { id: "plan", name: "Plan" },
-  ];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -210,31 +198,50 @@ export function SpaceSettingsView() {
         <div className="mx-auto flex max-w-[760px] flex-col gap-4">
           {tab === "team" && (
             <>
-              <div className="flex items-center justify-between gap-4 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
-                <Button
-                  size="sm"
-                  className="h-7 gap-1 rounded-lg px-2.5 text-xs"
-                  onClick={() => setActiveDialog("add-bot")}
-                >
-                  <PlusIcon className="size-3.5" />
-                  添加成员
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    每个成员可独立选择「模型服务商」或委派给本机「外部 Agent」驱动。
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => openAppSettings("models")}
+                  >
+                    <span>模型与 Agent</span>
+                    <ArrowUpRightIcon className="size-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+                    onClick={() => setActiveDialog("add-bot")}
+                  >
+                    <PlusIcon className="size-3.5" />
+                    添加成员
+                  </Button>
+                </div>
               </div>
 
               <div className="flex flex-col gap-2">
                 {space.bots.map((b) => {
                   const isLead = b.isLead ?? b.id.startsWith("lead");
+                  const driver = describeBotDriver(b, modelSettings);
                   const unavailable =
                     !isLead &&
+                    isExternalAgentExecutor(b.executorKind) &&
                     executorStatuses.find((st) => st.kind === b.executorKind && !st.available);
                   return (
                     <div
                       key={b.id}
                       className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Avatar className="size-8">
+                      <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
+                        <Avatar className="size-8 shrink-0">
                           <AvatarFallback
                             className={cn(
                               "text-xs font-semibold",
@@ -246,8 +253,8 @@ export function SpaceSettingsView() {
                             {b.avatar}
                           </AvatarFallback>
                         </Avatar>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-semibold text-foreground">
                               {b.name}
                             </span>
@@ -257,29 +264,63 @@ export function SpaceSettingsView() {
                             >
                               {isLead ? "总管 · 默认" : "专业成员"}
                             </Badge>
+                            <Badge
+                              variant="secondary"
+                              className={cn(
+                                "h-5 gap-1 rounded-md px-2 text-xs font-medium",
+                                driver.mode === "external_agent"
+                                  ? "bg-info/10 text-info-foreground"
+                                  : "bg-background text-muted-foreground ring-1 ring-border",
+                              )}
+                            >
+                              {driver.mode === "external_agent" ? (
+                                <TerminalIcon className="size-3" />
+                              ) : (
+                                <CpuIcon className="size-3" />
+                              )}
+                              <span>{driver.badgeLabel}</span>
+                            </Badge>
                           </div>
-                          <div className="mt-0.5 text-xs text-muted-foreground">{b.role}</div>
+                          <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {driver.detailLabel}
+                          </div>
                           {unavailable && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-warning-foreground">
-                              {unavailable.reason || "当前执行引擎不可用"}
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
+                              <span>{unavailable.reason || "当前外部 Agent 本机未就绪"}</span>
                               <Button
                                 size="xs"
                                 variant="outline"
                                 disabled={offline}
-                                onClick={() => updateBotExecutor(b.id, "builtin", {})}
+                                onClick={() =>
+                                  updateBotExecutor(
+                                    b.id,
+                                    b.roleKey === "engineer" ? "pi_coding" : "builtin",
+                                    null,
+                                  )
+                                }
                               >
-                                改用内置引擎
+                                切回模型驱动
                               </Button>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex shrink-0 items-center gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                           <StatusDot tone={b.tone} />
                           {b.status}
                         </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={offline}
+                          className="h-7 rounded-lg px-2.5 text-xs"
+                          onClick={() => setConfiguringBot(b)}
+                        >
+                          配置
+                        </Button>
                         {!isLead && (
                           <Button
                             variant="ghost"
@@ -295,233 +336,6 @@ export function SpaceSettingsView() {
                   );
                 })}
               </div>
-
-              {workerBots.length > 0 && (
-                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvancedExecutor((v) => !v)}
-                      className="flex flex-1 items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <span>执行引擎</span>
-                      {showAdvancedExecutor ? (
-                        <ChevronDownIcon className="size-3.5" />
-                      ) : (
-                        <ChevronRightIcon className="size-3.5" />
-                      )}
-                    </button>
-                    {showAdvancedExecutor && coreStatus === "connected" && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="h-6 gap-1 px-2 text-xs text-muted-foreground"
-                        disabled={refreshingExecutors}
-                        onClick={() => {
-                          setRefreshingExecutors(true);
-                          void refreshExecutorStatuses().finally(() =>
-                            setRefreshingExecutors(false),
-                          );
-                        }}
-                      >
-                        <RefreshCwIcon
-                          className={cn(
-                            "size-3",
-                            refreshingExecutors && "animate-spin",
-                          )}
-                        />
-                        重新检测
-                      </Button>
-                    )}
-                  </div>
-
-                  {showAdvancedExecutor && (
-                    <div className="flex flex-col gap-3 pt-2">
-                      {workerBots.map((b) => {
-                        const kind = b.executorKind ?? "builtin";
-                        const cfg = b.executorConfig ?? {};
-                        const isAgy = kind === "agy_acp";
-                        const hasSelectedModelInList =
-                          !cfg.model ||
-                          agyModels.some((m) => m.id === cfg.model);
-
-                        return (
-                          <div
-                            key={b.id}
-                            className="flex flex-col gap-2.5 rounded-lg bg-background px-3 py-2.5 ring-1 ring-border"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <span className="text-sm font-medium text-foreground">
-                                  {b.name}
-                                </span>
-                                {isAgy && (
-                                  <span className="ml-2 text-xs text-muted-foreground">
-                                    已接入空间只读上下文
-                                  </span>
-                                )}
-                              </div>
-                              <NativeSelect
-                                size="sm"
-                                value={kind}
-                                onChange={(e) =>
-                                  updateBotExecutor(
-                                    b.id,
-                                    e.target.value as BotExecutorKind,
-                                  )
-                                }
-                                aria-label={`选择 ${b.name} 执行引擎`}
-                                className="w-[196px] bg-background text-xs"
-                              >
-                                <NativeSelectOption value="builtin">
-                                  {EXECUTOR_DISPLAY_NAMES.builtin.label}
-                                </NativeSelectOption>
-                                <NativeSelectOption value="agy_acp">
-                                  {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
-                                </NativeSelectOption>
-                                <NativeSelectOption value="pi_coding">
-                                  {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
-                                </NativeSelectOption>
-                                <NativeSelectOption value="codex_app_server">
-                                  {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
-                                </NativeSelectOption>
-                              </NativeSelect>
-                            </div>
-
-                            {isAgy && (
-                              <div className="grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 sm:grid-cols-3">
-                                <label className="flex flex-col gap-1">
-                                  <span className="text-[11px] text-muted-foreground">
-                                    agy 模型
-                                  </span>
-                                  <NativeSelect
-                                    size="sm"
-                                    value={cfg.model ?? ""}
-                                    onChange={(e) =>
-                                      updateBotExecutor(b.id, "agy_acp", {
-                                        ...cfg,
-                                        model: e.target.value || undefined,
-                                      })
-                                    }
-                                    aria-label={`选择 ${b.name} agy 模型`}
-                                    className="w-full bg-background text-xs"
-                                  >
-                                    <NativeSelectOption value="">
-                                      跟随本机默认
-                                    </NativeSelectOption>
-                                    {!hasSelectedModelInList && cfg.model && (
-                                      <NativeSelectOption value={cfg.model}>
-                                        {cfg.model}
-                                      </NativeSelectOption>
-                                    )}
-                                    {agyModels.map((m) => (
-                                      <NativeSelectOption key={m.id} value={m.id}>
-                                        {m.name}
-                                      </NativeSelectOption>
-                                    ))}
-                                  </NativeSelect>
-                                </label>
-
-                                <label className="flex flex-col gap-1">
-                                  <span className="text-[11px] text-muted-foreground">
-                                    思考深度
-                                  </span>
-                                  <NativeSelect
-                                    size="sm"
-                                    value={cfg.reasoningEffort ?? ""}
-                                    onChange={(e) =>
-                                      updateBotExecutor(b.id, "agy_acp", {
-                                        ...cfg,
-                                        reasoningEffort:
-                                          e.target.value || undefined,
-                                      })
-                                    }
-                                    aria-label={`选择 ${b.name} 思考深度`}
-                                    className="w-full bg-background text-xs"
-                                  >
-                                    <NativeSelectOption value="">
-                                      跟随默认
-                                    </NativeSelectOption>
-                                    {agyThoughtLevels.map((lv) => (
-                                      <NativeSelectOption key={lv.id} value={lv.id}>
-                                        {lv.name}
-                                      </NativeSelectOption>
-                                    ))}
-                                  </NativeSelect>
-                                </label>
-
-                                <label className="flex flex-col gap-1">
-                                  <span className="text-[11px] text-muted-foreground">
-                                    权限模式
-                                  </span>
-                                  <NativeSelect
-                                    size="sm"
-                                    value={cfg.mode ?? "auto"}
-                                    onChange={(e) =>
-                                      updateBotExecutor(b.id, "agy_acp", {
-                                        ...cfg,
-                                        mode: e.target.value as AgyAcpMode,
-                                      })
-                                    }
-                                    aria-label={`选择 ${b.name} 权限模式`}
-                                    className="w-full bg-background text-xs"
-                                  >
-                                    {agyModes.map((md) => (
-                                      <NativeSelectOption key={md.id} value={md.id}>
-                                        {md.name}
-                                      </NativeSelectOption>
-                                    ))}
-                                  </NativeSelect>
-                                </label>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-
-                      {executorStatuses.length > 0 && (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          {executorStatuses.map((st) => (
-                            <div
-                              key={st.kind}
-                              className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-medium text-foreground">
-                                  {EXECUTOR_DISPLAY_NAMES[st.kind]?.shortLabel ?? st.kind}
-                                </span>
-                                <StatusDot
-                                  tone={
-                                    st.available
-                                      ? "success"
-                                      : st.authenticated === false
-                                        ? "warning"
-                                        : "muted"
-                                  }
-                                />
-                              </div>
-                              <div
-                                className="truncate text-xs text-muted-foreground"
-                                title={
-                                  st.available
-                                    ? st.version || "已就绪"
-                                    : st.reason || "未检测到本机工具"
-                                }
-                              >
-                                {st.available
-                                  ? st.version
-                                    ? `${st.version} · 已就绪`
-                                    : "已就绪"
-                                  : st.reason || "未检测到本机工具"}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
             </>
           )}
 
@@ -847,7 +661,7 @@ export function SpaceSettingsView() {
                         <button
                           type="button"
                           aria-label={`归档主题 ${t.name}`}
-                          onClick={() => archiveTopic(t.id)}
+                          onClick={() => setConfirmArchiveTopic({ id: t.id, name: t.name })}
                           className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
                         >
                           <XIcon className="size-3" />
@@ -915,6 +729,11 @@ export function SpaceSettingsView() {
         </div>
       </div>
 
+      <BotConfigDialog
+        bot={configuringBot}
+        onClose={() => setConfiguringBot(null)}
+      />
+
       <ConfirmDialog
         open={confirmRemoveBot !== null}
         onOpenChange={(open) => {
@@ -946,6 +765,23 @@ export function SpaceSettingsView() {
         confirmLabel="确认删除"
         onConfirm={() => {
           if (confirmDeleteSched) deleteSchedule(confirmDeleteSched.id);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmArchiveTopic !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmArchiveTopic(null);
+        }}
+        title={
+          confirmArchiveTopic
+            ? `归档「${confirmArchiveTopic.name}」主题？`
+            : "归档主题？"
+        }
+        description="归档后该主题将不再出现在筛选列表中，已有历史消息与记忆会继续保留在空间内。"
+        confirmLabel="确认归档"
+        onConfirm={() => {
+          if (confirmArchiveTopic) archiveTopic(confirmArchiveTopic.id);
         }}
       />
 

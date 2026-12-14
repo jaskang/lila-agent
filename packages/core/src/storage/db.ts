@@ -226,8 +226,27 @@ CREATE TABLE IF NOT EXISTS model_profiles (
   provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
   model_id TEXT NOT NULL,
   temperature REAL,
+  reasoning_effort TEXT,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS model_usage_logs (
+  id TEXT PRIMARY KEY,
+  profile TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  provider_name TEXT NOT NULL,
+  provider_kind TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_model_usage_created ON model_usage_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_model_usage_provider ON model_usage_logs(provider_id, created_at);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   message_id UNINDEXED,
@@ -249,5 +268,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS external_events_fts USING fts5(
 export function openCoreDatabase(dbPath: string): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec(SCHEMA_SQL);
+  const profileCols = db
+    .prepare("PRAGMA table_info(model_profiles)")
+    .all() as Array<{ name?: string }>;
+  if (!profileCols.some((col) => col.name === "reasoning_effort")) {
+    db.exec("ALTER TABLE model_profiles ADD COLUMN reasoning_effort TEXT");
+  }
   return db;
 }

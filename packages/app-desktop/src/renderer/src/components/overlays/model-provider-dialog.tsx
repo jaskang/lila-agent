@@ -183,15 +183,16 @@ export function ModelProviderDialog({
                       placeholder={custom ? "https://example.com/v1" : "使用官方默认地址"}
                       onChange={(e) => {
                         setUrl(e.target.value);
-                        setKey("");
                         setModel("");
                         setResult(undefined);
                       }}
                     />
                     {!validUrl ? (
                       <FieldError>请填写完整的 HTTP 或 HTTPS 地址。</FieldError>
+                    ) : changed && provider?.hasSecret ? (
+                      <FieldDescription>已更改接口地址，出于安全原因请重新填写 API Key。</FieldDescription>
                     ) : (
-                      <FieldDescription>修改地址后需重新填写密钥。</FieldDescription>
+                      <FieldDescription>修改已保存服务商的地址后需重新填写密钥。</FieldDescription>
                     )}
                   </Field>
                 </FieldGroup>
@@ -210,7 +211,7 @@ export function ModelProviderDialog({
                   )}
                 </div>
                 <PasswordInput
-                  key={kind + url}
+                  key={kind}
                   id="provider-api-key"
                   autoComplete="off"
                   disabled={Boolean(busy)}

@@ -354,15 +354,34 @@ export function ConnectorAuthForm({
     <>
           {connectorId === "github" && (
             <>
+              <Tabs
+                value={githubMode}
+                onValueChange={(v) =>
+                  setGithubMode(v as "gh_cli" | "device_flow" | "pat")
+                }
+              >
+                <TabsList className="w-full">
+                  <TabsTrigger value="gh_cli" className="text-xs">
+                    本机导入（推荐）
+                  </TabsTrigger>
+                  <TabsTrigger value="device_flow" className="text-xs">
+                    浏览器授权
+                  </TabsTrigger>
+                  <TabsTrigger value="pat" className="text-xs">
+                    手动 Token
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+
               {githubMode === "gh_cli" && (
                 <div className="flex items-start gap-2.5 rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
                   <TerminalIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
                   <div className="flex flex-col gap-1">
                     <span className="text-sm font-medium text-foreground">
-                      推荐：直接复用本机已登录的 GitHub 账号
+                      直接复用本机已登录的 GitHub 账号
                     </span>
                     <span>
-                      点击下方按钮自动导入当前本机已登录的 GitHub 凭证并加密保存在本机，无需手动创建密钥。
+                      点击下方按钮自动导入当前本机 gh CLI 凭证并加密保存在本机；若未安装 gh，可直接切换到上方「浏览器授权」。
                     </span>
                   </div>
                 </div>
@@ -373,18 +392,32 @@ export function ConnectorAuthForm({
                   <p className="rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
                     点击下方按钮会自动打开 GitHub 官方授权页，输入弹窗中显示的 8 位授权码并点击同意即可完成连接。
                   </p>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="gh-client-id" className="text-xs">
-                      自定义 OAuth App Client ID（可选）
-                    </Label>
-                    <Input
-                      id="gh-client-id"
-                      value={oauthClientId}
-                      onChange={(e) => setOauthClientId(e.target.value)}
-                      placeholder="留空则使用默认配置"
-                      className="font-mono text-xs"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showAdvanced ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span>高级参数（自定义 OAuth Client ID）</span>
+                  </button>
+                  {showAdvanced && (
+                    <div className="flex flex-col gap-1.5 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
+                      <Label htmlFor="gh-client-id" className="text-xs">
+                        自定义 OAuth App Client ID（可选）
+                      </Label>
+                      <Input
+                        id="gh-client-id"
+                        value={oauthClientId}
+                        onChange={(e) => setOauthClientId(e.target.value)}
+                        placeholder="留空则使用默认配置"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -416,46 +449,25 @@ export function ConnectorAuthForm({
                   </div>
                 </div>
               )}
-
-              <div className="flex flex-col gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {showAdvanced ? (
-                    <ChevronDownIcon className="size-3.5" />
-                  ) : (
-                    <ChevronRightIcon className="size-3.5" />
-                  )}
-                  <span>其他连接方式 / 高级设置</span>
-                </button>
-                {showAdvanced && (
-                  <Tabs
-                    value={githubMode}
-                    onValueChange={(v) =>
-                      setGithubMode(v as "gh_cli" | "device_flow" | "pat")
-                    }
-                  >
-                    <TabsList className="w-full">
-                      <TabsTrigger value="gh_cli" className="text-xs">
-                        本机导入（推荐）
-                      </TabsTrigger>
-                      <TabsTrigger value="device_flow" className="text-xs">
-                        浏览器授权
-                      </TabsTrigger>
-                      <TabsTrigger value="pat" className="text-xs">
-                        手动 Token
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
-              </div>
             </>
           )}
 
           {connectorId === "asana" && (
             <>
+              <Tabs
+                value={asanaMode}
+                onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
+              >
+                <TabsList className="w-full">
+                  <TabsTrigger value="oauth_pkce" className="text-xs">
+                    浏览器授权（推荐）
+                  </TabsTrigger>
+                  <TabsTrigger value="pat" className="text-xs">
+                    手动 Token
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+
               {asanaMode === "oauth_pkce" ? (
                 <div className="flex flex-col gap-3">
                   <div className="rounded-xl bg-surface p-3.5 text-xs leading-relaxed text-muted-foreground">
@@ -472,24 +484,11 @@ export function ConnectorAuthForm({
                     ) : (
                       <ChevronRightIcon className="size-3.5" />
                     )}
-                    <span>其他方式 / 自定义 OAuth 参数</span>
+                    <span>高级设置（自定义 OAuth 参数）</span>
                   </button>
 
                   {showAdvanced && (
                     <div className="flex flex-col gap-3 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
-                      <Tabs
-                        value={asanaMode}
-                        onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
-                      >
-                        <TabsList className="w-full">
-                          <TabsTrigger value="oauth_pkce" className="text-xs">
-                            浏览器授权（推荐）
-                          </TabsTrigger>
-                          <TabsTrigger value="pat" className="text-xs">
-                            手动 Token
-                          </TabsTrigger>
-                        </TabsList>
-                      </Tabs>
                       <div className="flex flex-col gap-1.5">
                         <Label htmlFor="asana-client-id" className="text-xs">
                           自定义 OAuth Client ID（可选）
@@ -548,19 +547,6 @@ export function ConnectorAuthForm({
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  <Tabs
-                    value={asanaMode}
-                    onValueChange={(v) => setAsanaMode(v as "oauth_pkce" | "pat")}
-                  >
-                    <TabsList className="w-full">
-                      <TabsTrigger value="oauth_pkce" className="text-xs">
-                        浏览器授权（推荐）
-                      </TabsTrigger>
-                      <TabsTrigger value="pat" className="text-xs">
-                        手动 Token
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="asana-pat" className="text-xs">
                       Asana Personal Access Token
@@ -580,6 +566,25 @@ export function ConnectorAuthForm({
 
           {connectorId === "mcp-bridge" && (
             <>
+              <Tabs
+                value={mcpMode}
+                onValueChange={(v) =>
+                  setMcpMode(v as "oauth" | "http" | "stdio")
+                }
+              >
+                <TabsList className="w-full">
+                  <TabsTrigger value="oauth" className="text-xs">
+                    浏览器授权（推荐）
+                  </TabsTrigger>
+                  <TabsTrigger value="http" className="text-xs">
+                    自定义 HTTP
+                  </TabsTrigger>
+                  <TabsTrigger value="stdio" className="text-xs">
+                    本机命令服务
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+
               {mcpMode === "oauth" && (
                 <div className="flex flex-col gap-2">
                   <div className="text-xs font-medium text-muted-foreground">
@@ -690,30 +695,11 @@ export function ConnectorAuthForm({
                   ) : (
                     <ChevronRightIcon className="size-3.5" />
                   )}
-                  <span>其他连接方式 / 高级设置</span>
+                  <span>高级设置（免确认只读工具白名单）</span>
                 </button>
 
                 {showAdvanced && (
                   <div className="flex flex-col gap-3 rounded-xl bg-surface/60 p-3 ring-1 ring-border">
-                    <Tabs
-                      value={mcpMode}
-                      onValueChange={(v) =>
-                        setMcpMode(v as "oauth" | "http" | "stdio")
-                      }
-                    >
-                      <TabsList className="w-full">
-                        <TabsTrigger value="oauth" className="text-xs">
-                          浏览器授权（推荐）
-                        </TabsTrigger>
-                        <TabsTrigger value="http" className="text-xs">
-                          自定义 HTTP
-                        </TabsTrigger>
-                        <TabsTrigger value="stdio" className="text-xs">
-                          本机命令服务
-                        </TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor="mcp-ro" className="text-xs">
                         免确认只读工具白名单（可选，逗号分隔）

@@ -6,11 +6,14 @@ import { PANE, selectRightClosed } from "@/store/workspace-store";
 import {
   AlertCircleIcon,
   AtSignIcon,
+  BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   FileDiffIcon,
   HistoryIcon,
   PlusIcon,
+  SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -26,13 +29,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatElapsedDuration, TASK_STATUS_META } from "@/lib/formatters";
+import {
+  formatCronHuman,
+  formatElapsedDuration,
+  TASK_STATUS_META,
+} from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { useActiveSpace, useWorkspaceStore } from "@/store/workspace-store";
 
 export function RightPane({
+  embedded = false,
   onResizingChange,
 }: {
+  embedded?: boolean;
   onResizingChange?: (resizing: boolean) => void;
 }) {
   const space = useActiveSpace();
@@ -45,6 +54,8 @@ export function RightPane({
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
+  const setView = useWorkspaceStore((s) => s.setView);
+  const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const compact = useWorkspaceStore((s) => s.compactLayout);
@@ -153,18 +164,28 @@ export function RightPane({
     (a) =>
       activeTopic === "all" || a.topic === "all" || a.topic === activeTopic,
   );
+  const activeSchedules = space.schedules.filter((sc) => sc.enabled);
+  const isQuietSpace =
+    sortedPending.length === 0 &&
+    attentionTasks.length === 0 &&
+    runningBots.length === 0 &&
+    artifacts.length === 0;
 
   return (
     <div
       ref={containerRef}
-      style={{ width: compact ? "100%" : isHidden ? 0 : rightPaneWidth }}
+      style={{ width: embedded || compact ? "100%" : isHidden ? 0 : rightPaneWidth }}
       inert={isHidden}
       aria-hidden={isHidden || undefined}
-      className="lila-right-pane relative flex min-h-0 min-w-0 flex-col"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-col",
+        !embedded && "lila-right-pane",
+        embedded && "flex-1",
+      )}
     >
       {/* Centered drag handle in the 6px gap between center and right panes (double-click resets to 256px) */}
       <div
-        hidden={compact}
+        hidden={embedded || compact}
         role="separator"
         aria-orientation="vertical"
         aria-label="调整右侧栏宽度（双击恢复默认）"
@@ -200,25 +221,26 @@ export function RightPane({
         />
       </div>
 
-      <aside className="lila-pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <aside
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          !embedded && "lila-pane",
+        )}
+      >
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-3 pb-5">
-          {/* 1. Pending Approvals (ALWAYS FIRST — never buried under team list) */}
-          {(sortedPending.length > 0 || attentionTasks.length > 0) && (
+          {/* 1. Pending Approvals (ALWAYS FIRST — strictly 1:1 with pendingItems) */}
+          {sortedPending.length > 0 && (
             <section className="flex flex-col gap-1">
               <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  {sortedPending.length > 0 && (
-                    <StatusDot tone="warning" pulse />
-                  )}
+                  <StatusDot tone="warning" pulse />
                   <span>待我拍板</span>
-                  {sortedPending.length > 0 && (
-                    <Badge
-                      variant="secondary"
-                      className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
-                    >
-                      {sortedPending.length}
-                    </Badge>
-                  )}
+                  <Badge
+                    variant="secondary"
+                    className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
+                  >
+                    {sortedPending.length}
+                  </Badge>
                 </span>
               </div>
 
@@ -269,8 +291,27 @@ export function RightPane({
                     </button>
                   );
                 })}
+              </div>
+            </section>
+          )}
 
-                {/* Failed / Interrupted tasks surfaced in attention queue */}
+          {/* 1b. Attention Tasks (Failed / Interrupted tasks clearly separated from approvals) */}
+          {attentionTasks.length > 0 && (
+            <section className="flex flex-col gap-1">
+              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <StatusDot tone="destructive" />
+                  <span>需排查异常</span>
+                  <Badge
+                    variant="secondary"
+                    className="h-5 rounded-md bg-destructive/10 px-1.5 text-xs font-medium text-destructive-foreground tabular-nums"
+                  >
+                    {attentionTasks.length}
+                  </Badge>
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-0.5">
                 {attentionTasks.slice(0, 3).map((t) => {
                   const botName =
                     space.bots.find((b) => b.id === t.botId)?.name ?? "成员";
@@ -297,7 +338,7 @@ export function RightPane({
                         </span>
                       </div>
                       <span className="truncate pl-5 text-xs text-muted-foreground">
-                        {botName} · 查看详情
+                        {botName} · 查看详情与恢复
                       </span>
                     </button>
                   );
@@ -498,6 +539,14 @@ export function RightPane({
                           </span>
                         </DropdownMenuItem>
                       )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="gap-2 text-sm"
+                        onClick={() => openSpaceSettings("team")}
+                      >
+                        <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
+                        <span>配置驱动与模型</span>
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 );
@@ -583,6 +632,48 @@ export function RightPane({
               </div>
             )}
           </section>
+
+          {/* 5. Quiet-state context anchor (prevents 85% blank pane on light spaces) */}
+          {isQuietSpace && (
+            <section className="flex flex-col gap-2 px-1">
+              <div className="rounded-xl bg-surface p-3 text-xs leading-relaxed text-muted-foreground">
+                <div className="font-medium text-foreground">暂无待拍板与后台任务</div>
+                <p className="mt-1">
+                  写操作确认卡片、阻塞提问与专业成员的异步执行进度会自动置顶在此，不会被长对话刷走。
+                </p>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setView("memories")}
+                  className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpenIcon className="size-3.5 shrink-0" />
+                    <span>空间记忆</span>
+                  </span>
+                  <span className="tabular-nums text-muted-foreground/75">
+                    {space.memories.length} 条
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSpaceSettings("schedules")}
+                  className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <ClockIcon className="size-3.5 shrink-0" />
+                    <span>定时汇报</span>
+                  </span>
+                  <span className="max-w-[110px] truncate tabular-nums text-muted-foreground/75">
+                    {activeSchedules.length > 0
+                      ? formatCronHuman(activeSchedules[0]!.cron)
+                      : "未开启"}
+                  </span>
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       </aside>
     </div>

@@ -2,6 +2,7 @@ import { selectRightClosed } from "@/store/workspace-store";
 import { useState, useLayoutEffect, useRef } from "react";
 import {
   ArchiveIcon,
+  CheckIcon,
   LayoutGridIcon,
   MonitorIcon,
   MoonIcon,
@@ -24,11 +25,21 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { type WorkspaceSpace, useWorkspaceStore } from "@/store/workspace-store";
+import {
+  type ThemeMode,
+  type WorkspaceSpace,
+  useWorkspaceStore,
+} from "@/store/workspace-store";
 
 export function TopTitlebar() {
   const spaces = useWorkspaceStore((s) => s.spaces);
@@ -69,18 +80,22 @@ export function TopTitlebar() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [activeSpaceId, appSettingsOpen, spaces.length]);
-  const cycleTheme = () => {
-    const next =
-      themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
-    setThemeMode(next);
-  };
+  const themeOptions: Array<{
+    mode: ThemeMode;
+    label: string;
+    icon: typeof SunIcon;
+  }> = [
+    { mode: "system", label: "跟随系统", icon: MonitorIcon },
+    { mode: "light", label: "浅色", icon: SunIcon },
+    { mode: "dark", label: "深色", icon: MoonIcon },
+  ];
 
   const themeTooltip =
     themeMode === "system"
       ? `外观：跟随系统（当前${dark ? "深色" : "浅色"}）`
       : themeMode === "dark"
-        ? "外观：深色（点击切回跟随系统）"
-        : "外观：浅色（点击切至深色）";
+        ? "外观：深色"
+        : "外观：浅色";
 
   return (
     <>
@@ -132,6 +147,9 @@ export function TopTitlebar() {
               const pendingCount = space.pendingItems.filter(
                 (p) => p.status === "pending",
               ).length;
+              const hasRunningTask = space.bots.some(
+                (b) => b.busy && Boolean(b.taskTitle),
+              );
               const active = !appSettingsOpen && activeSpaceId === space.id;
               return (
                 <ContextMenu key={space.id}>
@@ -150,7 +168,7 @@ export function TopTitlebar() {
                             : space.name
                         }
                         className={cn(
-                          "inline-flex h-7 max-w-[148px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium transition-colors active:scale-[0.98]",
+                          "inline-flex h-7 max-w-[164px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium transition-colors active:scale-[0.98]",
                           active
                             ? "border-border bg-card text-card-foreground shadow-xs"
                             : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
@@ -163,21 +181,17 @@ export function TopTitlebar() {
                     ) : (
                       <LayoutGridIcon className="size-3.5 shrink-0" />
                     )}
-                    <span className="flex min-w-0" aria-label={space.name}>
-                      <span className="truncate">
-                        {space.name.length > 9
-                          ? Array.from(space.name).slice(0, -3).join("")
-                          : space.name}
+                    <span className="truncate">{space.name}</span>
+                    {pendingCount > 0 ? (
+                      <span
+                        aria-label={`${pendingCount} 项待拍板`}
+                        className="ml-0.5 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/20 px-1 text-xs font-medium text-warning-foreground tabular-nums"
+                      >
+                        {pendingCount}
                       </span>
-                      {space.name.length > 9 && (
-                        <span className="shrink-0">
-                          {Array.from(space.name).slice(-3).join("")}
-                        </span>
-                      )}
-                    </span>
-                    {pendingCount > 0 && (
-                      <StatusDot tone="warning" className="ml-0.5 shrink-0" />
-                    )}
+                    ) : hasRunningTask ? (
+                      <StatusDot tone="info" pulse className="ml-0.5 shrink-0" />
+                    ) : null}
                   </ContextMenuTrigger>
                   <ContextMenuContent className="w-40">
                     <ContextMenuItem
@@ -220,7 +234,10 @@ export function TopTitlebar() {
             >
               <PlusIcon className="size-3.5" />
             </TooltipTrigger>
-            <TooltipContent side="bottom">新建空间</TooltipContent>
+            <TooltipContent side="bottom">
+              <span>新建空间</span>
+              <Kbd>{SHORTCUTS.newSpace()}</Kbd>
+            </TooltipContent>
           </Tooltip>
         </div>
 
@@ -267,33 +284,56 @@ export function TopTitlebar() {
                 <PanelRightIcon className="size-3.5" />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                {rightClosed ? "展开右侧栏" : "收起右侧栏"}
+                <span>{rightClosed ? "展开右侧栏" : "收起右侧栏"}</span>
+                <Kbd>{SHORTCUTS.toggleRight()}</Kbd>
               </TooltipContent>
             </Tooltip>
           )}
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                  onClick={cycleTheme}
-                  aria-label="切换浅色、深色或跟随系统"
-                />
-              }
-            >
-              {themeMode === "system" ? (
-                <MonitorIcon className="size-3.5" />
-              ) : dark ? (
-                <SunIcon className="size-3.5" />
-              ) : (
-                <MoonIcon className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
-          </Tooltip>
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                        aria-label="切换外观主题"
+                      />
+                    }
+                  />
+                }
+              >
+                {themeMode === "system" ? (
+                  <MonitorIcon className="size-3.5" />
+                ) : themeMode === "dark" ? (
+                  <MoonIcon className="size-3.5" />
+                ) : (
+                  <SunIcon className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-36">
+              {themeOptions.map((opt) => {
+                const Icon = opt.icon;
+                const active = themeMode === opt.mode;
+                return (
+                  <DropdownMenuItem
+                    key={opt.mode}
+                    onClick={() => setThemeMode(opt.mode)}
+                    className="gap-2 text-xs"
+                  >
+                    <Icon className="size-3.5 text-muted-foreground" />
+                    <span className="flex-1">{opt.label}</span>
+                    {active && <CheckIcon className="size-3.5 text-foreground" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <Tooltip>
             <TooltipTrigger
