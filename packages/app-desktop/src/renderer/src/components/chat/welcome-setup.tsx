@@ -17,63 +17,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace-store";
 
-const QUICK_PROVIDERS: Array<{
-  kind: ModelProviderKind;
-  label: string;
-  badge?: string;
-  name: string;
-  baseUrl: string;
-  modelId: string;
-  placeholder: string;
-  keyConsoleUrl?: string;
-}> = [
-  {
-    kind: "deepseek",
-    label: "DeepSeek",
-    badge: "推荐",
-    name: "DeepSeek",
-    baseUrl: "https://api.deepseek.com",
-    modelId: "deepseek-chat",
-    placeholder: "粘贴 DeepSeek API Key (sk-...)",
-    keyConsoleUrl: "https://platform.deepseek.com/api_keys",
-  },
-  {
-    kind: "openai_compatible",
-    label: "兼容网关",
-    name: "OpenAI 兼容网关",
-    baseUrl: "https://api.siliconflow.cn/v1",
-    modelId: "deepseek-ai/DeepSeek-V3",
-    placeholder: "粘贴网关 API Key (sk-...)",
-    keyConsoleUrl: "https://cloud.siliconflow.cn/account/ak",
-  },
-  {
-    kind: "openai",
-    label: "OpenAI",
-    name: "OpenAI",
-    baseUrl: "",
-    modelId: "gpt-4o-mini",
-    placeholder: "粘贴 OpenAI API Key (sk-...)",
-    keyConsoleUrl: "https://platform.openai.com/api-keys",
-  },
-  {
-    kind: "anthropic",
-    label: "Claude",
-    name: "Anthropic",
-    baseUrl: "",
-    modelId: "claude-sonnet-4-20250514",
-    placeholder: "粘贴 Anthropic API Key (sk-ant-...)",
-    keyConsoleUrl: "https://console.anthropic.com/settings/keys",
-  },
-  {
-    kind: "google",
-    label: "Gemini",
-    name: "Google Gemini",
-    baseUrl: "",
-    modelId: "gemini-2.5-flash",
-    placeholder: "粘贴 Gemini API Key (AIza...)",
-    keyConsoleUrl: "https://aistudio.google.com/apikey",
-  },
-];
+import { QUICK_PROVIDERS, openModelLink } from "@/lib/model-presets";
+import { ChatGptLogin, ModelBindingDialog } from "@/components/overlays/model-binding-dialog";
 
 export function WelcomeSetup() {
   const quickSetupModelProvider = useWorkspaceStore(
@@ -83,8 +28,8 @@ export function WelcomeSetup() {
 
   const [selectedKind, setSelectedKind] = useState<ModelProviderKind>("deepseek");
   const [apiKey, setApiKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState("https://api.siliconflow.cn/v1");
-  const [modelId, setModelId] = useState("deepseek-ai/DeepSeek-V3");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [modelId, setModelId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,15 +38,11 @@ export function WelcomeSetup() {
   const isCustomGateway = selectedKind === "openai_compatible";
   const canSubmit =
     apiKey.trim().length > 0 &&
-    (!isCustomGateway || (baseUrl.trim().length > 0 && modelId.trim().length > 0));
+    (!isCustomGateway || (URL.canParse(baseUrl.trim()) && /^https?:\/\//i.test(baseUrl.trim()) && modelId.trim().length > 0));
 
-  const openExternal = (url: string) => {
-    if (window.lila?.openExternal) {
-      void window.lila.openExternal(url);
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-  };
+  const [connected, setConnected] = useState<string>();
+  const settings = useWorkspaceStore((s) => s.modelSettings);
+  const accounts = settings?.providers.filter((p) => p.kind === "chatgpt") ?? [];
 
   const submit = async (skipTest = false) => {
     if (!canSubmit || submitting) return;
@@ -139,6 +80,24 @@ export function WelcomeSetup() {
         </div>
       </div>
 
+      <div className="flex flex-col gap-2">
+        <ChatGptLogin onConnected={setConnected} disabled={submitting} />
+        {accounts.map((account) => account.hasSecret ? (
+          <Button variant="outline" key={account.id} onClick={() => setConnected(account.id)}>
+            <span className="truncate">使用 {account.name}</span>
+          </Button>
+        ) : (
+          <div key={account.id} className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs text-muted-foreground" title={account.name}>{account.name}</span>
+            <ChatGptLogin account={account} onConnected={setConnected} disabled={submitting} />
+          </div>
+        ))}
+        <p className="text-center text-xs text-muted-foreground">授权后可使用 ChatGPT 套餐额度，无需 API Key</p>
+      </div>
+      {connected && settings && (
+        <ModelBindingDialog settings={settings} profile="lead" initialId={connected}
+          onClose={() => setConnected(undefined)} />
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -149,7 +108,7 @@ export function WelcomeSetup() {
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
             <SparklesIcon className="size-3.5 text-muted-foreground" />
-            第一步：接入一个 AI 模型即可开始对话
+            或使用 API Key 接入
           </span>
           <span className="text-xs text-muted-foreground">
             密钥加密保存在本机
@@ -200,10 +159,11 @@ export function WelcomeSetup() {
                   disabled={submitting}
                   onChange={(e) => {
                     setBaseUrl(e.target.value);
+                    setModelId("");
                     setApiKey("");
                     setError(null);
                   }}
-                  placeholder="https://api.siliconflow.cn/v1"
+                  placeholder="https://example.com/v1"
                   className="h-8 font-mono text-xs"
                 />
               </div>
@@ -234,7 +194,7 @@ export function WelcomeSetup() {
               {preset.keyConsoleUrl && (!isCustomGateway || baseUrl.trim() === preset.baseUrl) ? (
                 <button
                   type="button"
-                  onClick={() => openExternal(preset.keyConsoleUrl!)}
+                  onClick={() => openModelLink(preset.keyConsoleUrl!)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-info-foreground hover:underline"
                 >
                   <span>如何获取 API Key</span>

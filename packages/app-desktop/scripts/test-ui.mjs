@@ -52,6 +52,67 @@ try {
   assert.equal(await url.inputValue(), "https://api.example.org/v1");
   assert.equal(await page.locator("#welcome-api-key").inputValue(), "");
 
+  await start("ChatGPT 授权后显式选择模型，保持其他用途不变");
+  await page.evaluate(async () => {
+    const client = (await import("/src/lib/core-client.ts")).coreClient;
+    const space = store.getState().spaces[0];
+    const settings = {
+      providers: [{ id: "default", kind: "deepseek", name: "DeepSeek", hasSecret: false }],
+      profiles: ["lead", "worker_reasoning", "worker_coding", "utility"].map((profile) => ({
+        profile, providerId: "default", modelId: "deepseek-chat",
+      })),
+    };
+    window.lila = { openExternal: async (url) => new URL(url).origin === "https://auth.openai.com" };
+    client.request = async (cmd) => {
+      switch (cmd.type) {
+        case "model.chatgpt.quota":
+          if (cmd.providerId !== "sub") throw new Error("错误的额度账号");
+          return window.quotaOverride ?? {status:"ok", plan:"plus", updatedAt:Date.now(), windows:[
+            {minutes:300,remainingPercent:82,resetsAt:Date.now()+3600000},
+            {minutes:10080,remainingPercent:12,resetsAt:Date.now()+86400000},
+          ]};
+        case "model.chatgpt.start":
+          return { attempt: "demo", url: "https://auth.openai.com/api/accounts/authorize" };
+        case "model.chatgpt.finish":
+          settings.providers.push({ id: "sub", kind: "chatgpt", name: "ChatGPT", hasSecret: true });
+          return { settings: structuredClone(settings), providerId: "sub" };
+        case "model.provider.models":
+          return { models: [{ id: "test-plan-model", label: "Test plan" }] };
+        case "model.profile.update":
+          settings.profiles = settings.profiles.map((p) => p.profile === cmd.profile
+            ? { ...p, providerId: cmd.providerId, modelId: cmd.modelId } : p);
+          return structuredClone(settings);
+        default: throw new Error(cmd.type);
+      }
+    };
+    store.setState({
+      modelSettings: structuredClone(settings), coreStatus: "connected", coreSynced: true, hasHydratedOnce: true,
+      spaces: [{ ...space, messages: [], pendingItems: [], scopes: [], memories: [] }],
+    });
+  });
+  await text("使用 ChatGPT 登录").click();
+  await page.locator("#binding-model").click();
+  await text("test-plan-model").click();
+  const providerIds = () => page.evaluate(() => store.getState().modelSettings.profiles.map((p) => p.providerId));
+  assert.deepEqual(await providerIds(), ["default", "default", "default", "default"]);
+  await text("设为对话模型").click();
+  await text("5 小时剩余 82% · 每周剩余 12%").click();
+  await page.getByRole("progressbar", {name:"每周剩余额度"}).waitFor();
+  await key("Escape");
+  await page.evaluate(() => store.getState().openAppSettings("models"));
+  await text("当前对话模型").waitFor();
+  await text("剩余 82%").waitFor();
+  await page.evaluate(() => { window.quotaOverride = {status:"ok",plan:"pro",updatedAt:Date.now(),
+    windows:[{minutes:10080,remainingPercent:0}]}; });
+  await page.getByRole("button",{name:"刷新额度"}).click();
+  await text("剩余 0%").waitFor();
+  assert.equal(await page.getByRole("progressbar").count(), 1);
+  await page.evaluate(() => { window.quotaOverride = {status:"mismatch"}; });
+  await page.getByRole("button",{name:"刷新额度"}).click();
+  await page.getByText(/无法匹配账号/).waitFor();
+  assert.equal(await page.getByRole("progressbar").count(), 0);
+  assert.deepEqual(await providerIds(), ["sub", "default", "default", "default"]);
+
   await start("按会话保存回复要点并隔离主草稿");
   const composer = page.getByLabel("消息", { exact: true });
   await composer.fill("核算内部预算");

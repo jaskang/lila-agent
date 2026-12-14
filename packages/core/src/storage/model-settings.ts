@@ -13,6 +13,7 @@ import {
   resolveEnvApiKeyForKind,
   sameModelTarget,
 } from "../model/gateway.js";
+import { readChatGptAccount } from "../model/chatgpt.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 
 interface ProviderRow {
@@ -166,6 +167,9 @@ export class ModelSettingsRepository {
   ): Promise<{ provider: ModelProviderConfig; settings: ModelSettingsSnapshot }> {
     const id = input.id?.trim() || `prov-${randomUUID().slice(0, 8)}`;
     const existing = this.getProvider(id);
+    if (input.kind === "chatgpt" || existing?.kind === "chatgpt" || id.startsWith("chatgpt-")) {
+      throw new Error("ChatGPT 账号必须通过浏览器登录。");
+    }
     const now = new Date().toISOString();
     const normalizedBaseUrl = input.baseUrl?.trim() ? input.baseUrl.trim() : null;
     const changingTarget = existing && !sameModelTarget(existing, input.kind, input.baseUrl);
@@ -202,6 +206,16 @@ export class ModelSettingsRepository {
     return { provider, settings };
   }
 
+  saveChatGptProvider(provider: ModelProviderConfig, gateway: ModelGateway) {
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT INTO model_providers (id, kind, name, base_url, secret_ref, created_at, updated_at)
+       VALUES (?, 'chatgpt', ?, NULL, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
+    ).run(provider.id, provider.name, provider.secretRef, now, now);
+    this.syncGateway(gateway);
+  }
+
   async deleteProvider(
     providerId: string,
     secrets: SecretStore,
@@ -216,25 +230,16 @@ export class ModelSettingsRepository {
       throw new Error(`未找到模型服务商: ${providerId}`);
     }
 
-    const fallback = all.find((p) => p.id !== providerId)!;
-    const now = new Date().toISOString();
-
-    this.db.exec("BEGIN");
-    try {
-      this.db
-        .prepare(
-          `UPDATE model_profiles
-           SET provider_id = ?, updated_at = ?
-           WHERE provider_id = ?`,
-        )
-        .run(fallback.id, now, providerId);
-      this.db.prepare("DELETE FROM model_providers WHERE id = ?").run(providerId);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
+    if (this.listProfiles().some((binding) => binding.providerId === providerId)) {
+      throw new Error("该服务商仍在使用中，请先为相关用途选择其他服务商和模型。");
     }
-
+    if (target.kind === "chatgpt" && (await readChatGptAccount(secrets, target.secretRef))?.session) {
+      throw new Error("请先退出 ChatGPT 账号，再移除本地注册信息。");
+    }
+    const deleted = this.db.prepare(
+      "DELETE FROM model_providers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM model_profiles WHERE provider_id = ?)",
+    ).run(providerId, providerId);
+    if (!deleted.changes) throw new Error("该服务商仍在使用中。");
     await secrets.delete(target.secretRef);
     this.syncGateway(gateway);
     return this.getSnapshot(secrets);
@@ -286,6 +291,10 @@ export class ModelSettingsRepository {
     const providers = this.listProviders();
     const providerViews: ModelProviderView[] = await Promise.all(
       providers.map(async (provider) => {
+        if (provider.kind === "chatgpt") {
+          const account = await readChatGptAccount(secrets, provider.secretRef);
+          return { id: provider.id, name: provider.name, kind: provider.kind, hasSecret: Boolean(account?.session) };
+        }
         const inspected = await secrets.inspect(provider.secretRef);
         if (inspected.exists) {
           return {

@@ -18,6 +18,8 @@ interface ActiveCodexSession {
 }
 
 export class CodexAppServerExecutor implements CodingExecutor {
+  constructor(private readonly onQuotaChanged?: () => void) {}
+
   readonly kind = "codex_app_server" as const;
   private readonly activeSessions = new Map<string, ActiveCodexSession>();
 
@@ -81,7 +83,9 @@ export class CodexAppServerExecutor implements CodingExecutor {
       args,
       cwd: brief.workspaceDir,
       onNotification: (method, params) => {
-        if (method === "item/agentMessage/delta") {
+        if (method === "account/rateLimits/updated") {
+          this.onQuotaChanged?.();
+        } else if (method === "item/agentMessage/delta") {
           const delta = typeof params.delta === "string" ? params.delta : "";
           accumulatedText += delta;
         } else if (method === "item/reasoning/summaryTextDelta") {

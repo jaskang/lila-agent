@@ -1,6 +1,7 @@
 export type ModelProfileKey = "lead" | "worker_reasoning" | "worker_coding" | "utility";
 
 export type ModelProviderKind =
+  | "chatgpt"
   | "deepseek"
   | "openai_compatible"
   | "openai"
@@ -35,6 +36,17 @@ export interface ModelSettingsSnapshot {
   providers: ModelProviderView[];
   profiles: ModelProfileBinding[];
 }
+
+export interface ChatGptQuotaWindow {
+  minutes: number;
+  remainingPercent: number;
+  /** Unix time in milliseconds. */
+  resetsAt?: number;
+}
+
+export type ChatGptQuota =
+  | { status: "ok"; windows: ChatGptQuotaWindow[]; updatedAt: number; plan: string }
+  | { status: "missing_cli" | "login" | "mismatch" | "workspace" | "unavailable" | "empty" };
 
 export interface ModelProviderTestResult {
   ok: boolean;

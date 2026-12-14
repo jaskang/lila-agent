@@ -1,3 +1,4 @@
+import { ChatGptQuotaButton } from "@/components/overlays/chatgpt-quota";
 import {
   Dialog,
   DialogContent,
@@ -1057,11 +1058,14 @@ export function PromptComposer() {
                   配置对话模型
                 </Button>
                 <span id="composer-model-status" className="text-xs text-muted-foreground">
-                  {leadProvider ? `${leadProvider.name} 需要 API Key` : "请选择对话使用的服务商"}
+                  {leadProvider?.kind === "chatgpt" ? "请重新登录 ChatGPT" : leadProvider ? `${leadProvider.name} 需要 API Key` : "请选择对话使用的服务商"}
                 </span>
               </div>
             ) : (
               <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {leadProvider?.kind === "chatgpt" && (
+                  <ChatGptQuotaButton key={leadProvider.id} provider={leadProvider} />
+                )}
                 {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
                   <Button type="button" variant="ghost" size="sm"
                     className="h-7 max-w-44 text-xs text-info-foreground"

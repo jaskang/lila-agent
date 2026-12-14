@@ -11,7 +11,9 @@ import type {
   ModelProviderKind,
   ModelProviderModelsResult,
 } from "@lila/protocol";
-import type { LanguageModel } from "ai";
+import { generateText, streamText, wrapLanguageModel, type LanguageModel } from "ai";
+import type { SecretStore } from "../secrets/secret-store.js";
+import { ChatGptAuth } from "./chatgpt.js";
 
 export interface SecretResolver {
   resolve(secretRef: string): Promise<string | null>;
@@ -35,6 +37,7 @@ export function sameModelTarget(provider: ModelProviderConfig, kind: ModelProvid
 }
 
 export function resolveEnvApiKeyForKind(kind: ModelProviderKind, baseUrl?: string): string | null {
+  if (kind === "chatgpt") return null;
   // Environment keys are intended for the provider's own endpoint.
   if (baseUrl) {
     const allowed = {
@@ -77,6 +80,8 @@ export function describeModelError(err: unknown) {
 
 export function defaultModelIdForKind(kind: ModelProviderKind): string {
   switch (kind) {
+    case "chatgpt":
+      throw new Error("请先选择此 ChatGPT 账号可用的模型。");
     case "deepseek":
       return "deepseek-chat";
     case "openai":
@@ -100,6 +105,7 @@ function trimTrailingSlashes(url: string): string {
 function buildModelsEndpoint(kind: ModelProviderKind, baseUrl?: string): string | null {
   const custom = baseUrl?.trim() ? trimTrailingSlashes(baseUrl.trim()) : "";
   switch (kind) {
+    case "chatgpt": return "https://api.openai.com/v1/models";
     case "deepseek": {
       const base = custom || "https://api.deepseek.com";
       return `${base}/models`;
@@ -177,8 +183,13 @@ export async function fetchProviderModels(params: {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const res = await fetch(url, { method: "GET", headers, signal });
+    const res = await fetch(url, { method: "GET", headers, signal, redirect: params.kind === "chatgpt" ? "error" : "follow" });
     if (!res.ok) {
+      if (params.kind === "chatgpt") {
+        return { models: [], error: res.status === 429 ? "ChatGPT 用量受限，请检查套餐用量。" :
+          res.status === 401 || res.status === 403 ? "无法访问模型列表，请重新授权 ChatGPT。" :
+          `获取 ChatGPT 模型失败（HTTP ${res.status}），请重试。` };
+      }
       return {
         models: [],
         error: await extractHttpErrorMessage(res),
@@ -191,10 +202,20 @@ export async function fetchProviderModels(params: {
         id?: unknown;
         name?: unknown;
         displayName?: unknown;
+        visibility?: unknown;
+        slug?: unknown;
+        display_name?: unknown;
         supportedGenerationMethods?: unknown;
       }>;
     };
 
+    if (params.kind === "chatgpt") {
+      const models = (payload.models ?? []).flatMap((m) =>
+        m.visibility === "list" && typeof m.slug === "string" && m.slug
+          ? [{ id: m.slug, label: typeof m.display_name === "string" ? m.display_name : undefined }]
+          : []);
+      return models.length ? { models } : { models, error: "当前 ChatGPT 账号没有可选模型，请检查套餐授权。" };
+    }
     const allCollected = new Map<string, ModelOption>();
     const chatCollected = new Map<string, ModelOption>();
 
@@ -270,6 +291,7 @@ export function buildLanguageModel(params: {
   baseUrl?: string;
   apiKey: string;
   modelId: string;
+  planAccess?: () => Promise<string>;
 }): LanguageModel {
   const baseURL = params.baseUrl?.trim() ? params.baseUrl.trim() : undefined;
 
@@ -291,6 +313,32 @@ export function buildLanguageModel(params: {
         baseURL,
       });
       return compat.chatModel(params.modelId);
+    }
+    case "chatgpt": {
+      const openai = createOpenAI({
+        apiKey: params.apiKey, baseURL: "https://api.openai.com/v1",
+        fetch: async (url, init) => {
+          if (String(url) !== "https://api.openai.com/v1/responses") throw new Error("ChatGPT 仅支持官方 Responses API。");
+          // A tool loop may outlive a token or the user may sign out between steps.
+          const headers = new Headers(init?.headers);
+          if (params.planAccess) headers.set("Authorization", `Bearer ${await params.planAccess()}`);
+          const response = await fetch(url, { ...init, headers, redirect: "error" });
+          if (response.status === 429) throw new Error("ChatGPT 用量受限，请在 ChatGPT 设置中管理用量或稍后重试。");
+          if (response.status === 401 || response.status === 403) throw new Error("ChatGPT 授权失效或模型不可用，请重新登录或更换模型。");
+          return response;
+        },
+      });
+      return wrapLanguageModel({
+        model: openai.responses(params.modelId),
+        middleware: {
+          transformParams: async ({ params, type }) => {
+            if (type !== "stream") throw new Error("ChatGPT 套餐仅支持流式请求。");
+            return { ...params, providerOptions: { ...params.providerOptions, openai: {
+              ...params.providerOptions?.openai, store: false,
+            } } };
+          },
+        },
+      });
     }
     case "openai": {
       const openai = createOpenAI({
@@ -316,12 +364,30 @@ export function buildLanguageModel(params: {
   }
 }
 
+// The plan endpoint only accepts streaming requests, including connection tests and summaries.
+export async function generateModelText(kind: ModelProviderKind, options: {
+  model: LanguageModel; prompt: string; system?: string; temperature?: number;
+  abortSignal?: AbortSignal; maxOutputTokens?: number;
+}): Promise<{ text: string }> {
+  if (kind !== "chatgpt") return generateText(options);
+  const result = streamText({ ...options, temperature: undefined, maxRetries: 0, onError: () => {} });
+  let text = "";
+  for await (const part of result.fullStream) {
+    if (part.type === "error") throw part.error;
+    if (part.type === "text-delta") text += part.text;
+  }
+  if (!text.trim()) throw new Error("ChatGPT 未返回有效内容，请检查所选模型。");
+  return { text };
+}
+
 export class ModelGateway {
+  readonly chatgpt: ChatGptAuth;
   private readonly providers = new Map<string, ModelProviderConfig>();
   private readonly profiles = new Map<ModelProfileKey, ModelProfileBinding>();
   private readonly secrets: SecretResolver;
 
-  constructor(secrets: SecretResolver) {
+  constructor(secrets: SecretStore) {
+    this.chatgpt = new ChatGptAuth(secrets);
     this.secrets = secrets;
   }
 
@@ -353,11 +419,25 @@ export class ModelGateway {
   }
 
   async resolveApiKey(provider: ModelProviderConfig): Promise<string | null> {
+    if (provider.kind === "chatgpt") return this.chatgpt.access(provider.secretRef);
     const stored = await this.secrets.resolve(provider.secretRef);
     if (stored && stored.trim().length > 0) {
       return stored.trim();
     }
     return resolveEnvApiKeyForKind(provider.kind, provider.baseUrl);
+  }
+
+  async resolveUtilityModel() {
+    try {
+      return await this.resolveModel("utility");
+    } catch (error) {
+      // Never use a subscription implicitly, or switch to paid API usage after a failed subscription.
+      for (const profile of ["utility", "lead"] as const) {
+        const binding = this.profiles.get(profile);
+        if (binding && this.providers.get(binding.providerId)?.kind === "chatgpt") throw error;
+      }
+      return this.resolveModel("lead");
+    }
   }
 
   async resolveModel(profile: ModelProfileKey): Promise<{
@@ -386,6 +466,7 @@ export class ModelGateway {
       baseUrl: provider.baseUrl,
       apiKey,
       modelId: binding.modelId,
+      planAccess: provider.kind === "chatgpt" ? () => this.chatgpt.access(provider.secretRef) : undefined,
     });
 
     return { model, binding, provider };

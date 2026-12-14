@@ -23,7 +23,7 @@ import type {
 } from "./domain.js";
 import type { ScopeDescriptor } from "./connector.js";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const NAME_LIMITS = { topic: 60, schedule: 80, cron: 80 } as const;
 export const MEMORY_LIMITS = { title: 120, content: 4000 } as const;
 
@@ -36,6 +36,7 @@ export const MemoryCategorySchema = z.enum([
 ]);
 
 export const ModelProviderKindSchema = z.enum([
+  "chatgpt",
   "deepseek",
   "openai_compatible",
   "openai",
@@ -368,6 +369,31 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     reqId: z.string().min(1),
+    type: z.literal("model.chatgpt.start"),
+    providerId: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("model.chatgpt.finish"),
+    reqId: z.string().min(1),
+    attempt: z.string().uuid(),
+  }),
+  z.object({
+    type: z.literal("model.chatgpt.cancel"),
+    reqId: z.string().min(1),
+    attempt: z.string().uuid(),
+  }),
+  z.object({
+    type: z.literal("model.chatgpt.quota"),
+    reqId: z.string().min(1),
+    providerId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("model.chatgpt.logout"),
+    reqId: z.string().min(1),
+    providerId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
     type: z.literal("model.provider.upsert"),
     id: z.string().min(1).max(64).optional(),
     kind: ModelProviderKindSchema,
@@ -564,6 +590,10 @@ export type ServerEvent =
       type: "summary.created";
       spaceId: string;
       summary: MessageSummary;
+    }
+  | {
+      kind: "event";
+      type: "model.chatgpt.quota.changed";
     }
   | {
       kind: "event";

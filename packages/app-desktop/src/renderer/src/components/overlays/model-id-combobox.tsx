@@ -187,11 +187,11 @@ export function ModelIdCombobox({
 
   const baseOptions = useMemo(() => {
     const trimmedVal = value.trim();
-    if (trimmedVal && !remoteModels.some((m) => m.id === trimmedVal)) {
+    if (kind !== "chatgpt" && trimmedVal && !remoteModels.some((m) => m.id === trimmedVal)) {
       return [{ id: trimmedVal, label: "当前已选" }, ...remoteModels];
     }
     return remoteModels;
-  }, [remoteModels, value]);
+  }, [kind, remoteModels, value]);
 
   const query = search.trim();
   const normalizedQuery = query.toLowerCase();
@@ -238,7 +238,7 @@ export function ModelIdCombobox({
         }
       >
         <span className="min-w-0 flex-1 truncate text-left">
-          {value || placeholder}
+          {(kind === "chatgpt" && remoteModels.find((opt) => opt.id === value)?.label) || value || placeholder}
         </span>
         <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
@@ -251,7 +251,7 @@ export function ModelIdCombobox({
                 autoFocus
                 value={search}
                 onValueChange={setSearch}
-                placeholder="搜索或输入自定义模型 ID…"
+                placeholder={kind === "chatgpt" ? "搜索账号可用的模型…" : "搜索或输入自定义模型 ID…"}
                 className="text-xs"
               />
             </div>
@@ -313,6 +313,9 @@ export function ModelIdCombobox({
               </div>
             )}
 
+            {kind === "chatgpt" && query && !loading && !fetchError && !filteredOptions.length && (
+              <div className="p-3 text-xs text-muted-foreground">没有匹配的可用模型</div>
+            )}
             {filteredOptions.length > 0 && (
               <CommandGroup
                 heading={
@@ -344,7 +347,7 @@ export function ModelIdCombobox({
               </CommandGroup>
             )}
 
-            {query && !hasExactMatch && (
+            {kind !== "chatgpt" && query && !hasExactMatch && (
               <CommandGroup heading="自定义模型">
                 <CommandItem
                   value={`__custom__:${query}`}
@@ -362,7 +365,7 @@ export function ModelIdCombobox({
 
           <div className="flex items-center justify-between gap-2 border-t border-border px-2.5 py-1.5 text-xs text-muted-foreground">
             <span className="truncate">
-              {remoteModels.length > 0
+              {kind === "chatgpt" ? "仅展示此 ChatGPT 账号可选的模型" : remoteModels.length > 0
                 ? "来自服务商实时列表 · 支持直接输入自定义 ID"
                 : "可直接输入任意自定义模型 ID 回车选用"}
             </span>

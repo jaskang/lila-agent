@@ -1209,13 +1209,15 @@ export interface WorkspaceStore {
   bootstrapFromCore: () => Promise<boolean>;
   openSpaceFromCore: (spaceId: string) => Promise<void>;
   handleCoreEvent: (event: ServerEvent) => void;
+  loginChatGpt: (signal: AbortSignal, providerId?: string) => Promise<string>;
+  logoutChatGpt: (providerId: string) => Promise<void>;
   upsertModelProvider: (input: {
     id?: string;
     kind: ModelProviderKind;
     name: string;
     baseUrl?: string;
     apiKey?: string;
-  }) => Promise<boolean>;
+  }) => Promise<string | null>;
   deleteModelProvider: (providerId: string) => Promise<boolean>;
   testModelProvider: (input: {
     providerId?: string;
@@ -1306,7 +1308,7 @@ function updateActiveSpace(
 function leadConfiguration(settings: ModelSettingsSnapshot | null) {
   const binding = settings?.profiles.find((p) => p.profile === "lead");
   const provider = settings?.providers.find((p) => p.id === binding?.providerId);
-  return JSON.stringify([binding?.modelId, provider?.id, provider?.kind, provider?.baseUrl, provider?.secretSource]);
+  return JSON.stringify([binding?.modelId, provider?.id, provider?.kind, provider?.baseUrl, provider?.hasSecret, provider?.secretSource]);
 }
 
 function applyModelSettings(state: WorkspaceStore, settings: ModelSettingsSnapshot) {
@@ -3664,6 +3666,53 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
+  loginChatGpt: async (signal, providerId) => {
+    const { attempt, url } = await coreClient.request<{ attempt: string; url: string }>({
+      type: "model.chatgpt.start", providerId,
+    });
+    const cancel = () => {
+      void coreClient.request({ type: "model.chatgpt.cancel", attempt }).catch(() => {});
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      const target = new URL(url);
+      if (target.origin !== "https://auth.openai.com" || target.pathname !== "/api/accounts/authorize" ||
+          !await window.lila?.openExternal?.(url)) {
+        throw new Error("无法打开系统浏览器，请从 Lila 桌面端重试。");
+      }
+      signal.throwIfAborted();
+      const res = await coreClient.request<{ providerId: string; settings: ModelSettingsSnapshot }>({
+        type: "model.chatgpt.finish", attempt,
+      }, 185000);
+      set((s) => ({
+        ...applyModelSettings(s, res.settings),
+        ...(res.settings.profiles.some((p) => p.profile === "lead" && p.providerId === res.providerId)
+          ? { leadVerification: null } : {}),
+      }));
+      return res.providerId;
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  },
+
+  logoutChatGpt: async (providerId) => {
+    try {
+      const { settings, revoked } = await coreClient.request<{
+        settings: ModelSettingsSnapshot; revoked: boolean;
+      }>({ type: "model.chatgpt.logout", providerId });
+      set((s) => applyModelSettings(s, settings));
+      toast.add(revoked
+        ? { type: "info", title: "已退出 ChatGPT，保留本机账号记录" }
+        : { type: "warning", title: "已在本机退出，远程撤销未确认", description: "请在 ChatGPT 设置中断开 Lila。" });
+    } catch (error) {
+      toast.add({ title: String(error), type: "error" });
+    }
+  },
+
   upsertModelProvider: async (input) => {
     try {
       const res = await coreClient.request<{
@@ -3679,13 +3728,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? { leadVerification: "untested" as const } : {}),
       }));
       toast.add({ title: `已保存模型服务商「${input.name}」`, type: "success" });
-      return true;
+      return res.providerId;
     } catch (err) {
       toast.add({
         title: `保存失败：${err instanceof Error ? err.message : String(err)}`,
         type: "error",
       });
-      return false;
+      return null;
     }
   },
 
@@ -3756,7 +3805,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         ...input,
       });
       set((s) => applyModelSettings(s, settings));
-      toast.add({ title: "已更新模型路由配置", type: "success" });
+      toast.add({ title: "已更新模型用途", type: "success" });
       return true;
     } catch (err) {
       toast.add({

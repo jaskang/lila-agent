@@ -4,9 +4,9 @@ import type {
   SpaceMessage,
   SpaceScheduleRecord,
 } from "@lila/protocol";
-import { generateText } from "ai";
+
 import { Cron } from "croner";
-import type { ModelGateway } from "../model/gateway.js";
+import { generateModelText, type ModelGateway } from "../model/gateway.js";
 import type { PluginHost } from "../plugins/plugin-host.js";
 import type { PluginRepository } from "../storage/plugins.js";
 import type { SpaceRepository } from "../storage/spaces.js";
@@ -295,13 +295,8 @@ export class ScheduleService {
     ].join("\n");
 
     try {
-      let resolved;
-      try {
-        resolved = await this.gateway.resolveModel("utility");
-      } catch {
-        resolved = await this.gateway.resolveModel("lead");
-      }
-      const res = await generateText({
+      const resolved = await this.gateway.resolveUtilityModel();
+      const res = await generateModelText(resolved.provider.kind, {
         model: resolved.model,
         temperature: 0.3,
         prompt: [

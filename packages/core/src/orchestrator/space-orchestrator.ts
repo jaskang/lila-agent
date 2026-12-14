@@ -8,7 +8,7 @@ import type {
   Task,
   TaskStep,
 } from "@lila/protocol";
-import { generateText } from "ai";
+
 import { checkGhCliAvailable } from "../coding/command-guard.js";
 import type {
   CodingApprovalDecision,
@@ -18,7 +18,7 @@ import type {
 } from "../coding/executor.js";
 import type { CodingExecutorRegistry } from "../coding/registry.js";
 import type { SpaceReadOnlyMcpServer } from "../coding/space-readonly-mcp.js";
-import type { ModelGateway } from "../model/gateway.js";
+import { generateModelText, type ModelGateway } from "../model/gateway.js";
 import type { SpaceRepository } from "../storage/spaces.js";
 import type { StoredTaskBrief, TaskRepository } from "../storage/tasks.js";
 
@@ -735,7 +735,7 @@ export class SpaceOrchestrator {
     signal: AbortSignal,
   ): Promise<string> {
     const resolved = await this.gateway.resolveModel(bot.modelProfile);
-    const result = await generateText({
+    const result = await generateModelText(resolved.provider.kind, {
       model: resolved.model,
       system: bot.systemPrompt,
       prompt: [

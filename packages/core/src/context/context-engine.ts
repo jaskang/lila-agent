@@ -9,9 +9,9 @@ import type {
   SpaceMessage,
   SpaceTopic,
 } from "@lila/protocol";
-import { generateText, type ModelMessage } from "ai";
+import type { ModelMessage } from "ai";
 import { z } from "zod";
-import type { ModelGateway } from "../model/gateway.js";
+import { generateModelText, type ModelGateway } from "../model/gateway.js";
 import {
   buildMultimodalUserContent,
   type AttachmentRepository,
@@ -743,12 +743,7 @@ export class ContextEngine {
     topicNameById: Map<string, string>;
     previousError?: string;
   }): Promise<string> {
-    let resolved;
-    try {
-      resolved = await this.gateway.resolveModel("utility");
-    } catch {
-      resolved = await this.gateway.resolveModel("lead");
-    }
+    const resolved = await this.gateway.resolveUtilityModel();
 
     const transcript = params.batch
       .map((m) => {
@@ -793,7 +788,7 @@ export class ContextEngine {
       .filter(Boolean)
       .join("\n\n");
 
-    const result = await generateText({
+    const result = await generateModelText(resolved.provider.kind, {
       model: resolved.model,
       prompt,
       temperature: 0.2,

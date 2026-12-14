@@ -22,6 +22,7 @@ export function generatePkcePair(): PkcePair {
 export interface LoopbackCallbackResult {
   code: string;
   state: string | null;
+  clientId?: string;
 }
 
 export interface LoopbackServerHandle {
@@ -35,7 +36,7 @@ export interface LoopbackServerHandle {
 }
 
 function renderCallbackHtml(ok: boolean, detail: string): string {
-  const title = ok ? "授权已完成" : "授权未能完成";
+  const title = ok ? "已收到授权回调" : "授权未能完成";
   const accent = ok ? "#16a34a" : "#dc2626";
   const escapedDetail = detail
     .replace(/&/g, "&amp;")
@@ -73,6 +74,7 @@ export async function startLoopbackCallbackServer(options?: {
   host?: "127.0.0.1" | "localhost";
   preferredPort?: number;
   callbackPath?: string;
+  expectedState?: string;
 }): Promise<LoopbackServerHandle> {
   const host = options?.host ?? "127.0.0.1";
   const bindHost = "127.0.0.1";
@@ -98,6 +100,12 @@ export async function startLoopbackCallbackServer(options?: {
     const code = reqUrl.searchParams.get("code");
     const state = reqUrl.searchParams.get("state");
 
+    if (options?.expectedState && (state !== options.expectedState || req.method !== "GET" || settled)) {
+      res.writeHead(400).end("Invalid OAuth callback");
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
     if (error) {
       const msg = errorDesc ? `${error}: ${errorDesc}` : error;
       res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
@@ -121,11 +129,11 @@ export async function startLoopbackCallbackServer(options?: {
     res.end(
       renderCallbackHtml(
         true,
-        "已成功完成授权！你可以关闭此浏览器标签页并返回 Lila 桌面端。",
+        "已收到授权回调。请返回 Lila 查看连接结果。",
       ),
     );
 
-    const result: LoopbackCallbackResult = { code, state };
+    const result: LoopbackCallbackResult = { code, state, clientId: reqUrl.searchParams.get("client_id") ?? undefined };
     if (!settled) {
       settled = true;
       if (resolveCallback) resolveCallback(result);

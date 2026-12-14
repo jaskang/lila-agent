@@ -63,6 +63,9 @@ export class JsonRpcStdioClient {
       });
     }
 
+    // A CLI may exit before reading the initialize frame (e.g. an older Codex).
+    this.child.stdin?.on("error", (err) => this.rejectAll(err));
+
     this.child.once("error", (err) => {
       this.rejectAll(err);
     });

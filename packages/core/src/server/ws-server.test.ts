@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +12,10 @@ import type {
   ServerResponse,
   SpaceSnapshot,
 } from "@lila/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelMessage } from "ai";
 import { WebSocket } from "ws";
-import { ModelGateway } from "../model/gateway.js";
+import { ModelGateway, generateModelText } from "../model/gateway.js";
 import { CoreSecretStore } from "../secrets/secret-store.js";
 import { AttachmentRepository } from "../storage/attachments.js";
 import { openCoreDatabase } from "../storage/db.js";
@@ -167,8 +169,113 @@ describe("Core M0 end-to-end flow", () => {
       rmSync(dir, { recursive: true, force: true });
     });
 
-    return { dir, db, token, spaces, server, defaultSpace };
+    return { dir, db, token, spaces, server, defaultSpace, gateway };
   }
+
+  it("connects a ChatGPT account, streams with plan authorization and keeps it out of implicit fallback", async () => {
+    const { server, token, gateway, dir } = setupCore();
+    const client = await TestWsClient.connect(await server.ready(), token);
+    cleanups.push(() => client.close());
+    const { privateKey, publicKey } = await generateKeyPair("RS256");
+    const key = await exportJWK(publicKey);
+    const begin = (providerId?: string) => client.command<{ attempt: string; url: string }>({
+      type: "model.chatgpt.start", providerId,
+    });
+    const start = await begin();
+    const auth = new URL(start.url).searchParams;
+    expect(auth.get("client_id")).toBe("dynamic_agent_client");
+    expect(auth.get("scope")).toContain("chatgpt.tokens.use.direct");
+    const callback = new URL(auth.get("redirect_uri")!);
+    callback.search = new URLSearchParams({ code: "test", state: "wrong", client_id: "client-1" }).toString();
+    expect((await fetch(callback)).status).toBe(400);
+    callback.searchParams.set("state", auth.get("state")!);
+    expect((await fetch(callback)).ok).toBe(true);
+    const idToken = await new SignJWT({ nonce: auth.get("nonce"), email: "test@example.com" })
+      .setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer("https://auth.openai.com")
+      .setAudience("client-1").setSubject("account-1").setExpirationTime("5m").sign(privateKey);
+    let refreshes = 0;
+    let revoked = false;
+    let requestBody: Record<string, unknown> | undefined;
+    const localFetch = fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (String(url).startsWith("http://127.0.0.1:")) return localFetch(url, init);
+      const body = new URLSearchParams(String(init?.body));
+      switch (String(url)) {
+        case "https://auth.openai.com/.well-known/jwks.json":
+          return Response.json({ keys: [{ ...key, kid: "test" }] });
+        case "https://auth.openai.com/api/accounts/oauth/token":
+          expect(body.get("client_id")).toBe("client-1");
+          if (body.get("grant_type") === "refresh_token") {
+            refreshes++;
+            expect(body.get("refresh_token")).toBe("refresh-1");
+            return Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+          }
+          expect(createHash("sha256").update(body.get("code_verifier")!).digest("base64url")).toBe(auth.get("code_challenge"));
+          return Response.json({ id_token: idToken, access_token: "access-1", refresh_token: "refresh-1",
+            expires_in: 1, scope: auth.get("scope") });
+        case "https://api.openai.com/v1/models":
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-2");
+          return Response.json({ models: [
+            { slug: "gpt-4o", display_name: "Test GPT", visibility: "list" },
+            { slug: "hidden", visibility: "hide" },
+          ] });
+        case "https://api.openai.com/v1/responses":
+          requestBody = JSON.parse(String(init?.body));
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-2");
+          return new Response('data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[],"status":"in_progress"},"sequence_number":0}\n\ndata: {"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"OK","sequence_number":1}\n\ndata: {"type":"response.completed","response":{"id":"res_1","model":"gpt-4o","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}},"sequence_number":2}\n\ndata: [DONE]\n\n',
+            { headers: { "content-type": "text/event-stream" } });
+        case "https://auth.openai.com/api/accounts/oauth/revoke":
+          revoked = body.get("token") === "refresh-2";
+          return new Response(null);
+        default: throw new Error("unexpected request");
+      }
+    });
+    cleanups.push(() => { vi.unstubAllGlobals(); });
+    const login = await client.command<{providerId: string; settings: ModelSettingsSnapshot}>({
+      type: "model.chatgpt.finish", attempt: start.attempt,
+    });
+    expect(login.settings.profiles.every((p) => p.providerId === "deepseek")).toBe(true);
+    expect(JSON.stringify([login, client.events])).not.toMatch(/refresh-1|access-1|id_token/);
+    expect(readFileSync(join(dir, "secrets.enc.json"), "utf8")).not.toContain("refresh-1");
+    const { providerId } = login;
+    for (const type of ["model.provider.models", "model.provider.test"]) {
+      await expect(client.command({ type, providerId, baseUrl: "https://example.com" })).rejects.toThrow(/官方/);
+    }
+    await expect(client.command({ type: "model.provider.upsert", id: providerId, name: "test", kind: "openai" })).rejects.toThrow(/浏览器/);
+    const lists = await Promise.all([1, 2].map(() => client.command({ type: "model.provider.models", providerId })));
+    expect(lists[0]).toEqual({ models: [{ id: "gpt-4o", label: "Test GPT" }] });
+    expect(refreshes).toBe(1);
+    await client.command({ type: "model.profile.update", profile: "lead", providerId, modelId: "gpt-4o" });
+    const { model } = await gateway.resolveModel("lead");
+    expect((await generateModelText("chatgpt", { model, prompt: "test" })).text).toBe("OK");
+    expect(requestBody).toMatchObject({ model: "gpt-4o", store: false, stream: true });
+    // Do not depend on the developer's DEEPSEEK_API_KEY.
+    gateway.bindProfile({ profile: "utility", providerId: "missing", modelId: "unavailable" });
+    await expect(gateway.resolveUtilityModel()).rejects.toThrow(/Unknown model provider/);
+    await expect(client.command({ type: "model.provider.delete", providerId })).rejects.toThrow(/使用中/);
+    const result = await client.command<{settings: ModelSettingsSnapshot}>({ type: "model.chatgpt.logout", providerId });
+    expect(revoked).toBe(true);
+    await expect(client.command({ type: "model.chatgpt.quota", providerId })).rejects.toThrow(/登录/);
+    await expect(client.command({ type: "model.chatgpt.quota", providerId: "deepseek" })).rejects.toThrow(/请选择 ChatGPT/);
+    expect(result.settings.providers.find((p) => p.id === providerId)?.hasSecret).toBe(false);
+    await expect(gateway.resolveModel("lead")).rejects.toThrow(/登录/);
+    await expect(generateModelText("chatgpt", { model, prompt: "after logout" })).rejects.toThrow(/登录/);
+    const denied = await begin(providerId);
+    const deniedUrl = new URL(denied.url).searchParams;
+    const returnUrl = new URL(deniedUrl.get("redirect_uri")!);
+    returnUrl.search = new URLSearchParams({ state: deniedUrl.get("state")!, error: "access_denied" }).toString();
+    await fetch(returnUrl);
+    await expect(client.command({ type: "model.chatgpt.finish", attempt: denied.attempt })).rejects.toThrow(/未授权使用/);
+    await expect(gateway.resolveModel("lead")).rejects.toThrow(/登录/);
+    const again = await begin(providerId);
+    const next = new URL(again.url).searchParams;
+    expect(next.get("client_id")).toBe("client-1");
+    expect(next.get("ext_agent_host_id")).toBe(auth.get("ext_agent_host_id"));
+    await client.command({ type: "model.chatgpt.cancel", attempt: again.attempt });
+    await expect(client.command({ type: "model.chatgpt.finish", attempt: again.attempt })).rejects.toThrow(/结束/);
+  });
+
+
 
   it("requires new credentials for tests, model lookup and saves after changing the endpoint", async () => {
     const { server, token } = setupCore();

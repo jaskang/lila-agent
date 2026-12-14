@@ -15,13 +15,17 @@ import {
   type ClientCommand,
   type CodingExecutorKind,
   type ModelProviderModelsResult,
+  type ModelProviderKind,
   type ModelProviderTestResult,
   type ServerEvent,
   type ServerResponse,
 } from "@lila/protocol";
-import { generateText } from "ai";
+
 import { WebSocket, WebSocketServer } from "ws";
 import { LeadChatService, type LeadStreamRunner } from "../chat/lead-chat.js";
+import { CodexAppServerExecutor } from "../coding/codex-app-server-executor.js";
+import { readChatGptAccount } from "../model/chatgpt.js";
+import { CodexQuotaReader } from "../model/codex-quota.js";
 import type { CodingExecutor } from "../coding/executor.js";
 import { CodingExecutorRegistry } from "../coding/registry.js";
 import { SpaceReadOnlyMcpServer } from "../coding/space-readonly-mcp.js";
@@ -32,6 +36,7 @@ import {
 } from "../context/context-engine.js";
 import {
   buildLanguageModel,
+  generateModelText,
   sameModelTarget,
   describeModelError,
   defaultModelIdForKind,
@@ -105,7 +110,7 @@ function tokensEqual(a: string, b: string): boolean {
 }
 
 export type ProviderTester = (params: {
-  kind: "deepseek" | "openai_compatible" | "openai" | "anthropic" | "google";
+  kind: ModelProviderKind;
   name: string;
   baseUrl?: string;
   apiKey: string;
@@ -113,7 +118,7 @@ export type ProviderTester = (params: {
 }) => Promise<ModelProviderTestResult>;
 
 async function defaultProviderTester(params: {
-  kind: "deepseek" | "openai_compatible" | "openai" | "anthropic" | "google";
+  kind: ModelProviderKind;
   name: string;
   baseUrl?: string;
   apiKey: string;
@@ -122,10 +127,10 @@ async function defaultProviderTester(params: {
   const startedAt = Date.now();
   try {
     const model = buildLanguageModel(params);
-    const result = await generateText({
+    const result = await generateModelText(params.kind, {
       model,
       prompt: "Reply with OK only.",
-      maxOutputTokens: 8,
+      maxOutputTokens: params.kind === "chatgpt" ? 256 : 8,
     });
     return {
       ok: true,
@@ -176,6 +181,7 @@ export class CoreWsServer {
   private readonly plugins?: PluginRepository;
   private readonly connectors: ConnectorRegistry;
   private readonly modelSettings: ModelSettingsRepository;
+  private readonly quota = new CodexQuotaReader();
   private readonly gateway: ModelGateway;
   private readonly secrets: SecretStore;
   private readonly executors: CodingExecutorRegistry;
@@ -200,7 +206,12 @@ export class CoreWsServer {
     this.providerTester = options.providerTester ?? defaultProviderTester;
     this.executors = new CodingExecutorRegistry(
       options.gateway,
-      options.executorOverrides,
+      {
+        codex_app_server: new CodexAppServerExecutor(() =>
+          this.broadcast({ kind: "event", type: "model.chatgpt.quota.changed" }),
+        ),
+        ...options.executorOverrides,
+      },
     );
     if (options.plugins && options.tasks) {
       this.pluginHost = new PluginHost({
@@ -356,6 +367,8 @@ export class CoreWsServer {
   }
 
   async close(): Promise<void> {
+    this.quota.close();
+    this.gateway.chatgpt.close();
     this.pluginHost?.stopPollingLoop();
     this.scheduleService?.stop();
     await this.whatsappManager?.stopAll();
@@ -1036,6 +1049,49 @@ export class CoreWsServer {
         return;
       }
 
+      case "model.chatgpt.quota": {
+        const provider = this.modelSettings.getProvider(cmd.providerId);
+        if (provider?.kind !== "chatgpt") throw new Error("请选择 ChatGPT 账号。");
+        const account = await readChatGptAccount(this.secrets, provider.secretRef);
+        if (!account?.session) throw new Error("请先登录 ChatGPT。");
+        const data = await this.quota.read(account.email, account.workspaceId);
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data });
+        return;
+      }
+      case "model.chatgpt.start": {
+        const provider = cmd.providerId ? this.modelSettings.getProvider(cmd.providerId) : undefined;
+        if (provider === null) throw new Error("找不到所选 ChatGPT 账号。");
+        const data = await this.gateway.chatgpt.start(provider);
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data });
+        return;
+      }
+      case "model.chatgpt.cancel": {
+        this.gateway.chatgpt.cancel(cmd.attempt);
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data: {} });
+        return;
+      }
+      case "model.chatgpt.finish": {
+        const cancel = () => this.gateway.chatgpt.cancel(cmd.attempt);
+        ws.once("close", cancel);
+        try {
+          const provider = await this.gateway.chatgpt.finish(cmd.attempt);
+          this.modelSettings.saveChatGptProvider(provider, this.gateway);
+          const settings = await this.modelSettings.getSnapshot(this.secrets);
+          this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true,
+            data: { settings, providerId: provider.id } });
+          this.broadcast({ kind: "event", type: "model.settings.updated", settings });
+        } finally { ws.off("close", cancel); }
+        return;
+      }
+      case "model.chatgpt.logout": {
+        const provider = this.modelSettings.getProvider(cmd.providerId);
+        if (!provider) throw new Error("找不到所选 ChatGPT 账号。");
+        const revoked = await this.gateway.chatgpt.logout(provider);
+        const settings = await this.modelSettings.getSnapshot(this.secrets);
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data: { settings, revoked } });
+        this.broadcast({ kind: "event", type: "model.settings.updated", settings });
+        return;
+      }
       case "model.provider.upsert": {
         if (cmd.kind === "openai_compatible" && !cmd.baseUrl?.trim()) {
           this.send(ws, {
@@ -1113,6 +1169,10 @@ export class CoreWsServer {
           return;
         }
 
+        if ((kind === "chatgpt" || storedProvider?.kind === "chatgpt") &&
+            (storedProvider?.kind !== "chatgpt" || kind !== "chatgpt" || cmd.apiKey || baseUrl)) {
+          throw new Error("ChatGPT 订阅仅支持已授权的账号和官方服务地址。");
+        }
         let apiKey = cmd.apiKey?.trim() || null;
         if (!apiKey && storedProvider && sameModelTarget(storedProvider, kind, baseUrl)) {
           apiKey = await this.gateway.resolveApiKey(storedProvider);
@@ -1144,6 +1204,7 @@ export class CoreWsServer {
             apiKey,
             timeoutMs: 5000,
           });
+          if (kind === "chatgpt" && !discovered.models.length) throw new Error(discovered.error || "请先选择 ChatGPT 模型。");
           modelId = discovered.models[0]?.id || defaultModelIdForKind(kind);
         }
 
@@ -1185,6 +1246,10 @@ export class CoreWsServer {
           return;
         }
 
+        if ((kind === "chatgpt" || storedProvider?.kind === "chatgpt") &&
+            (storedProvider?.kind !== "chatgpt" || kind !== "chatgpt" || cmd.apiKey || baseUrl)) {
+          throw new Error("ChatGPT 订阅仅支持已授权的账号和官方服务地址。");
+        }
         let apiKey = cmd.apiKey?.trim() || null;
         if (!apiKey && storedProvider && sameModelTarget(storedProvider, kind, baseUrl)) {
           apiKey = await this.gateway.resolveApiKey(storedProvider);

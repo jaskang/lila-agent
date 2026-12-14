@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SecretResolver } from "../model/gateway.js";
 
@@ -97,7 +97,9 @@ class EncryptedFileSecretBackend {
   }
 
   private writeMap(map: EncryptedSecretMap): void {
-    writeFileSync(this.storePath, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
+    const tmp = `${this.storePath}.${randomUUID()}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, this.storePath);
     try {
       chmodSync(this.storePath, 0o600);
     } catch {
@@ -179,9 +181,10 @@ export class CoreSecretStore implements SecretStore {
     this.useMacKeychain = preferKeychain && process.platform === "darwin";
   }
 
+  // OAuth token sets can exceed the macOS security CLI input limit. Keep them atomic in the encrypted file.
   async resolve(secretRef: string): Promise<string | null> {
     assertValidSecretRef(secretRef);
-    if (this.useMacKeychain) {
+    if (this.useMacKeychain && !secretRef.startsWith("chatgpt:")) {
       const fromKeychain = await this.readFromKeychain(secretRef);
       if (fromKeychain !== null) {
         return fromKeychain;
@@ -192,7 +195,7 @@ export class CoreSecretStore implements SecretStore {
 
   async set(secretRef: string, value: string): Promise<void> {
     assertValidSecretRef(secretRef);
-    if (this.useMacKeychain) {
+    if (this.useMacKeychain && !secretRef.startsWith("chatgpt:")) {
       const saved = await this.writeToKeychain(secretRef, value);
       if (saved) {
         this.fileBackend.delete(secretRef);
@@ -204,7 +207,7 @@ export class CoreSecretStore implements SecretStore {
 
   async delete(secretRef: string): Promise<void> {
     assertValidSecretRef(secretRef);
-    if (this.useMacKeychain) {
+    if (this.useMacKeychain && !secretRef.startsWith("chatgpt:")) {
       await this.deleteFromKeychain(secretRef);
     }
     this.fileBackend.delete(secretRef);
@@ -212,7 +215,7 @@ export class CoreSecretStore implements SecretStore {
 
   async inspect(secretRef: string): Promise<SecretInspection> {
     assertValidSecretRef(secretRef);
-    if (this.useMacKeychain) {
+    if (this.useMacKeychain && !secretRef.startsWith("chatgpt:")) {
       const fromKeychain = await this.readFromKeychain(secretRef);
       if (fromKeychain !== null && fromKeychain.length > 0) {
         return { exists: true, source: "keychain" };
