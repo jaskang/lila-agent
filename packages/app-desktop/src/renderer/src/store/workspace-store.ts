@@ -35,13 +35,27 @@ import type {
   TaskInspectResult,
 } from "@lila/protocol";
 import { create } from "zustand";
-import { loadQueue, pauseQueue, writeQueue, loadPreference, savePreference } from "./outbox";
+export { formatQuotedMessageContent } from "./outbox";
+import {
+  formatQuotedMessageContent,
+  readStoredDrafts,
+  readStoredQuotes,
+  persistDrafts,
+  persistQuotes,
+  loadQueue,
+  pauseQueue,
+  writeQueue,
+  loadPreference,
+  savePreference,
+} from "./outbox";
 import { toast } from "@/components/ui/toast";
 import { coreClient, type CoreConnectionState } from "@/lib/core-client";
 import {
+  DEMO_ACCOUNTS,
   INITIAL_CONNECTORS,
   INITIAL_DRAWER_STEPS,
   INITIAL_SPACES,
+  previewSpaces,
   MODEL_PROFILES,
 } from "./demo-data";
 import {
@@ -88,6 +102,7 @@ export interface SpaceScope {
 }
 
 export interface SpaceEvent {
+  accountId?: string;
   id: string;
   externalId?: string;
   connectorId?: string;
@@ -108,6 +123,7 @@ export interface SpaceEvent {
 }
 
 export interface SpaceSchedule {
+  kind?: SpaceScheduleRecord["kind"];
   id: string;
   name: string;
   cron: string;
@@ -160,6 +176,7 @@ export interface ComposerAttachment {
 }
 
 export interface QueuedMessageItem {
+  clientMessageId?: string;
   id: string;
   text: string;
   quote?: ComposerQuote | null;
@@ -167,6 +184,7 @@ export interface QueuedMessageItem {
   topicId: string | null;
   topicName?: string;
   createdAt: string;
+  parked?: boolean;
   paused?: boolean;
   uncertain?: boolean;
   sending?: boolean;
@@ -309,6 +327,7 @@ export interface PendingItem {
   diffTests?: string;
   warning: string;
   status: "pending" | "approved" | "rejected";
+  executionTime?: string;
   executionStatus?: PendingExecutionStatus;
   executionOutput?: unknown;
   executionError?: string;
@@ -538,6 +557,7 @@ function mapCoreEventToSpaceEvent(
   return {
     id: ev.id,
     externalId: ev.externalId,
+    accountId: ev.accountId,
     connectorId: ev.connectorId,
     scopeId: ev.scopeId,
     eventType: ev.eventType,
@@ -562,6 +582,7 @@ function mapCoreScheduleToSpaceSchedule(sc: SpaceScheduleRecord): SpaceSchedule 
     id: sc.id,
     name: sc.name,
     cron: sc.cronExpr,
+    kind: sc.kind,
     timezone: sc.timezone,
     nextRunAt: sc.nextRunAt,
     lastRunAt: sc.lastRunAt,
@@ -920,115 +941,23 @@ function deriveModelProfiles(settings: ModelSettingsSnapshot): ModelProfile[] {
 }
 
 const THEME_STORAGE_KEY = "lila:theme-mode";
+export const PANE = { min: 228, max: 360, default: 256 } as const;
 const RIGHT_PANE_WIDTH_KEY = "lila:right-pane-width";
-const DRAFTS_STORAGE_KEY = "lila:drafts-by-space:v1";
-const QUOTES_STORAGE_KEY = "lila:quotes-by-space:v1";
-const MAX_QUOTED_FULL_TEXT_CHARS = 6000;
-
-function readStoredDrafts(): Partial<Record<string, string>> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const result: Partial<Record<string, string>> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "string" && v.length > 0) {
-        result[k] = v;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function persistDrafts(drafts: Partial<Record<string, string>>): void {
-  if (typeof window === "undefined") return;
-  try {
-    const compact: Record<string, string> = {};
-    for (const [k, v] of Object.entries(drafts)) {
-      if (typeof v === "string" && v.length > 0) {
-        compact[k] = v;
-      }
-    }
-    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(compact));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function readStoredQuotes(): Partial<Record<string, ComposerQuote | null>> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(QUOTES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const result: Partial<Record<string, ComposerQuote | null>> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        v &&
-        typeof v === "object" &&
-        typeof (v as ComposerQuote).label === "string" &&
-        typeof (v as ComposerQuote).snippet === "string"
-      ) {
-        result[k] = v as ComposerQuote;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function persistQuotes(quotes: Partial<Record<string, ComposerQuote | null>>): void {
-  if (typeof window === "undefined") return;
-  try {
-    const compact: Record<string, ComposerQuote> = {};
-    for (const [k, v] of Object.entries(quotes)) {
-      if (v) compact[k] = v;
-    }
-    window.localStorage.setItem(QUOTES_STORAGE_KEY, JSON.stringify(compact));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function formatQuotedMessageContent(
-  quote: ComposerQuote | null | undefined,
-  draft: string,
-): string {
-  const trimmedDraft = draft.trim();
-  if (!quote) return trimmedDraft;
-  const rawBody = (quote.fullText ?? quote.snippet).trim();
-  const body =
-    rawBody.length > MAX_QUOTED_FULL_TEXT_CHARS
-      ? `${rawBody.slice(0, MAX_QUOTED_FULL_TEXT_CHARS)}…（原文过长，已截取前 ${MAX_QUOTED_FULL_TEXT_CHARS} 字）`
-      : rawBody;
-  const quotedBlock = body
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n");
-  return `> 引用（${quote.label}）：\n${quotedBlock}\n\n${trimmedDraft || "请结合这条引用展开说明"}`;
-}
-
 const INITIAL_DRAFTS = readStoredDrafts();
 const INITIAL_QUOTES = readStoredQuotes();
 
 function readInitialRightPaneWidth(): number {
-  if (typeof window === "undefined") return 256;
+  if (typeof window === "undefined") return PANE.default;
   try {
     const raw = window.localStorage.getItem(RIGHT_PANE_WIDTH_KEY);
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed)) {
-      return Math.min(360, Math.max(228, Math.round(parsed)));
+      return Math.min(PANE.max, Math.max(PANE.min, Math.round(parsed)));
     }
   } catch {
     // ignore
   }
-  return 256;
+  return PANE.default;
 }
 
 const INITIAL_RIGHT_PANE_WIDTH = readInitialRightPaneWidth();
@@ -1092,10 +1021,15 @@ export interface WorkspaceStore {
   spaceSettingsTab: SpaceSettingsTab;
   appSettingsOpen: boolean;
   appSettingsTab: AppSettingsTab;
+  scopeTarget?: { spaceId: string; accountId: string; connectorId: string };
   feedFilter: string;
+  eventTargetId?: string;
+  returnToFeed?: string;
   activeSpaceId: string;
   activeTopic: string;
   leftClosed: boolean;
+  compactLayout: boolean;
+  statusOpen: boolean;
   rightClosed: boolean;
   rightClosedUserOverride: boolean;
   rightPaneWidth: number;
@@ -1103,6 +1037,7 @@ export interface WorkspaceStore {
   lastTopicBySpace: Partial<Record<string, string>>;
   lastFeedFilterBySpace: Partial<Record<string, string>>;
   highlightedElementId: string | null;
+  detachedReceiptId?: string;
   inspectedMessage: InspectedMessageState | null;
   sheetOpen: boolean;
   loadingTaskDetail: boolean;
@@ -1117,6 +1052,10 @@ export interface WorkspaceStore {
   queuedMessagesBySpace: Partial<Record<string, QueuedMessageItem[]>>;
   sendingBySpace: Partial<Record<string, boolean>>;
   resolvingPendingIds: Partial<Record<string, boolean>>;
+  memoryEditors?: Record<
+    string,
+    { draftMemory: WorkspaceStore["draftMemory"]; editingMemoryId: string | null }
+  >;
   draftMemory: { topicId: string | null } | null;
   composerFocusNonce: number;
   editingMemoryId: string | null;
@@ -1185,18 +1124,19 @@ export interface WorkspaceStore {
     options?: { spaceId?: string },
   ) => Promise<void>;
   closeInspectedMessage: () => void;
-  queueMessage: (text: string) => void;
+  queueMessage: (text: string, park?: boolean) => void;
   addComposerFiles: (files: File[]) => void;
   removeComposerAttachment: (localId: string) => void;
   retryComposerAttachment: (localId: string, spaceId?: string) => void;
   removeQueuedMessage: (id: string) => void;
   clearQueuedMessage: () => void;
   popQueuedMessageToDraft: (id?: string) => void;
+  checkQueuedMessage: (id: string) => Promise<boolean>;
   retryQueuedMessage: (id: string, spaceId?: string) => void;
   setSheetOpen: (open: boolean) => void;
   openTaskSheet: (taskId?: string | null) => void;
   cancelActiveTask: () => void;
-  resumeActiveTask: () => void;
+  resumeActiveTask: () => Promise<void>;
   refreshExecutorStatuses: () => Promise<void>;
   startConnectorAuth: (input: {
     connectorId: string;
@@ -1241,6 +1181,8 @@ export interface WorkspaceStore {
     silent?: boolean;
   }) => Promise<SpaceSyncNowResult | null>;
   upsertSchedule: (input: {
+    id?: string;
+    timezone?: string;
     name: string;
     cronExpr: string;
     promptTemplate?: string;
@@ -1310,7 +1252,7 @@ export interface WorkspaceStore {
     decision: "approved" | "rejected" | "answered",
     extra?: { answer?: string; note?: string },
   ) => void;
-  addSteerStep: (text: string) => void;
+  addSteerStep: (text: string) => Promise<boolean>;
   toggleScope: (
     scopeId: string,
     options?: { silent?: boolean; enabled?: boolean },
@@ -1323,7 +1265,7 @@ export interface WorkspaceStore {
   updateSpaceName: (name: string) => void;
   updateSpaceDescription: (description: string) => void;
   archiveSpace: (spaceId: string) => Promise<boolean>;
-  addTopic: (name: string) => void;
+  addTopic: (name: string) => Promise<boolean>;
   archiveTopic: (topicId: string) => void;
   addBot: (tpl: {
     name: string;
@@ -1336,7 +1278,7 @@ export interface WorkspaceStore {
   }) => void;
   removeBot: (botId: string) => void;
   createSpace: (templateName: string, templateId?: string) => void;
-  addMemory: () => void;
+  addMemory: (topic?: string) => void;
   cancelDraftMemory: () => void;
   upsertMemory: (input: {
     id?: string;
@@ -1377,9 +1319,48 @@ function applyModelSettings(state: WorkspaceStore, settings: ModelSettingsSnapsh
 }
 
 // Only the browser preview may simulate successful writes.
+function parkRequest(
+  s: WorkspaceStore,
+  text: string,
+  quote?: ComposerQuote,
+): Partial<WorkspaceStore> {
+  const spaceId = s.activeSpaceId;
+  const topicId = s.activeTopic === "all" ? null : s.activeTopic;
+  const parked: QueuedMessageItem = {
+    id: crypto.randomUUID(),
+    text,
+    quote,
+    topicId,
+    topicName: s.spaces.find((sp) => sp.id === spaceId)?.topics.find((t) => t.id === topicId)?.name,
+    createdAt: new Date().toISOString(),
+    paused: true,
+    parked: true,
+  };
+  return {
+    view: "chat",
+    appSettingsOpen: false,
+    composerFocusNonce: s.composerFocusNonce + 1,
+    returnToFeed: s.view === "feed" ? spaceId : undefined,
+    queuedMessagesBySpace: {
+      ...s.queuedMessagesBySpace,
+      [spaceId]: [...(s.queuedMessagesBySpace[spaceId] ?? []), parked],
+    },
+  };
+}
+
+const previewScene =
+  import.meta.env.DEV && typeof window !== "undefined" && !window.lila
+    ? new URLSearchParams(window.location.search).get("scene")
+    : null;
+export const offlinePreview = previewScene === "offline";
+
 export function isDesktopOffline(s: Pick<WorkspaceStore, "coreStatus" | "coreSynced">) {
-  return typeof window !== "undefined" && Boolean(window.lila) &&
-    (s.coreStatus !== "connected" || !s.coreSynced);
+  return (
+    offlinePreview ||
+    (typeof window !== "undefined" &&
+      Boolean(window.lila) &&
+      (s.coreStatus !== "connected" || !s.coreSynced))
+  );
 }
 
 function blockOfflineWrite(state: WorkspaceStore) {
@@ -1399,6 +1380,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeSpaceId: "work",
   activeTopic: "all",
   leftClosed: false,
+  compactLayout: false,
+  statusOpen: false,
   rightClosed: loadPreference("right-closed", false),
   rightClosedUserOverride: loadPreference("right-closed", null) !== null,
   rightPaneWidth: INITIAL_RIGHT_PANE_WIDTH,
@@ -1431,14 +1414,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   coreSynced: false,
   hasHydratedOnce: false,
   lastCoreSyncAt: null,
-  spaces: INITIAL_SPACES,
+  spaces: previewScene ? previewSpaces(previewScene) : INITIAL_SPACES,
   drawerSteps: INITIAL_DRAWER_STEPS,
   connectors: INITIAL_CONNECTORS,
   modelProfiles: MODEL_PROFILES,
   modelSettings: null,
   leadVerification: null,
   executorStatuses: [],
-  connectorAccounts: [],
+  connectorAccounts:
+    typeof window !== "undefined" && !window.lila && previewScene !== "empty"
+      ? DEMO_ACCOUNTS.map((account) =>
+          previewScene === "partial" && account.connectorId === "github"
+            ? { ...account, authState: "reauth_required" as const }
+            : account,
+        )
+      : [],
   whatsappAuth: {
     accountId: null,
     status: "idle",
@@ -1476,6 +1466,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setView: (view) =>
     set((s) => ({
       view,
+      eventTargetId: undefined,
+      returnToFeed: undefined,
       appSettingsOpen: false,
       lastViewBySpace: { ...s.lastViewBySpace, [s.activeSpaceId]: view },
     })),
@@ -1509,11 +1501,29 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     set((s) => ({
       activeSpaceId,
+      statusOpen: false,
+      detachedReceiptId: undefined,
+      eventTargetId: undefined,
+      returnToFeed: undefined,
       activeTopic: sameSpace ? s.activeTopic : validTopic,
       view: rememberedView,
       appSettingsOpen: false,
       feedFilter: sameSpace ? s.feedFilter : savedFeedFilter,
-      draftMemory: null,
+      memoryEditors: {
+        ...s.memoryEditors,
+        [s.activeSpaceId]: { draftMemory: s.draftMemory, editingMemoryId: s.editingMemoryId },
+      },
+      draftMemory: sameSpace
+        ? s.draftMemory
+        : (s.memoryEditors?.[activeSpaceId]?.draftMemory ?? null),
+      editingMemoryId: sameSpace
+        ? s.editingMemoryId
+        : (s.memoryEditors?.[activeSpaceId]?.editingMemoryId ?? null),
+      memorySearch: "",
+      activeDialog: null,
+      sheetOpen: false,
+      activeTaskId: null,
+      activeTaskDetail: null,
       lastTopicBySpace: {
         ...s.lastTopicBySpace,
         [state.activeSpaceId]: state.activeTopic,
@@ -1537,12 +1547,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     })),
   toggleLeft: () => set((s) => ({ leftClosed: !s.leftClosed })),
   toggleRight: () =>
-    set((s) => ({
-      rightClosed: !s.rightClosed,
-      rightClosedUserOverride: true,
-    })),
+    set((s) =>
+      s.compactLayout
+        ? { statusOpen: !s.statusOpen }
+        : {
+            rightClosed: !s.rightClosed,
+            rightClosedUserOverride: true,
+          },
+    ),
   setRightPaneWidth: (width) => {
-    const clamped = Math.min(360, Math.max(228, Math.round(width)));
+    const clamped = Math.min(PANE.max, Math.max(PANE.min, Math.round(width)));
     set({ rightPaneWidth: clamped });
     if (typeof window !== "undefined") {
       try {
@@ -1560,6 +1574,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
     set((s) => ({
       view: "chat",
+      appSettingsOpen: false,
+      statusOpen: false,
+      detachedReceiptId: elementId.startsWith("card-") ? elementId.slice(5) : undefined,
       ...(options?.clearTopic
         ? {
             activeTopic: "all",
@@ -1569,10 +1586,35 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       lastViewBySpace: { ...s.lastViewBySpace, [targetSpaceId]: "chat" },
     }));
 
-    const scrollAndPulse = () => {
+    const origin = document.activeElement;
+    const scrollAndPulse = (attempt = 0) => {
+      if (get().activeSpaceId !== targetSpaceId || get().view !== "chat") return;
       const el = document.getElementById(elementId);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!el) {
+        if (attempt < 25) window.setTimeout(() => scrollAndPulse(attempt + 1), 80);
+        else toast.add({ title: "未找到对应内容，请刷新空间后再试", type: "warning" });
+        return;
+      }
+      if (!el.closest("[data-thread-id]") || get().highlightedElementId === elementId) {
+        el.scrollIntoView({ behavior: "instant", block: "center" });
+      }
+      if (elementId.startsWith("card-")) {
+        el.focus({ preventScroll: true });
+        if (origin instanceof HTMLElement && origin.isConnected && !el.contains(origin)) {
+          const back = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented) {
+              e.preventDefault();
+              origin.focus();
+            }
+          };
+          el.addEventListener("keydown", back);
+          el.addEventListener("focusout", function leave(e) {
+            if (!(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) {
+              el.removeEventListener("keydown", back);
+              el.removeEventListener("focusout", leave);
+            }
+          });
+        }
       }
       set({ highlightedElementId: elementId });
       if (highlightClearTimer !== null) {
@@ -1833,10 +1875,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         }));
       });
   },
-  queueMessage: (text) => {
+  queueMessage: (text, park = false) => {
     const trimmed = text.trim();
     const state = get();
-    if (blockOfflineWrite(state)) return;
+    if (!park && blockOfflineWrite(state)) return;
     const spaceId = state.activeSpaceId;
     const quote = state.quoteBySpace[spaceId] ?? null;
     const composerAttachments = state.attachmentsBySpace[spaceId] ?? [];
@@ -1870,7 +1912,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
     const item: QueuedMessageItem = {
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      text: trimmed,
+      text: park ? text : trimmed,
+      ...(park ? { parked: true, paused: true } : {}),
       quote,
       ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
       topicId,
@@ -1992,6 +2035,37 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         composerFocusNonce: s.composerFocusNonce + 1,
       };
     }),
+  checkQueuedMessage: async (id) => {
+    const state = get();
+    const spaceId = state.activeSpaceId;
+    const item = state.queuedMessagesBySpace[spaceId]?.find((q) => q.id === id);
+    if (!item?.uncertain || !item.clientMessageId || state.coreStatus !== "connected") return false;
+    try {
+      const { message } = await coreClient.request<{ message: CoreSpaceMessage }>({
+        type: "space.message.get",
+        spaceId,
+        messageId: item.clientMessageId,
+        contextCount: 0,
+      });
+      if (
+        message.id !== item.clientMessageId ||
+        message.spaceId !== spaceId ||
+        message.senderType !== "user"
+      )
+        return false;
+      set((s) => {
+        const next = { ...s.queuedMessagesBySpace };
+        const remaining = next[spaceId]?.filter((q) => q.id !== id || !q.uncertain || q.sending);
+        if (remaining?.length) next[spaceId] = remaining;
+        else delete next[spaceId];
+        return { queuedMessagesBySpace: next };
+      });
+      toast.add({ title: "已核对原消息，Core 已收到，无需重发", type: "success" });
+      return true;
+    } catch {
+      return false;
+    }
+  },
   retryQueuedMessage: (id, spaceId = get().activeSpaceId) => {
     const state = get();
     if (isDesktopOffline(state) || state.sendingBySpace[spaceId] ||
@@ -2000,7 +2074,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const target = (state.queuedMessagesBySpace[spaceId] ?? []).find(
       (item) => item.id === id,
     );
-    if (!target || target.sending || state.coreStatus !== "connected") return;
+    if (!target || target.parked || target.sending || state.coreStatus !== "connected") return;
+    const clientMessageId = target.clientMessageId ?? crypto.randomUUID();
     const space = state.spaces.find((sp) => sp.id === spaceId);
     if (target.topicId && !space?.topics.some((topic) => topic.id === target.topicId)) {
       toast.add({ title: "原主题不可用，请编辑待发消息并重新选择主题", type: "warning" });
@@ -2011,7 +2086,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       queuedMessagesBySpace: {
         ...s.queuedMessagesBySpace,
         [spaceId]: (s.queuedMessagesBySpace[spaceId] ?? []).map((q) =>
-          q.id === id ? { ...q, paused: false, sending: true, error: undefined } : q,
+          q.id === id
+            ? { ...q, clientMessageId, paused: false, sending: true, error: undefined }
+            : q,
         ),
       },
     }));
@@ -2021,6 +2098,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     void coreClient
       .request({
         type: "message.send",
+        clientMessageId,
         spaceId,
         topicId: target.topicId,
         content,
@@ -2074,6 +2152,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const switching = Boolean(taskId && (taskId !== prevTaskId || !get().activeTaskDetail));
     set({
       sheetOpen: true,
+      statusOpen: false,
       activeTaskId: taskId ?? null,
       taskDetailError: null,
       ...(switching
@@ -2111,7 +2190,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       .request({ type: "task.cancel", taskId })
       .then(() => {
         toast.add({ title: "已取消该后台任务", type: "info" });
-        get().openTaskSheet(taskId);
+        if (get().activeTaskId === taskId) get().openTaskSheet(taskId);
       })
       .catch((err) => {
         toast.add({
@@ -2121,14 +2200,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       });
   },
 
-  resumeActiveTask: () => {
+  resumeActiveTask: async () => {
     const taskId = get().activeTaskId;
     if (!taskId || get().coreStatus !== "connected") return;
-    void coreClient
+    await coreClient
       .request({ type: "task.resume", taskId })
       .then(() => {
         toast.add({ title: "已恢复后台任务继续执行", type: "success" });
-        get().openTaskSheet(taskId);
+        if (get().activeTaskId === taskId) get().openTaskSheet(taskId);
       })
       .catch((err) => {
         toast.add({
@@ -2575,18 +2654,25 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   upsertSchedule: async (input) => {
     const state = get();
-    if (state.coreStatus !== "connected") return false;
+    if (state.coreStatus !== "connected" || blockOfflineWrite(state)) return false;
+    const original = state.spaces
+      .find((s) => s.id === state.activeSpaceId)
+      ?.schedules.find((sc) => sc.id === input.id);
+    if (input.id && !original) return false;
     try {
       await coreClient.request({
         type: "schedule.upsert",
         spaceId: state.activeSpaceId,
-        name: input.name,
-        cronExpr: input.cronExpr,
-        promptTemplate: input.promptTemplate,
-        kind: "digest",
-        enabled: true,
+        ...input,
+        promptTemplate: input.promptTemplate ?? original?.desc,
+        timezone: original?.timezone ?? input.timezone,
+        kind: original?.kind ?? "digest",
+        enabled: original?.enabled ?? true,
       });
-      toast.add({ title: `已添加定时汇报「${input.name}」`, type: "success" });
+      toast.add({
+        title: `已${original ? "更新" : "添加"}定时汇报「${input.name}」`,
+        type: "success",
+      });
       return true;
     } catch (err) {
       toast.add({
@@ -2625,16 +2711,22 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       return;
     }
     try {
-      const res = await coreClient.request<{ eventCount: number; errors?: string[] }>(
+      const res = await coreClient.request<{
+        eventCount: number;
+        remaining?: number;
+        errors?: string[];
+      }>(
         {
           type: "schedule.run_now",
           spaceId: state.activeSpaceId,
           scheduleId,
         },
-        30000,
+        120000,
       );
       set((s) => ({
-        ...(s.activeSpaceId === state.activeSpaceId ? { view: "chat" as const } : {}),
+        ...(s.activeSpaceId === state.activeSpaceId && s.view === state.view
+          ? { view: "chat" as const, activeTopic: "all" }
+          : {}),
         spaces: updateActiveSpace(s.spaces, state.activeSpaceId, (sp) => ({
           ...sp,
           syncErrors: res.errors,
@@ -2648,7 +2740,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       toast.add({
         title:
           res.eventCount > 0
-            ? `已生成结构化简报（汇总 ${res.eventCount} 条动态）`
+            ? `已生成简报（汇总 ${res.eventCount} 条动态${res.remaining ? `，还有 ${res.remaining} 条未汇总` : ""}）`
             : "已推送最新状态简报（暂无未读外部动态）",
         type: "success",
       });
@@ -2803,10 +2895,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }),
   setComposerQuote: (quote) =>
     set((s) => {
+      if (quote && s.quoteBySpace[s.activeSpaceId]) return parkRequest(s, "", quote);
       const nextQuotes = { ...s.quoteBySpace, [s.activeSpaceId]: quote };
       persistQuotes(nextQuotes);
       return {
         view: "chat",
+        appSettingsOpen: false,
+        returnToFeed: s.view === "feed" ? s.activeSpaceId : undefined,
         quoteBySpace: nextQuotes,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
@@ -2819,7 +2914,14 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }),
   fillComposer: (text, options) =>
     set((s) => {
-      const existing = s.draftsBySpace[s.activeSpaceId] ?? "";
+      const spaceId = s.activeSpaceId;
+      const existing = s.draftsBySpace[spaceId] ?? "";
+      if (
+        !options?.mode &&
+        (existing.trim() || s.quoteBySpace[spaceId] || s.attachmentsBySpace[spaceId]?.length)
+      ) {
+        return parkRequest(s, text);
+      }
       const nextText =
         options?.mode === "replace" || !existing.trim()
           ? text
@@ -2828,6 +2930,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       persistDrafts(nextDrafts);
       return {
         view: "chat",
+        appSettingsOpen: false,
+        returnToFeed: s.view === "feed" ? spaceId : undefined,
         draftsBySpace: nextDrafts,
         composerFocusNonce: s.composerFocusNonce + 1,
       };
@@ -3017,8 +3121,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
               return sp;
             }
             const threadMsg = mapCoreMessageToThread(event.message, []);
+            const covered = event.message.meta?.digestedEventIds;
+            const ids = new Set(Array.isArray(covered) ? covered : []);
             return {
               ...sp,
+              ...(threadMsg.kind === "digest" && ids.size
+                ? {
+                    events: sp.events.map((ev) =>
+                      ids.has(ev.id) ? { ...ev, digested: true } : ev,
+                    ),
+                  }
+                : {}),
               messages: [...sp.messages, threadMsg],
             };
           }),
@@ -3078,7 +3191,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             event.message.meta?.modelId === lead.modelId && event.message.meta.providerId === lead.providerId) {
           set({ leadVerification: "verified" });
         }
-        const queue = get().queuedMessagesBySpace[event.spaceId];
+        const queue = get().queuedMessagesBySpace[event.spaceId]?.filter((item) => !item.parked);
         if (queue?.length && event.message.meta?.aborted) {
           set((s) => ({ queuedMessagesBySpace: pauseQueue(s.queuedMessagesBySpace, event.spaceId) }));
         } else if (queue?.[0] && !queue[0].paused && !queue[0].error &&
@@ -3300,6 +3413,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                   ? `后台任务已完成 · ${prevSpace?.name ?? "Lila"}`
                   : `后台任务执行失败 · ${prevSpace?.name ?? "Lila"}`,
               body: event.task.title,
+              taskId: event.task.id,
               spaceId: event.spaceId,
               view: "chat",
             });
@@ -3504,6 +3618,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
                 : `${first.author}：${first.body.slice(0, 80)}`,
               spaceId: event.spaceId,
               view: "feed",
+              eventId: first.id,
             });
           }
           return {
@@ -3938,6 +4053,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (state.resolvingPendingIds[pid]) return;
     const space = state.spaces.find((s) => s.id === state.activeSpaceId);
     const pending = space?.pendingItems.find((p) => p.id === pid);
+    if (pending && !space?.messages.some((m) => m.kind === "approval" && m.pendingId === pid))
+      set({ detachedReceiptId: pid });
     if (!pending || pending.status !== "pending") return;
 
     if (state.coreStatus === "connected") {
@@ -4096,34 +4213,24 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
-  addSteerStep: (text) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
+  addSteerStep: async (text) => {
     const state = get();
-    if (blockOfflineWrite(state)) return;
+    const instruction = text.trim();
+    if (!instruction || !state.activeTaskId || blockOfflineWrite(state)) return false;
     if (state.coreStatus === "connected") {
-      if (!state.activeTaskId) return;
-      void coreClient
-        .request({
-          type: "task.steer",
-          taskId: state.activeTaskId,
-          instruction: trimmed,
-        })
-        .then(() => {
-          toast.add({ title: "已向后台任务注入补充要求", type: "info" });
-        })
-        .catch((err) => {
-          toast.add({
-            title: `补充要求失败：${err instanceof Error ? err.message : String(err)}`,
-            type: "error",
-          });
-        });
-      return;
+      try {
+        await coreClient.request({ type: "task.steer", taskId: state.activeTaskId, instruction });
+      } catch (err) {
+        toast.add({ title: "补充要求未提交", description: String(err), type: "error" });
+        return false;
+      }
+    } else {
+      set((s) => ({
+        drawerSteps: [...s.drawerSteps, { done: false, text: "补充要求：" + instruction }],
+      }));
     }
-    set((s) => ({
-      drawerSteps: [...s.drawerSteps, { done: false, text: `补充要求：${trimmed}` }],
-    }));
-    toast.add({ title: "已发送给工程师", type: "info" });
+    toast.add({ title: "已提交补充要求", type: "success" });
+    return true;
   },
 
   toggleScope: (scopeId, options) => {
@@ -4361,28 +4468,23 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     return true;
   },
 
-  addTopic: (name) => {
+  addTopic: async (name) => {
     const trimmed = name.trim();
-    if (!trimmed) return;
     const state = get();
-    if (blockOfflineWrite(state)) return;
+    if (!trimmed || blockOfflineWrite(state)) return false;
     if (state.coreStatus === "connected") {
-      void coreClient
-        .request({
+      try {
+        await coreClient.request({
           type: "topic.upsert",
           spaceId: state.activeSpaceId,
           name: trimmed,
-        })
-        .then(() => {
-          toast.add({ title: `已新增主题「${trimmed}」`, type: "success" });
-        })
-        .catch((err) => {
-          toast.add({
-            title: `新增主题失败：${err instanceof Error ? err.message : String(err)}`,
-            type: "error",
-          });
         });
-      return;
+        toast.add({ title: `已新增主题「${trimmed}」`, type: "success" });
+        return true;
+      } catch (err) {
+        toast.add({ title: "新增主题失败", description: String(err), type: "error" });
+        return false;
+      }
     }
     set((s) => ({
       spaces: updateActiveSpace(s.spaces, s.activeSpaceId, (sp) => ({
@@ -4391,6 +4493,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       })),
     }));
     toast.add({ title: `已新增主题「${trimmed}」`, type: "success" });
+    return true;
   },
 
   archiveTopic: (topicId) => {
@@ -4606,9 +4709,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     toast.add({ title: `已创建空间「${templateName}」`, type: "success" });
   },
 
-  addMemory: () => {
-    const state = get();
-    const topicId = state.activeTopic !== "all" ? state.activeTopic : null;
+  addMemory: (topic = get().activeTopic) => {
+    const topicId = topic !== "all" ? topic : null;
     set({
       editingMemoryId: null,
       draftMemory: { topicId },
@@ -4816,6 +4918,10 @@ useWorkspaceStore.subscribe((state, previous) => {
   }
   if (changed) useWorkspaceStore.setState({ draftTopics: topics });
 });
+
+export function selectRightClosed(s: WorkspaceStore) {
+  return s.compactLayout ? !s.statusOpen : s.rightClosed;
+}
 
 export function useActiveSpace(): WorkspaceSpace {
   return useWorkspaceStore(

@@ -16,7 +16,7 @@ import {
   SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,8 +57,15 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   const setDark = useWorkspaceStore((s) => s.setDark);
   const searchSpaceHistory = useWorkspaceStore((s) => s.searchSpaceHistory);
 
+  const quoting = useRef(false);
   const [input, setInput] = useState("");
   const [response, setResponse] = useState<HistoryResponse | null>(null);
+  const [preview, setPreview] = useState<{
+    kind: "event" | "memory";
+    title: string;
+    body: string;
+    id: string;
+  } | null>(null);
   const [message, setMessage] = useState<SpaceMessage | null>(null);
   const query = input.trim();
 
@@ -149,25 +156,72 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
   return (
     <CommandDialog
       open={open}
-      finalFocus={() => (searchTrigger?.isConnected ? searchTrigger : true)}
+      finalFocus={() =>
+        quoting.current
+          ? (document.getElementById("composer-input") ?? true)
+          : searchTrigger?.isConnected
+            ? searchTrigger
+            : true
+      }
       onOpenChange={(open) => {
         if (!open) close();
       }}
       onOpenChangeComplete={(open) => {
         if (!open) {
+          quoting.current = false;
           setInput("");
           setResponse(null);
           setMessage(null);
+          setPreview(null);
         }
       }}
-      title={message ? "历史消息" : "搜索与命令"}
+      title={preview ? "查看内容" : message ? "历史消息" : "搜索与命令"}
       description={
         message
           ? "历史消息的原文"
           : `搜索「${space.name}」的对话、记忆、外部动态，或切换空间`
       }
     >
-      {message ? (
+      {preview ? (
+        <div className="flex max-h-[60vh] flex-col gap-3 p-4">
+          <div className="flex justify-between gap-2">
+            <Button size="sm" variant="ghost" autoFocus onClick={() => setPreview(null)}>
+              <ArrowLeftIcon />
+              返回搜索
+            </Button>
+            {preview.kind === "memory" ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  close();
+                  openMemoriesView(preview.id);
+                }}
+              >
+                编辑记忆
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => {
+                  quoting.current = true;
+                  close();
+                  setComposerQuote({
+                    label: preview.title,
+                    snippet: preview.body.slice(0, 140),
+                    fullText: preview.body,
+                    sourceId: preview.id,
+                    sourceKind: "event",
+                  });
+                }}
+              >
+                引用追问
+              </Button>
+            )}
+          </div>
+          <strong className="wrap-anywhere">{preview.title}</strong>
+          <p className="overflow-auto whitespace-pre-wrap wrap-anywhere text-sm">{preview.body}</p>
+        </div>
+      ) : message ? (
         <div className="flex max-h-[55vh] min-w-0 flex-col">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border p-2">
             <Button autoFocus variant="ghost" size="sm" onClick={() => setMessage(null)}>
@@ -183,6 +237,7 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                 onClick={() => {
                   const trimmed = message.content.trim();
                   const snippet = trimmed.slice(0, 140).replace(/\n+/g, " ");
+                  quoting.current = true;
                   close();
                   setComposerQuote({
                     label: `${sender} 的历史消息`,
@@ -275,10 +330,14 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                   <CommandItem
                     key={item.id}
                     value={`memory-${item.id}`}
-                    onSelect={() => {
-                      close();
-                      openMemoriesView(item.id);
-                    }}
+                    onSelect={() =>
+                      setPreview({
+                        kind: "memory",
+                        title: item.title,
+                        body: item.content,
+                        id: item.id,
+                      })
+                    }
                   >
                     <BookOpenIcon />
                     <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
@@ -295,23 +354,14 @@ export function SpaceSearchDialog({ open }: { open: boolean }) {
                   <CommandItem
                     key={ev.id}
                     value={`event-${ev.id}`}
-                    onSelect={() => {
-                      const fullText = [ev.title, ev.body]
-                        .filter((v): v is string => Boolean(v && v.trim()))
-                        .join("\n\n");
-                      const snippet = (ev.title ?? ev.body)
-                        .trim()
-                        .slice(0, 140)
-                        .replace(/\n+/g, " ");
-                      close();
-                      setComposerQuote({
-                        label: `${ev.connectorId} · ${ev.author}`,
-                        snippet: `${snippet}${(ev.title ?? ev.body).trim().length > 140 ? "…" : ""}`,
-                        fullText,
-                        sourceId: ev.id,
-                        sourceKind: "event",
-                      });
-                    }}
+                    onSelect={() =>
+                      setPreview({
+                        kind: "event",
+                        title: ev.connectorId + " · " + ev.author,
+                        body: [ev.title, ev.body].filter(Boolean).join("\n\n"),
+                        id: ev.id,
+                      })
+                    }
                   >
                     <RssIcon />
                     <span className="min-w-0 flex-1 truncate font-medium">

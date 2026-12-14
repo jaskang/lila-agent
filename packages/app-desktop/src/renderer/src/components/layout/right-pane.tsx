@@ -1,3 +1,8 @@
+import type { Task } from "@lila/protocol";
+import { coreClient } from "@/lib/core-client";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
+import { PANE, selectRightClosed } from "@/store/workspace-store";
 import {
   AlertCircleIcon,
   AtSignIcon,
@@ -33,7 +38,7 @@ export function RightPane({
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
   const view = useWorkspaceStore((s) => s.view);
-  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const rightClosed = useWorkspaceStore(selectRightClosed);
   const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
   const setRightPaneWidth = useWorkspaceStore((s) => s.setRightPaneWidth);
   const jumpToElement = useWorkspaceStore((s) => s.jumpToElement);
@@ -42,6 +47,7 @@ export function RightPane({
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const compact = useWorkspaceStore((s) => s.compactLayout);
   const isHidden = rightClosed || view !== "chat";
 
   useEffect(() => {
@@ -102,6 +108,42 @@ export function RightPane({
         ];
 
   const allTasks = space.tasks ?? [];
+  const connected = useWorkspaceStore((s) => s.coreStatus === "connected");
+  const [older, setOlder] = useState<Task[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [exhausted, setExhausted] = useState(false);
+  const [filter, setFilter] = useState("");
+  const currentIds = new Set(allTasks.map((task) => task.id));
+  const history = [...allTasks, ...older.filter((task) => !currentIds.has(task.id))];
+  const hasMore = history.length >= 50 && !exhausted;
+  const matches = history.filter((task) =>
+    [
+      task.title,
+      space.bots.find((b) => b.id === task.botId)?.name,
+      TASK_STATUS_META[task.status]?.label,
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
+  );
+  async function loadOlder() {
+    const beforeTaskId = history.at(-1)?.id;
+    if (!beforeTaskId || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const page = await coreClient.request<{ tasks: Task[]; hasMore: boolean }>({
+        type: "task.list",
+        spaceId: space.id,
+        beforeTaskId,
+      });
+      setOlder((previous) => [...previous, ...page.tasks]);
+      setExhausted(!page.hasMore);
+    } catch {
+      toast.add({ title: "读取历史任务失败，请重试", type: "error" });
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
   const attentionTasks = allTasks.filter(
     (t) => t.status === "failed" || t.status === "interrupted",
   );
@@ -115,28 +157,37 @@ export function RightPane({
   return (
     <div
       ref={containerRef}
+      style={{ width: compact ? "100%" : isHidden ? 0 : rightPaneWidth }}
       inert={isHidden}
       aria-hidden={isHidden || undefined}
       className="lila-right-pane relative flex min-h-0 min-w-0 flex-col"
     >
       {/* Centered drag handle in the 6px gap between center and right panes (double-click resets to 256px) */}
       <div
+        hidden={compact}
         role="separator"
         aria-orientation="vertical"
         aria-label="调整右侧栏宽度（双击恢复默认）"
         title="拖拽调整宽度（双击恢复默认）"
         tabIndex={0}
-        aria-valuemin={228}
-        aria-valuemax={360}
+        aria-valuemin={PANE.min}
+        aria-valuemax={PANE.max}
         aria-valuenow={rightPaneWidth}
         onKeyDown={(e) => {
           if (!["ArrowLeft", "ArrowRight", "Enter", "Home", "End"].includes(e.key)) return;
           e.preventDefault();
-          setRightPaneWidth(e.key === "Enter" ? 256 : e.key === "Home" ? 228 : e.key === "End" ? 360 :
-            rightPaneWidth + (e.key === "ArrowLeft" ? 8 : -8));
+          setRightPaneWidth(
+            e.key === "Enter"
+              ? PANE.default
+              : e.key === "Home"
+                ? PANE.min
+                : e.key === "End"
+                  ? PANE.max
+                  : rightPaneWidth + (e.key === "ArrowLeft" ? 8 : -8),
+          );
         }}
         onPointerDown={startResize}
-        onDoubleClick={() => setRightPaneWidth(256)}
+        onDoubleClick={() => setRightPaneWidth(PANE.default)}
         className="group/handle absolute inset-y-2.5 -left-[8px] z-20 flex w-[10px] cursor-col-resize justify-center"
       >
         <span
@@ -462,7 +513,10 @@ export function RightPane({
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <HistoryIcon className="size-3.5" />
-                    <span>后台任务记录 ({allTasks.length})</span>
+                    <span>
+                      后台任务记录 ({hasMore ? "最近 " : ""}
+                      {history.length})
+                    </span>
                   </span>
                   {showTaskHistory ? (
                     <ChevronDownIcon className="size-3.5" />
@@ -473,7 +527,18 @@ export function RightPane({
 
                 {showTaskHistory && (
                   <div className="mt-1 flex flex-col gap-0.5 pl-1">
-                    {allTasks.slice(0, 10).map((t) => {
+                    {history.length > 10 && (
+                      <Input
+                        value={filter}
+                        onChange={(e) => setFilter(e.target.value)}
+                        aria-label="筛选已加载的任务"
+                        placeholder="任务名、成员或状态"
+                      />
+                    )}
+                    {matches.length === 0 && (
+                      <p className="text-xs text-muted-foreground">已加载的任务中没有匹配项</p>
+                    )}
+                    {matches.map((t) => {
                       const meta = TASK_STATUS_META[t.status] ?? {
                         label: t.status,
                         tone: "muted" as const,
@@ -499,6 +564,20 @@ export function RightPane({
                         </button>
                       );
                     })}
+                    {hasMore && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={loadingOlder || !connected}
+                        onClick={loadOlder}
+                      >
+                        {!connected
+                          ? "连接后可查看历史"
+                          : loadingOlder
+                            ? "加载中…"
+                            : "加载更早任务"}
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>

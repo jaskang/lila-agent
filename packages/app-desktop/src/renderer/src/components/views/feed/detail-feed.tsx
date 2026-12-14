@@ -1,3 +1,6 @@
+import { toast } from "@/components/ui/toast";
+import { useActiveSpace } from "@/store/workspace-store";
+import { useFeedScroll, useSessionValue } from "@/hooks/use-session-value";
 import {
   ArrowLeftIcon,
   AtSignIcon,
@@ -237,23 +240,17 @@ export function DetailFeed({
     () => new Map(scopes.map((s) => [s.id, s])),
     [scopes],
   );
-
-  const [searchQuery, setSearchQuery] = useState("");
-  const [onlyUndigested, setOnlyUndigested] = useState(false);
-  const [onlyOpenAsana, setOnlyOpenAsana] = useState(false);
-  const [scopeFilter, setScopeFilter] = useState<string>("all");
-  const [scopesExpanded, setScopesExpanded] = useState(true);
+  const position = `${useActiveSpace().id}:${channelMode}:`;
+  const listRef = useFeedScroll(position + "list");
+  const [searchQuery, setSearchQuery] = useSessionValue(position + "searchQuery", "");
+  const [onlyUndigested, setOnlyUndigested] = useSessionValue(position + "onlyUndigested", false);
+  const [onlyOpenAsana, setOnlyOpenAsana] = useSessionValue(position + "onlyOpenAsana", false);
+  const [scopeFilter, setScopeFilter] = useSessionValue(position + "scopeFilter", "all");
+  const [scopesExpanded, setScopesExpanded] = useSessionValue(position + "scopesExpanded", true);
   const [showHistory, setShowHistory] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mobileShowDetail, setMobileShowDetail] = useState(false);
+  const [selectedId, setSelectedId] = useSessionValue<string | null>(position + "selectedId", null);
+  const [mobileShowDetail, setMobileShowDetail] = useSessionValue(position + "mobileShowDetail", false);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-
-  useEffect(() => {
-    setScopeFilter("all");
-    setOnlyOpenAsana(false);
-    setMobileShowDetail(false);
-    setShowHistory(false);
-  }, [channelMode]);
 
   // Deduplicate snapshots per Issue/PR or Asana Task first, keeping latest snapshot + history
   const deduplicatedAll = useMemo<DeduplicatedFeedItem[]>(() => {
@@ -278,7 +275,7 @@ export function DetailFeed({
       const ts = latest.occurredAt ? Date.parse(latest.occurredAt) : 0;
       const timeMs = Number.isFinite(ts) ? ts : 0;
       items.push({
-        id: latest.id,
+        id: entityKey,
         entityKey,
         timeMs,
         dateBucket: getDateBucket(timeMs, now),
@@ -350,6 +347,12 @@ export function DetailFeed({
     scopeFilter,
   ]);
 
+  useEffect(() => {
+    if (selectedId && !deduplicatedAll.some(item => item.id === selectedId)) {
+      setSelectedId(null);
+      toast.add({title:"原动态已不在当前列表中，已返回可用的记录",type:"info"});
+    }
+  }, [selectedId, deduplicatedAll, setSelectedId]);
   const selectedEntry =
     entries.find((e) => e.id === selectedId) ?? entries[0] ?? null;
 
@@ -361,6 +364,7 @@ export function DetailFeed({
   useEffect(() => {
     if (entries.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if(e.defaultPrevented || e.isComposing || document.querySelector('[role="dialog"]:not([data-slot="toast"]),[role="alertdialog"]'))return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -626,7 +630,7 @@ export function DetailFeed({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="size-7 shrink-0 md:hidden"
+              className="size-7 shrink-0 @min-[43rem]/feed:hidden"
               aria-label="返回列表"
               onClick={() => setMobileShowDetail(false)}
             >
@@ -954,8 +958,8 @@ export function DetailFeed({
       {/* Left: Compact Scannable List with integrated search & 1-per-row project/repo list */}
       <aside
         className={cn(
-          "flex min-h-0 w-full shrink-0 flex-col border-r border-border bg-surface/50 md:w-[290px] lg:w-[320px]",
-          mobileShowDetail ? "hidden md:flex" : "flex",
+          "flex min-h-0 w-full shrink-0 flex-col border-r border-border bg-surface/50 @min-[43rem]/feed:w-[290px] @min-[60rem]/feed:w-[320px]",
+          mobileShowDetail ? "hidden @min-[43rem]/feed:flex" : "flex",
         )}
       >
         {/* Integrated Search & Filter Bar */}
@@ -1084,7 +1088,7 @@ export function DetailFeed({
         </div>
 
         {/* Date-Grouped List */}
-        <div className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+        <div ref={listRef} className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
           {entries.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted-foreground">
               当前筛选条件下暂无动态记录
@@ -1117,7 +1121,7 @@ export function DetailFeed({
       <div
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col",
-          mobileShowDetail ? "flex" : "hidden md:flex",
+          mobileShowDetail ? "flex" : "hidden @min-[43rem]/feed:flex",
         )}
       >
         {selectedEntry ? (

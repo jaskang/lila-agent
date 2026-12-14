@@ -160,6 +160,7 @@ export class LeadChatService {
   }
 
   sendUserMessage(input: {
+    clientMessageId?: string;
     spaceId: string;
     topicId?: string | null;
     content: string;
@@ -192,6 +193,7 @@ export class LeadChatService {
         : undefined;
 
     const userMessage = this.spaces.appendMessage({
+      clientMessageId: input.clientMessageId,
       spaceId: input.spaceId,
       topicId: input.topicId ?? null,
       senderType: "user",

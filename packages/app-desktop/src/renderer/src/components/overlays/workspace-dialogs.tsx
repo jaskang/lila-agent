@@ -131,6 +131,7 @@ export function WorkspaceDialogs() {
   const [selectedExecutor, setSelectedExecutor] =
     useState<BotExecutorKind>("builtin");
 
+  const unavailable = executorStatuses.find((st) => st.kind === selectedExecutor && !st.available);
   const agyStatus = executorStatuses.find((st) => st.kind === "agy_acp");
 
   const close = () => {
@@ -178,7 +179,7 @@ export function WorkspaceDialogs() {
             </DialogTitle>
             <DialogDescription className="text-xs">
               {selectedPreset
-                ? "确认名称与引擎后即可加入当前空间。"
+                ? "确认称呼后即可加入当前空间，之后可以在空间设置中调整执行引擎。"
                 : "在对话中 @ 成员即可在后台异步处理任务。"}
             </DialogDescription>
           </DialogHeader>
@@ -221,41 +222,54 @@ export function WorkspaceDialogs() {
                 />
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="new-bot-executor" className="text-xs">
-                  执行引擎
-                </Label>
-                <NativeSelect
-                  id="new-bot-executor"
-                  value={selectedExecutor}
-                  onChange={(e) =>
-                    setSelectedExecutor(e.target.value as BotExecutorKind)
-                  }
-                  className="w-full bg-background text-sm"
-                >
-                  <NativeSelectOption value="builtin">
-                    {EXECUTOR_DISPLAY_NAMES.builtin.label}
-                  </NativeSelectOption>
-                  <NativeSelectOption value="agy_acp">
-                    {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
-                    {agyStatus?.available ? " · 已就绪" : ""}
-                  </NativeSelectOption>
-                  <NativeSelectOption value="pi_coding">
-                    {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
-                  </NativeSelectOption>
-                  <NativeSelectOption value="codex_app_server">
-                    {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
-                  </NativeSelectOption>
-                </NativeSelect>
-                {selectedExecutor === "agy_acp" && (
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {agyStatus && !agyStatus.available
-                      ? agyStatus.reason ||
-                        "未检测到已登录的本机 agy CLI，请在终端执行 agy acp --login。"
-                      : "将复用本机 Antigravity CLI 沙箱执行，并自动挂载当前空间的只读记忆与动态查询能力。"}
-                  </p>
-                )}
-              </div>
+              <details className="text-xs" open={unavailable ? true : undefined}>
+                <summary className="cursor-pointer text-muted-foreground">
+                  执行引擎 · {EXECUTOR_DISPLAY_NAMES[selectedExecutor].label}
+                </summary>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <Label htmlFor="new-bot-executor" className="text-xs">
+                    执行引擎
+                  </Label>
+                  <NativeSelect
+                    id="new-bot-executor"
+                    value={selectedExecutor}
+                    onChange={(e) => setSelectedExecutor(e.target.value as BotExecutorKind)}
+                    className="w-full bg-background text-sm"
+                  >
+                    <NativeSelectOption value="builtin">
+                      {EXECUTOR_DISPLAY_NAMES.builtin.label}
+                    </NativeSelectOption>
+                    <NativeSelectOption value="agy_acp">
+                      {EXECUTOR_DISPLAY_NAMES.agy_acp.label}
+                      {agyStatus?.available ? " · 已就绪" : ""}
+                    </NativeSelectOption>
+                    <NativeSelectOption value="pi_coding">
+                      {EXECUTOR_DISPLAY_NAMES.pi_coding.label}
+                    </NativeSelectOption>
+                    <NativeSelectOption value="codex_app_server">
+                      {EXECUTOR_DISPLAY_NAMES.codex_app_server.label}
+                    </NativeSelectOption>
+                  </NativeSelect>
+                  {unavailable && (
+                    <div className="flex flex-wrap items-center gap-2 text-warning-foreground">
+                      {unavailable.reason || "当前引擎不可用"}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setSelectedExecutor("builtin")}
+                      >
+                        改用内置引擎
+                      </Button>
+                    </div>
+                  )}
+                  {!unavailable && selectedExecutor === "agy_acp" && (
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      将复用本机 Antigravity CLI
+                      沙箱执行，并自动挂载当前空间的只读记忆与动态查询能力。
+                    </p>
+                  )}
+                </div>
+              </details>
 
               <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
                 <Button

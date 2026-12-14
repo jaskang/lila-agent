@@ -73,6 +73,11 @@ export function LeftNav() {
             <button
               type="button"
               onClick={() => setView(item.id)}
+              aria-label={
+                item.count
+                  ? `${item.label}，${item.count} ${item.id === "feed" ? "条未汇总" : "项待拍板"}`
+                  : item.label
+              }
               title={item.label}
               aria-current={active ? "page" : undefined}
               className={cn(
@@ -108,7 +113,7 @@ export function LeftNav() {
             />
           )}
         </TooltipTrigger>
-        <TooltipContent side="right" className="hidden max-[1120px]:block">
+        <TooltipContent side="right" className="hidden max-[1200px]:block">
           {item.label}
         </TooltipContent>
       </Tooltip>
@@ -163,7 +168,7 @@ export function LeftNav() {
                     : "预览模式"}
               </span>
             </TooltipTrigger>
-            <TooltipContent side="right" className="hidden max-[1120px]:block">
+            <TooltipContent side="right" className="hidden max-[1200px]:block">
               本地服务状态
             </TooltipContent>
           </Tooltip>

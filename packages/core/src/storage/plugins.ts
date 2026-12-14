@@ -510,6 +510,7 @@ export class PluginRepository {
   listEvents(
     spaceId: string,
     options?: {
+      eventId?: string;
       connectorId?: string;
       topicId?: string;
       onlyUrgent?: boolean;
@@ -520,6 +521,10 @@ export class PluginRepository {
     const clauses = ["space_id = ?"];
     const params: Array<string | number> = [spaceId];
 
+    if (options?.eventId) {
+      clauses.push("id = ?");
+      params.push(options.eventId);
+    }
     if (options?.connectorId) {
       clauses.push("connector_id = ?");
       params.push(options.connectorId);
@@ -547,6 +552,15 @@ export class PluginRepository {
       )
       .all(...params) as unknown as EventRow[];
     return rows.map(mapEventRow);
+  }
+
+  countUndigested(spaceId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS total FROM external_events WHERE space_id = ? AND digested_at IS NULL",
+      )
+      .get(spaceId);
+    return Number(row?.total ?? 0);
   }
 
   getEventStatsBySpace(

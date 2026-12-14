@@ -17,6 +17,7 @@ import type {
 } from "@/store/workspace-store";
 
 interface DigestSectionProps {
+  filtered?: boolean;
   title?: string;
   summary?: string;
   sources: DigestSource[];
@@ -42,6 +43,7 @@ function buildItemSummary(item: DigestItem): string {
 
 export function DigestSection({
   title,
+  filtered,
   summary,
   sources,
   sections,
@@ -70,21 +72,35 @@ export function DigestSection({
           {title || "跨系统事务简报"}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {sources.map((src) => (
-            <span
-              key={src.label}
-              title={src.label}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums"
-            >
-              <ChannelGlyph icon={src.icon} className="size-3.5" />
-              <span>{src.count}</span>
-            </span>
-          ))}
+          {sources
+            .map((src) =>
+              filtered
+                ? {
+                    ...src,
+                    count: sections.reduce(
+                      (n, s) => n + s.items.filter((i) => i.icon === src.icon).length,
+                      0,
+                    ),
+                  }
+                : src,
+            )
+            .filter((src) => src.count)
+            .map((src) => (
+              <span
+                key={src.label}
+                title={src.label}
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums"
+              >
+                <ChannelGlyph icon={src.icon} className="size-3.5" />
+                <span>{src.count}</span>
+              </span>
+            ))}
         </div>
       </div>
 
       {summary && (
         <div className="rounded-xl bg-surface/65 px-3.5 py-2.5 ring-1 ring-border">
+          {filtered && <span className="text-xs text-muted-foreground">全空间摘要</span>}
           <MarkdownContent
             content={summary}
             className="text-sm leading-relaxed"
@@ -227,9 +243,11 @@ export function DigestSection({
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground/75 tabular-nums">
         <span>
-          {totalCount !== undefined
-            ? `共汇总 ${totalCount} 条（已归档 ${archivedCount} 条）`
-            : `已列出 ${renderedItemCount} 条（已归档 ${archivedCount} 条）`}
+          {filtered
+            ? `本主题 ${renderedItemCount} 条${totalCount !== undefined ? " · 全空间 " + totalCount + " 条" : ""}`
+            : totalCount !== undefined
+              ? `共汇总 ${totalCount} 条（已归档 ${archivedCount} 条）`
+              : `已列出 ${renderedItemCount} 条（已归档 ${archivedCount} 条）`}
         </span>
         {onViewFeed && (archivedCount > 0 || (totalCount ?? 0) > 0) && (
           <button

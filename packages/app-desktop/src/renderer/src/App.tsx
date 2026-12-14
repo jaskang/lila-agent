@@ -1,3 +1,11 @@
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { offlinePreview, selectRightClosed } from "@/store/workspace-store";
 import { useEffect, useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ChatView } from "@/components/chat/chat-view";
@@ -31,8 +39,8 @@ export function App() {
   const appSettingsOpen = useWorkspaceStore((s) => s.appSettingsOpen);
   const activeSpace = useActiveSpace();
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
-  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
-  const rightPaneWidth = useWorkspaceStore((s) => s.rightPaneWidth);
+  const rightClosed = useWorkspaceStore(selectRightClosed);
+  const compact = useWorkspaceStore((s) => s.compactLayout);
   const isDesktop = window.lila !== undefined;
   const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const coreSynced = useWorkspaceStore((s) => s.coreSynced);
@@ -54,9 +62,6 @@ export function App() {
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [syncFailed, setSyncFailed] = useState(false);
   const [resizingRight, setResizingRight] = useState(false);
-  const [narrowWindow, setNarrowWindow] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 1120 : false,
-  );
   // Keep already-loaded workspace visible on subsequent Core disconnects so users never lose reading/draft context
   const workspaceReady =
     !isDesktop || hasHydratedOnce || (coreStatus === "connected" && coreSynced);
@@ -71,9 +76,23 @@ export function App() {
     : null;
 
   useEffect(() => {
-    const onResize = () => setNarrowWindow(window.innerWidth <= 1120);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const gauge = document.createElement("span");
+    gauge.className = "pointer-events-none fixed invisible size-4";
+    document.body.append(gauge);
+    const resize = () => {
+      const compactLayout = window.innerWidth < gauge.getBoundingClientRect().width * 48;
+      if (compactLayout !== useWorkspaceStore.getState().compactLayout)
+        useWorkspaceStore.setState({ compactLayout, statusOpen: false });
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(gauge);
+    window.addEventListener("resize", resize);
+    resize();
+    return () => {
+      gauge.remove();
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+    };
   }, []);
 
   // Follow OS prefers-color-scheme when themeMode === "system"
@@ -92,6 +111,7 @@ export function App() {
   useEffect(() => {
     if (!window.lila?.onNotificationClick) return;
     return window.lila.onNotificationClick((payload) => {
+      useWorkspaceStore.setState({ activeDialog: null, sheetOpen: false, statusOpen: false });
       if (payload.targetElementId) {
         jumpToElement(payload.targetElementId, {
           spaceId: payload.spaceId,
@@ -105,6 +125,8 @@ export function App() {
       if (payload.view === "feed" || payload.view === "chat") {
         setView(payload.view);
       }
+      if (payload.taskId) useWorkspaceStore.getState().openTaskSheet(payload.taskId);
+      if (payload.eventId) useWorkspaceStore.setState({ eventTargetId: payload.eventId });
     });
   }, [jumpToElement, setActiveSpace, setView]);
 
@@ -279,6 +301,15 @@ export function App() {
     <div className="lila-shell flex h-screen w-screen flex-col overflow-hidden text-foreground">
       <TopTitlebar />
 
+      {offlinePreview && (
+        <div
+          role="status"
+          data-connection-banner=""
+          className="mx-2 mb-1 text-sm text-warning-foreground"
+        >
+          离线预览 · 可继续编辑草稿，移除地址中的 scene 参数即可恢复预览
+        </div>
+      )}
       {showDisconnectedBanner && (
         <div
           role="status"
@@ -317,13 +348,6 @@ export function App() {
         <AppSettingsView />
       ) : (
         <div
-          style={
-            !isSubview && !rightClosed && rightPaneWidth !== 256
-              ? {
-                  gridTemplateColumns: `${leftClosed ? 0 : narrowWindow ? 52 : 188}px minmax(0, 1fr) ${rightPaneWidth}px`,
-                }
-              : undefined
-          }
           className={cn(
             "lila-panes-grid min-h-0 flex-1 px-1.5 pb-1.5",
             leftClosed && "left-closed",
@@ -360,14 +384,29 @@ export function App() {
                 </span>
               </button>
             )}
-            {view === "chat" && <ChatView />}
-            {view === "feed" && <FeedView />}
+            {view === "chat" && <ChatView key={activeSpace.id} />}
+            {view === "feed" && <FeedView key={activeSpace.id} />}
             {view === "memories" && <MemoriesView key={activeSpace.id} />}
-            {view === "scopes" && <ScopesView />}
-            {view === "space-settings" && <SpaceSettingsView />}
+            {view === "scopes" && <ScopesView key={activeSpace.id} />}
+            {view === "space-settings" && <SpaceSettingsView key={activeSpace.id} />}
           </main>
 
-          <RightPane onResizingChange={setResizingRight} />
+          {compact ? (
+            <Sheet
+              open={!isSubview && !rightClosed}
+              onOpenChange={(statusOpen) => useWorkspaceStore.setState({ statusOpen })}
+            >
+              <SheetContent className="w-full">
+                <SheetHeader>
+                  <SheetTitle>空间状态</SheetTitle>
+                  <SheetDescription>{activeSpace.name}</SheetDescription>
+                </SheetHeader>
+                <RightPane key={activeSpace.id} />
+              </SheetContent>
+            </Sheet>
+          ) : (
+            <RightPane key={activeSpace.id} onResizingChange={setResizingRight} />
+          )}
         </div>
       )}
 

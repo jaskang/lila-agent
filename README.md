@@ -11,6 +11,12 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
+只检查界面时运行 `pnpm dev:ui`，在浏览器打开终端显示的本机地址。预览使用演示账号和本地示例数据，草稿保存在该浏览器中。真实同步、系统通知和外部执行需要在 Electron 中验证。
+
+在预览地址末尾加 `?scene=empty` 可查看空空间，`?scene=large` 可测试九个空间与一千条长标题记忆，`?scene=partial` 可查看部分同步失败，`?scene=offline` 可检查离线草稿。
+
+首次运行界面回归前用 `pnpm exec playwright install chromium` 安装浏览器，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定已有 Chromium。`pnpm test:ui` 自动启动独立预览，通过临时内存数据库和模拟回执验证关键操作路径，失败时在系统临时目录保存截图。
+
 `pnpm dev` 启动开发用 Core 和 Electron 窗口，日志输出到当前终端。开发 Core 默认监听 `127.0.0.1:47891`，数据库、开发凭据和 Electron 用户数据保存在仓库内的 `.lila-dev/`。开发凭据默认由本地加密文件保存。按 Ctrl+C 关闭开发进程。
 
 并行运行多个检出目录时，可以为每个实例指定端口与独立的数据目录。

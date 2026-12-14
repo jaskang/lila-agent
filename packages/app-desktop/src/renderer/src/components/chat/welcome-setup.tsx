@@ -231,7 +231,7 @@ export function WelcomeSetup() {
               <Label htmlFor="welcome-api-key" className="text-xs">
                 {preset.name} API Key
               </Label>
-              {preset.keyConsoleUrl && (
+              {preset.keyConsoleUrl && (!isCustomGateway || baseUrl.trim() === preset.baseUrl) ? (
                 <button
                   type="button"
                   onClick={() => openExternal(preset.keyConsoleUrl!)}
@@ -240,13 +240,15 @@ export function WelcomeSetup() {
                   <span>如何获取 API Key</span>
                   <ExternalLinkIcon className="size-3" />
                 </button>
+              ) : (
+                <span className="text-xs text-muted-foreground">请向网关管理员获取密钥</span>
               )}
             </div>
             <PasswordInput
               key={selectedKind + baseUrl}
               disabled={submitting}
               id="welcome-api-key"
-              autoFocus
+              autoFocus={!isCustomGateway}
               autoComplete="off"
               value={apiKey}
               onChange={(e) => {

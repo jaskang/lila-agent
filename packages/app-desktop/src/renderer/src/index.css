@@ -195,31 +195,21 @@
   -webkit-app-region: no-drag;
 }
 
-/* Tern inset pane grid + responsive 52px icon rail at <= 1120px */
+/* Keep the reading column stable while the navigation rail expands. */
 .lila-shell {
   background: var(--sidebar);
 }
 
 .lila-panes-grid {
   display: grid;
-  grid-template-columns: 188px minmax(0, 1fr) 256px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 6px;
-  transition: grid-template-columns 200ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.lila-panes-grid.left-closed {
-  grid-template-columns: 0px minmax(0, 1fr) 256px;
-}
-.lila-panes-grid.right-closed {
-  grid-template-columns: 188px minmax(0, 1fr) 0px;
-}
-.lila-panes-grid.left-closed.right-closed {
-  grid-template-columns: 0px minmax(0, 1fr) 0px;
 }
 .lila-panes-grid.subview {
-  grid-template-columns: 188px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
 }
-.lila-panes-grid.left-closed.subview {
-  grid-template-columns: 0px minmax(0, 1fr);
+.lila-panes-grid.left-closed:not(.subview) {
+  grid-template-columns: 0 minmax(0, 1fr) auto;
 }
 .lila-panes-grid.left-closed .lila-left-pane,
 .lila-panes-grid.right-closed .lila-right-pane {
@@ -232,36 +222,24 @@
   display: none;
 }
 
+.lila-left-pane,
 .lila-left-slot {
-  width: 188px;
+  width: clamp(52px, 100vw - 1068px, 188px);
+}
+.left-closed > .lila-left-pane {
+  width: 0;
+}
+.lila-left-slot {
   transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .lila-left-slot.left-closed {
   width: 112px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1200px) {
   .lila-left-slot,
   .lila-left-slot.left-closed {
     width: auto;
-  }
-  .lila-panes-grid {
-    grid-template-columns: 52px minmax(0, 1fr) 256px;
-  }
-  .lila-panes-grid.right-closed {
-    grid-template-columns: 52px minmax(0, 1fr) 0px;
-  }
-  .lila-panes-grid.left-closed {
-    grid-template-columns: 0px minmax(0, 1fr) 256px;
-  }
-  .lila-panes-grid.left-closed.right-closed {
-    grid-template-columns: 0px minmax(0, 1fr) 0px;
-  }
-  .lila-panes-grid.subview {
-    grid-template-columns: 52px minmax(0, 1fr);
-  }
-  .lila-panes-grid.left-closed.subview {
-    grid-template-columns: 0px minmax(0, 1fr);
   }
   .lila-left-pane .lila-nav-hide-rail {
     display: none;
@@ -420,6 +398,7 @@
     opacity: 0.45;
   }
   .lila-arrive-highlight {
+    outline: 2px solid var(--warning);
     animation: none;
   }
   .lila-panes-grid,

@@ -170,3 +170,93 @@ it("keeps the skipped verification label through the settings broadcast and clea
   });
   expect(state().leadVerification).toBeNull();
 });
+
+it("keeps an incoming request separate from the current draft and out of automatic sends", () => {
+  state().setActiveTopic("bi");
+  state().setComposerText("核对成本");
+  state().setActiveTopic("mall");
+  state().fillComposer("起草客户回复");
+  const parked = state().queuedMessagesBySpace.work![0]!;
+  expect(parked).toMatchObject({
+    text: "起草客户回复",
+    parked: true,
+    paused: true,
+    topicId: "mall",
+  });
+  expect(state().draftsBySpace.work).toBe("核对成本");
+  state().retryQueuedMessage(parked.id);
+  expect(request).not.toHaveBeenCalled();
+  state().queueMessage("核对成本", true);
+  state().popQueuedMessageToDraft(parked.id);
+  expect(state().draftsBySpace.work).toBe("起草客户回复");
+  expect(loadQueue().work?.[0]).toMatchObject({ text: "核对成本", topicId: "bi", parked: true });
+});
+
+it("checks a lost queue acknowledgement by exact ID without sending twice", async () => {
+  state().queueMessage("核对订单");
+  const item = state().queuedMessagesBySpace.work![0]!;
+  request.mockRejectedValueOnce(new Error("timeout"));
+  state().retryQueuedMessage(item.id);
+  await vi.waitFor(() => expect(state().queuedMessagesBySpace.work?.[0]?.uncertain).toBe(true));
+  const clientMessageId = request.mock.calls[0]![0].clientMessageId;
+  expect(clientMessageId).toBeTruthy();
+  request.mockResolvedValueOnce({
+    message: { id: "another", spaceId: "work", senderType: "user", content: item.text },
+  });
+  expect(await state().checkQueuedMessage(item.id)).toBe(false);
+  expect(loadQueue().work).toHaveLength(1);
+  request.mockResolvedValueOnce({
+    message: { id: clientMessageId, spaceId: "work", senderType: "user", content: item.text },
+  });
+  expect(await state().checkQueuedMessage(item.id)).toBe(true);
+  expect(loadQueue().work).toBeUndefined();
+  expect(request.mock.calls.map((call) => call[0].type)).toEqual([
+    "message.send",
+    "space.message.get",
+    "space.message.get",
+  ]);
+});
+
+it("marks just the events covered by a completed digest", () => {
+  state().handleCoreEvent({
+    kind: "event",
+    type: "message.created",
+    spaceId: "work",
+    message: {
+      id: "digest-batch",
+      spaceId: "work",
+      topicId: null,
+      senderType: "lead",
+      senderBotId: "lead",
+      kind: "digest",
+      content: "本批简报",
+      meta: { sections: [], digestedEventIds: ["ev-1", "ev-3"] },
+      archivedInSummaryId: null,
+      createdAt: new Date().toISOString(),
+    },
+  });
+  expect(
+    state()
+      .spaces[0]?.events.filter((e) => e.digested)
+      .map((e) => e.id),
+  ).toEqual(["ev-1", "ev-3"]);
+});
+
+it("keeps the schedule identity, timezone and disabled state when editing", async () => {
+  const original = { ...state().spaces[0]!.schedules[0]!, timezone: "Asia/Taipei", enabled: false };
+  useWorkspaceStore.setState((s) => ({ spaces: [{ ...s.spaces[0]!, schedules: [original] }] }));
+  request.mockResolvedValueOnce({});
+  expect(
+    await state().upsertSchedule({ id: original.id, name: "更新早报", cronExpr: "0 10 * * 1-5" }),
+  ).toBe(true);
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "schedule.upsert",
+      id: original.id,
+      timezone: "Asia/Taipei",
+      enabled: false,
+      cronExpr: "0 10 * * 1-5",
+      promptTemplate: original.desc,
+    }),
+  );
+});

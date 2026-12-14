@@ -6,6 +6,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
+    "dev:ui": "vite --config vite.preview.config.ts --host 127.0.0.1",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",

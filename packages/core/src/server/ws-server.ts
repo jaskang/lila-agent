@@ -928,7 +928,34 @@ export class CoreWsServer {
           });
           return;
         }
+        // Queue retries reuse the same user-message ID across lost replies and restarts.
+        const existing = cmd.clientMessageId && this.spaces.getMessage(cmd.clientMessageId);
+        if (existing) {
+          const same =
+            existing.spaceId === cmd.spaceId &&
+            existing.senderType === "user" &&
+            existing.content === cmd.content &&
+            JSON.stringify(existing.attachments?.map((a) => a.id) ?? []) ===
+              JSON.stringify(cmd.attachmentIds ?? []);
+          if (!same) {
+            this.send(ws, {
+              kind: "response",
+              reqId: cmd.reqId,
+              ok: false,
+              error: { code: "CONFLICT", message: "消息标识重复，请核对原记录" },
+            });
+          } else {
+            this.send(ws, {
+              kind: "response",
+              reqId: cmd.reqId,
+              ok: true,
+              data: { userMessage: existing, alreadyReceived: true },
+            });
+          }
+          return;
+        }
         const result = this.leadChat.sendUserMessage({
+          clientMessageId: cmd.clientMessageId,
           spaceId: cmd.spaceId,
           topicId: cmd.topicId ?? null,
           content: cmd.content,
@@ -1371,6 +1398,26 @@ export class CoreWsServer {
         return;
       }
 
+      case "event.get": {
+        const record = this.plugins?.listEvents(cmd.spaceId, { eventId: cmd.eventId, limit: 1 })[0];
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { event: record ?? null },
+        });
+        return;
+      }
+      case "task.list": {
+        const tasks = this.spaces.listTasks(cmd.spaceId, cmd.beforeTaskId, 51);
+        this.send(ws, {
+          kind: "response",
+          reqId: cmd.reqId,
+          ok: true,
+          data: { tasks: tasks.slice(0, 50), hasMore: tasks.length > 50 },
+        });
+        return;
+      }
       case "task.inspect": {
         const detail = this.orchestrator?.inspectTask(cmd.taskId);
         if (!detail) {

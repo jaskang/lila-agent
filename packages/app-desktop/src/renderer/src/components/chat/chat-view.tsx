@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { selectRightClosed } from "@/store/workspace-store";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -47,6 +48,7 @@ import {
   MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
+  useMessageScroller,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import {
@@ -79,10 +81,29 @@ import {
 
 const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 
+// Notify the scroller of explicit navigation so its follow mode won't return to the last turn.
+function MessageJump({ target }: { target: string | null }) {
+  const { scrollToMessage } = useMessageScroller();
+  useLayoutEffect(() => {
+    if (!target) return;
+    const el = document.getElementById(target);
+    const id = el?.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId;
+    if (!id || !el) return;
+    scrollToMessage(id, { align: "center", behavior: "instant" });
+    // A long answer can contain several cards. Reveal the specific decision within it.
+    if (target.startsWith("card-"))
+      el.scrollIntoView({
+        block: el.offsetHeight > window.innerHeight / 2 ? "start" : "center",
+        behavior: "instant",
+      });
+  }, [target, scrollToMessage]);
+  return null;
+}
+
 export function ChatView() {
   const space = useActiveSpace();
   const activeTopic = useWorkspaceStore((s) => s.activeTopic);
-  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const rightClosed = useWorkspaceStore(selectRightClosed);
   const highlightedElementId = useWorkspaceStore((s) => s.highlightedElementId);
   const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
   const toggleRight = useWorkspaceStore((s) => s.toggleRight);
@@ -122,7 +143,7 @@ export function ChatView() {
   const isFiltered = activeTopic !== "all";
   const hasMultipleTopics = space.topics.length > 2;
   const modelReady = !hasSettings || Boolean(leadProvider?.hasSecret);
-  const scopeReady = space.scopes.some((s) => s.enabled);
+  const scopeReady = space.scopes.some((s) => s.enabled && s.icon !== "folder");
   const memoryReady = space.memories.length > 0;
   const leadBot =
     space.bots.find((b) => b.isLead ?? b.id.startsWith("lead")) ?? space.bots[0];
@@ -161,6 +182,26 @@ export function ChatView() {
     return m.topic === activeTopic;
   });
 
+  // The Core snapshot keeps all open requests but only the last 200 messages.
+  // Render older requests independently so they remain actionable after reload.
+  const loadedApprovals = new Set(
+    space.messages.flatMap((m) => (m.kind === "approval" ? [m.pendingId] : [])),
+  );
+  const receiptId = useWorkspaceStore((s) => s.detachedReceiptId);
+  const olderApprovals = space.pendingItems.filter(
+    (item) =>
+      (item.status === "pending" || item.id === receiptId) &&
+      !loadedApprovals.has(item.id) &&
+      (!isFiltered || item.topic === activeTopic),
+  );
+  for (const item of olderApprovals) {
+    visibleMessages.push({
+      kind: "approval",
+      id: "older-" + item.id,
+      topic: item.topic ?? "all",
+      pendingId: item.id,
+    });
+  }
   const lastLeadMsgId = useMemo(() => {
     for (let i = visibleMessages.length - 1; i >= 0; i--) {
       if (visibleMessages[i]?.kind === "lead") return visibleMessages[i]!.id;
@@ -198,7 +239,7 @@ export function ChatView() {
     let j = i + 1;
     while (j < datedMessages.length) {
       const next = datedMessages[j]!;
-      if (next.kind !== "approval") break;
+      if (next.kind !== "approval" || next.id.startsWith("older-")) break;
       if (space.pendingItems.some((p) => p.id === next.pendingId)) {
         attached.push(next);
         embeddedApprovalMsgIds.add(next.id);
@@ -210,8 +251,9 @@ export function ChatView() {
     }
   }
 
+  const [moreExamples, setMoreExamples] = useState(false);
   const starterPrompts = [
-    "帮我梳理今天最需要优先处理的三件事",
+    scopeReady ? "帮我梳理今天最需要优先处理的三件事" : "帮我给下面的待办排个优先级：",
     "记住一条偏好：回复尽量简短，先给结论再列要点",
     ...(scopeReady
       ? ["查一下已绑定数据源最近的更新，给我做份简报"]
@@ -304,6 +346,7 @@ export function ChatView() {
 
       {/* Conversation Thread powered by shadcn MessageScroller */}
       <MessageScrollerProvider autoScroll>
+        <MessageJump target={highlightedElementId} />
         <MessageScroller className="flex-1">
           <MessageScrollerViewport className="px-6 py-5">
             <MessageScrollerContent className="mx-auto max-w-[700px] gap-[22px]">
@@ -450,7 +493,7 @@ export function ChatView() {
                           可以直接这样开始
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {starterPrompts.map((prompt) => (
+                          {starterPrompts.slice(0, moreExamples ? undefined : 1).map((prompt) => (
                             <button
                               key={prompt}
                               type="button"
@@ -460,6 +503,14 @@ export function ChatView() {
                               {prompt}
                             </button>
                           ))}
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-expanded={moreExamples}
+                            onClick={() => setMoreExamples((value) => !value)}
+                          >
+                            {moreExamples ? "收起" : "更多示例"}
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -470,7 +521,7 @@ export function ChatView() {
               {datedMessages.map((msg) => {
                 if (msg.kind === "date") {
                   return (
-                    <MessageScrollerItem key={msg.id} messageId={msg.id}>
+                    <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
                       <Marker variant="separator" className="text-xs">
                         <MarkerContent>{msg.label}</MarkerContent>
                       </Marker>
@@ -486,7 +537,7 @@ export function ChatView() {
                   if (sections.length === 0) return null;
 
                   return (
-                    <MessageScrollerItem key={msg.id} messageId={msg.id}>
+                    <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
                       <div
                         id={`msg-${msg.id}`}
                         className={cn(
@@ -521,6 +572,7 @@ export function ChatView() {
                                 ? `${msg.tag} · ${msg.time}`
                                 : `跨系统事务简报 · ${msg.time}`
                             }
+                            filtered={isFiltered}
                             summary={msg.summary}
                             sources={msg.sources}
                             sections={sections}
@@ -555,6 +607,7 @@ export function ChatView() {
                   return (
                     <MessageScrollerItem
                       key={msg.id}
+                      data-thread-id={msg.id}
                       messageId={msg.id}
                       scrollAnchor
                     >
@@ -680,7 +733,7 @@ export function ChatView() {
                   const isLastLead = msg.id === lastLeadMsgId;
                   const attachedApprovals = attachedApprovalsByLeadId.get(msg.id) ?? [];
                   return (
-                    <MessageScrollerItem key={msg.id} messageId={msg.id}>
+                    <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
                       <div id={`msg-${msg.id}`} className="group/msg flex flex-col gap-2">
                         <MessageHeader className="gap-2 px-0">
                           <span className="flex items-center gap-2">
@@ -945,8 +998,13 @@ export function ChatView() {
                   );
                   if (!pendingItem) return null;
                   return (
-                    <MessageScrollerItem key={msg.id} messageId={msg.id}>
+                    <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
                       <div className="pl-[30px]">
+                        {msg.id.startsWith("older-") && (
+                          <p className="mb-2 text-xs text-muted-foreground">
+                            较早的审批记录 · 原消息未加载
+                          </p>
+                        )}
                         <ActionCard
                           item={pendingItem}
                           submitting={Boolean(resolvingPendingIds[pendingItem.id])}

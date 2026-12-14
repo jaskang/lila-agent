@@ -10,6 +10,8 @@ export interface DesktopNotificationPayload {
   body: string;
   spaceId?: string;
   targetElementId?: string;
+  taskId?: string;
+  eventId?: string;
   view?: string;
   force?: boolean;
 }
@@ -17,6 +19,8 @@ export interface DesktopNotificationPayload {
 export interface DesktopNotificationClickPayload {
   spaceId?: string;
   targetElementId?: string;
+  taskId?: string;
+  eventId?: string;
   view?: string;
 }
 

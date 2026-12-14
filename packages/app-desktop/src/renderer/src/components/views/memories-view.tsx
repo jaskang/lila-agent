@@ -1,3 +1,6 @@
+import { loadPreference } from "@/store/outbox";
+import { useSessionValue } from "@/hooks/use-session-value";
+import { useDraft } from "@/hooks/use-draft";
 import { MEMORY_LIMITS, type MemoryCategory } from "@lila/protocol";
 import {
   ArchiveIcon,
@@ -11,7 +14,6 @@ import {
   SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
-import { loadPreference, savePreference } from "@/store/outbox";
 import { isDesktopOffline } from "@/store/workspace-store";
 import { useMemo, useRef, useState } from "react";
 import { StatusDot } from "@/components/icons/brand-icons";
@@ -107,12 +109,14 @@ function MemoryEditorCard({
   }) => Promise<string | null>;
   onCancel: () => void;
 }) {
-  const [title, setTitle] = useState(mem.title);
-  const [content, setContent] = useState(mem.content);
-  const [category, setCategory] = useState<MemoryCategory>(
-    mem.category ?? "rule",
-  );
-  const [topicId, setTopicId] = useState<string>(mem.topic || "all");
+  const space = useActiveSpace();
+  const [draft, update, clear] = useDraft("memory-editor:" + space.id + ":" + (mem.id ?? "new"), {
+    title: mem.title,
+    content: mem.content,
+    category: mem.category ?? ("rule" as MemoryCategory),
+    topicId: mem.topic || "all",
+  });
+  const { title, content, category, topicId } = draft;
   const [saving, setSaving] = useState(false);
   const offline = useWorkspaceStore(isDesktopOffline);
   const tooLong = content.trim().length > MEMORY_LIMITS.content || title.trim().length > MEMORY_LIMITS.title;
@@ -123,7 +127,7 @@ function MemoryEditorCard({
     const finalTitle =
       title.trim() || inferQuickMemoryMeta(trimmedContent).title;
     setSaving(true);
-    await onSave({
+    const saved = await onSave({
       ...(mem.id ? { id: mem.id } : {}),
       title: finalTitle,
       content: trimmedContent,
@@ -131,6 +135,7 @@ function MemoryEditorCard({
       topicId: topicId === "all" ? null : topicId,
       pinned: mem.pinned,
     });
+    if (saved) clear();
     setSaving(false);
   };
 
@@ -140,14 +145,14 @@ function MemoryEditorCard({
         <Input
           autoFocus
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => update({ ...draft, title: e.target.value })}
           placeholder="记忆标题（可留空自动生成）"
           className="h-8 min-w-[180px] flex-1 bg-background text-sm font-medium"
         />
         <NativeSelect
           size="sm"
           value={category}
-          onChange={(e) => setCategory(e.target.value as MemoryCategory)}
+          onChange={(e) => update({ ...draft, category: e.target.value as MemoryCategory })}
           className="w-[112px] bg-background text-xs"
         >
           {CATEGORY_OPTIONS.map((opt) => (
@@ -156,11 +161,11 @@ function MemoryEditorCard({
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        {topics.length > 2 && (
+        {topics.some((t) => t.id !== "all") && (
           <NativeSelect
             size="sm"
             value={topicId}
-            onChange={(e) => setTopicId(e.target.value)}
+            onChange={(e) => update({ ...draft, topicId: e.target.value })}
             className="w-[132px] bg-background text-xs"
           >
             <NativeSelectOption value="all">通用（全空间）</NativeSelectOption>
@@ -178,7 +183,7 @@ function MemoryEditorCard({
       <Textarea
         rows={3}
         value={content}
-        onChange={(e) => setContent(e.target.value)}
+        onChange={(e) => update({ ...draft, content: e.target.value })}
         placeholder="输入要让 Lila 长期牢记的事实、决策、联系人或规则…"
         className="rounded-lg bg-background text-sm leading-relaxed"
       />
@@ -189,7 +194,10 @@ function MemoryEditorCard({
           size="sm"
           variant="ghost"
           className="h-7 rounded-lg px-2.5 text-xs"
-          onClick={onCancel}
+          onClick={() => {
+            clear();
+            onCancel();
+          }}
         >
           取消
         </Button>
@@ -222,7 +230,7 @@ export function MemoriesView() {
 
   const offline = useWorkspaceStore(isDesktopOffline);
   const draftKey = "memory-draft:" + space.id;
-  const [quickInput, setQuickInput] = useState(() => loadPreference<string>(draftKey, ""));
+  const [quickInput, setQuickInput, clearQuick] = useDraft(draftKey, "");
   const quickRef = useRef<HTMLInputElement>(null);
   const [quickError, setQuickError] = useState("");
   const [limits, setLimits] = useState<Record<string, number>>({});
@@ -230,7 +238,21 @@ export function MemoriesView() {
   const [recentId, setRecentId] = useState<string | null>(null);
   const recent = recentId ? space.memories.find((m) => m.id === recentId) : null;
   const [quickSaving, setQuickSaving] = useState(false);
-  const [topicFilter, setTopicFilter] = useState<string>("all");
+  const [topicFilter, setTopicFilter] = useSessionValue<string>("memory-topic:" + space.id, "all");
+  const hasDraft = !draftMemory && !!loadPreference("memory-editor:" + space.id + ":new", null);
+  const unfinished = useMemo(() => {
+    const keys = new Set<string>();
+    try {
+      const prefix = `lila:memory-editor:${space.id}:`;
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(prefix) && key.endsWith(":v1") && localStorage.getItem(key) !== "null")
+          keys.add(key.slice(prefix.length, -3));
+      }
+    } catch {
+      /* The editor warns on failed local saves. */
+    }
+    return keys;
+  }, [space.id, editingMemoryId]);
   const [onlyAiReview, setOnlyAiReview] = useState(false);
   const [summariesOpen, setSummariesOpen] = useState(false);
   const [confirmDeleteMem, setConfirmDeleteMem] = useState<SpaceMemory | null>(null);
@@ -240,6 +262,7 @@ export function MemoriesView() {
 
   const query = memorySearch.trim().toLowerCase();
   const filtered = space.memories.filter((m) => {
+    if (editingMemoryId === m.id) return true;
     if (onlyAiReview && m.updatedBy !== "ai") return false;
     const matchesTopic = topicFilter === "all" || m.topic === topicFilter;
     if (!matchesTopic) return false;
@@ -292,11 +315,10 @@ export function MemoriesView() {
       pinned: false,
     }, { quick: true });
     setQuickSaving(false);
-    if (savedId && loadPreference(draftKey, "") === quickInput) savePreference(draftKey, "");
+    if (savedId) clearQuick();
     if (quickRef.current?.value !== quickInput) return;
     if (savedId) {
       setRecentId(savedId);
-      setQuickInput("");
       setQuickError("");
     } else {
       setQuickError("未保存，请检查连接后重试。");
@@ -342,11 +364,12 @@ export function MemoriesView() {
         key={mem.id}
         className="flex flex-col gap-2 rounded-xl bg-surface px-4 py-3"
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex min-w-0 flex-1 basis-60 flex-wrap items-center gap-1.5 wrap-anywhere">
             <span className="text-sm font-semibold text-foreground">
               {mem.title}
             </span>
+            {unfinished.has(mem.id) && <Badge variant="secondary">有未保存的编辑</Badge>}
             <Badge
               variant="secondary"
               className={cn(
@@ -361,7 +384,8 @@ export function MemoriesView() {
             {topicLabel && (
               <Badge
                 variant="secondary"
-                className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border"
+                title={topicLabel}
+                className="max-w-full h-auto whitespace-normal wrap-anywhere text-xs"
               >
                 {topicLabel}
               </Badge>
@@ -431,7 +455,7 @@ export function MemoriesView() {
           type="button"
           onClick={() => setEditingMemoryId(mem.id)}
           title="点击编辑标题、分类、主题或正文"
-          className="cursor-text whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground"
+          className="min-w-0 cursor-text wrap-anywhere whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground"
         >
           {mem.content}
         </button>
@@ -479,10 +503,10 @@ export function MemoriesView() {
             size="sm"
             variant="outline"
             className="h-7 gap-1 rounded-lg px-2.5 text-xs"
-            onClick={addMemory}
+            onClick={() => addMemory(topicFilter)}
           >
             <PlusIcon className="size-3.5" />
-            <span>新建</span>
+            <span>{hasDraft ? "继续新建" : "新建"}</span>
           </Button>
         </div>
       </div>
@@ -505,7 +529,7 @@ export function MemoriesView() {
               onChange={(e) => {
                 setRecentId(null);
                 setQuickInput(e.target.value);
-                setQuickError(savePreference(draftKey, e.target.value) ? "" : "草稿无法写入本机，请勿关闭页面。");
+                setQuickError("");
               }}
               placeholder="记一条规则、偏好或联系人，Enter 保存…"
               className="h-8 flex-1 border-0 bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
@@ -517,7 +541,13 @@ export function MemoriesView() {
               className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
             >
               <CornerDownLeftIcon className="size-3.5" />
-              <span>{quickSaving ? "保存中…" : "记住"}</span>
+              <span className="max-w-36 truncate">
+                {quickSaving
+                  ? "保存中…"
+                  : topicFilter === "all"
+                    ? "记住"
+                    : "记到" + topicNameById.get(topicFilter)}
+              </span>
             </Button>
           </form>
 
@@ -589,7 +619,7 @@ export function MemoriesView() {
               />
             </div>
 
-            {space.topics.length > 2 && (
+            {space.topics.some((t) => t.id !== "all") && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {space.topics.map((t) => {
                   const active = topicFilter === t.id;
@@ -615,7 +645,7 @@ export function MemoriesView() {
           </div>
 
           {/* Unsaved new memory draft editor (detailed mode) */}
-          {draftMemory && (
+          {draftMemory && !editingMemoryId && (
             <MemoryEditorCard
               isNew
               mem={{

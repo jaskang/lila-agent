@@ -1,4 +1,13 @@
 import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogHeader,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { formatQuotedMessageContent } from "@/store/workspace-store";
+import {
   AlertCircleIcon,
   ArrowUpIcon,
   AtSignIcon,
@@ -109,6 +118,35 @@ export function PromptComposer() {
   const removeQueuedMessage = useWorkspaceStore((s) => s.removeQueuedMessage);
   const popQueuedMessageToDraft = useWorkspaceStore((s) => s.popQueuedMessageToDraft);
   const retryQueuedMessage = useWorkspaceStore((s) => s.retryQueuedMessage);
+
+  const returnToFeed = useWorkspaceStore((s) => s.returnToFeed === s.activeSpaceId);
+  const [checkId, setCheckId] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const checkDelivery = async (id: string) => {
+    setCheckId(id);
+    setChecking(true);
+    try {
+      await useWorkspaceStore.getState().checkQueuedMessage(id);
+    } finally {
+      setChecking(false);
+    }
+  };
+  const check = queuedMessages.find((q) => q.id === checkId && q.uncertain);
+  const matches = check
+    ? space.messages.filter(
+        (m) =>
+          m.kind === "user" &&
+          m.content.trim() === formatQuotedMessageContent(check.quote, check.text).trim(),
+      )
+    : [];
+  const switchDraft = (id: string) => {
+    const s = useWorkspaceStore.getState();
+    if (composerText.trim() || composerQuote || composerAttachments.length) {
+      s.queueMessage(composerText, true);
+    }
+    s.popQueuedMessageToDraft(id);
+    textareaRef.current?.focus();
+  };
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -429,6 +467,91 @@ export function PromptComposer() {
       onDrop={handleDrop}
     >
       <div className="relative mx-auto max-w-[700px]">
+        {returnToFeed && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => useWorkspaceStore.getState().setView("feed")}
+          >
+            返回原动态
+          </Button>
+        )}
+        <Dialog
+          open={!!check}
+          onOpenChange={(open) => {
+            if (!open) setCheckId(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{checking ? "正在核对原消息…" : "核对发送记录"}</DialogTitle>
+              <DialogDescription>
+                对比当前空间最近加载的消息。相同文字可能来自其他请求，重发前请核对时间和附件。
+              </DialogDescription>
+            </DialogHeader>
+            {check && (
+              <>
+                <div className="max-h-60 overflow-auto wrap-anywhere text-sm">
+                  <p className="text-xs text-muted-foreground">
+                    {new Date(check.createdAt).toLocaleString()} · {check.topicName ?? "通用"}
+                  </p>
+                  <p className="whitespace-pre-wrap">
+                    {formatQuotedMessageContent(check.quote, check.text)}
+                  </p>
+                  {check.attachments?.map((a) => (
+                    <div key={a.id}>{a.name}</div>
+                  ))}
+                  <p className="mt-3 font-medium">
+                    {matches.length ? "相同文字的记录" : "当前记录中没有匹配项，仍可能已送达"}
+                  </p>
+                  {matches
+                    .slice(-5)
+                    .reverse()
+                    .map(
+                      (m) =>
+                        m.kind === "user" && (
+                          <p key={m.id}>
+                            {m.createdAt ? new Date(m.createdAt).toLocaleString() : m.time} ·{" "}
+                            {space.topics.find((t) => t.id === m.topic)?.name ?? "通用"}{" "}
+                            {m.attachments?.map((a) => a.name).join("、")}
+                          </p>
+                        ),
+                    )}
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setCheckId(null)}>
+                    暂不处理
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={checking}
+                    onClick={() => {
+                      removeQueuedMessage(check.id);
+                      setCheckId(null);
+                    }}
+                  >
+                    确认已送达
+                  </Button>
+                  <Button
+                    disabled={
+                      checking ||
+                      offline ||
+                      sending ||
+                      isStreaming ||
+                      queuedMessages.some((q) => q.sending)
+                    }
+                    onClick={() => {
+                      retryQueuedMessage(check.id);
+                      setCheckId(null);
+                    }}
+                  >
+                    仍然重发
+                  </Button>
+                </DialogFooter>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
         {/* Queued messages list when user submits while assistant is streaming */}
         {queuedMessages.length > 0 && (
           <div className="mb-1.5 flex max-h-36 flex-col gap-1 overflow-y-auto">
@@ -449,13 +572,19 @@ export function PromptComposer() {
                     <ClockIcon className="size-3.5 shrink-0 text-info-foreground" />
                   )}
                   <span className="shrink-0 font-medium text-foreground">
-                    {qItem.sending
-                      ? "发送中："
-                      : qItem.paused && !qItem.error ? "已暂停：" : qItem.uncertain
-                        ? "待核对："
-                        : qItem.error ? "发送失败：" : queuedMessages.length > 1
-                          ? `待发 #${idx + 1}：`
-                          : "待发送："}
+                    {qItem.parked
+                      ? "草稿："
+                      : qItem.sending
+                        ? "发送中："
+                        : qItem.paused && !qItem.error
+                          ? "已暂停："
+                          : qItem.uncertain
+                            ? "待核对："
+                            : qItem.error
+                              ? "发送失败："
+                              : queuedMessages.length > 1
+                                ? `待发 #${idx + 1}：`
+                                : "待发送："}
                   </span>
                   {qItem.topicName && (
                     <span className="max-w-28 truncate rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
@@ -482,17 +611,50 @@ export function PromptComposer() {
                   )}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  {(qItem.error || qItem.paused) && !qItem.sending && (
-                    <Button
-                      disabled={offline || isStreaming || sending || queuedMessages.some(q => q.sending)}
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      className="h-6 rounded-md px-2 text-xs text-info-foreground hover:text-info-foreground"
-                      onClick={() => retryQueuedMessage(qItem.id)}
-                    >
-                      {qItem.uncertain ? "核对后重发" : qItem.error ? "重新发送" : "继续发送"}
-                    </Button>
+                  {qItem.parked ? (
+                    <>
+                      <Button variant="ghost" size="xs" onClick={() => switchDraft(qItem.id)}>
+                        切换到此草稿
+                      </Button>
+                      {!qItem.attachments?.length && !qItem.quote && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            useWorkspaceStore
+                              .getState()
+                              .fillComposer(qItem.text, { mode: "append" });
+                            removeQueuedMessage(qItem.id);
+                          }}
+                        >
+                          追加
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    (qItem.error || qItem.paused) &&
+                    !qItem.sending && (
+                      <Button
+                        disabled={
+                          !qItem.uncertain &&
+                          (offline ||
+                            isStreaming ||
+                            sending ||
+                            queuedMessages.some((q) => q.sending))
+                        }
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 rounded-md px-2 text-xs text-info-foreground hover:text-info-foreground"
+                        onClick={() =>
+                          qItem.uncertain
+                            ? void checkDelivery(qItem.id)
+                            : retryQueuedMessage(qItem.id)
+                        }
+                      >
+                        {qItem.uncertain ? "查看发送记录" : qItem.error ? "重新发送" : "继续发送"}
+                      </Button>
+                    )
                   )}
                   <Button
                     type="button"
@@ -500,6 +662,7 @@ export function PromptComposer() {
                     size="icon-xs"
                     disabled={qItem.sending}
                     className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                    hidden={qItem.parked || qItem.uncertain}
                     aria-label="编辑待发消息"
                     title="拉回输入框编辑"
                     onClick={() => popQueuedMessageToDraft(qItem.id)}
@@ -512,7 +675,7 @@ export function PromptComposer() {
                     size="icon-xs"
                     disabled={qItem.sending}
                     className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
-                    aria-label="取消待发消息"
+                    aria-label={qItem.parked ? "丢弃草稿" : "取消待发消息"}
                     title="移除该条待发消息"
                     onClick={() => removeQueuedMessage(qItem.id)}
                   >
@@ -857,6 +1020,7 @@ export function PromptComposer() {
                 handleSubmit();
               }
             }}
+            id="composer-input"
             aria-label="消息"
             aria-describedby={needsModel ? "composer-model-status" : undefined}
             aria-keyshortcuts="Enter"

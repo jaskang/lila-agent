@@ -1,4 +1,4 @@
-import type { PendingItem as CorePendingItem } from "@lila/protocol";
+import type { ConnectorAccountView, PendingItem as CorePendingItem } from "@lila/protocol";
 import { mapCorePendingToUiPending } from "./pending-mapper";
 import type {
   DrawerStep,
@@ -94,19 +94,20 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
       { id: "general", name: "日常通用", dot: "muted" },
     ],
     scopes: [
-      { id: "sc-1", icon: "whatsapp", name: "WhatsApp · 客户对接群", detail: "高优穿透：陈总（VIP）", dot: "success", enabled: true },
-      { id: "sc-2", icon: "github", name: "GitHub · acme/commerce-app", detail: "增量同步 PR / Issue / CI", dot: "info", enabled: true },
-      { id: "sc-3", icon: "asana", name: "Asana · Q4 产品研发总看板", detail: "每 10 分钟同步任务变更", dot: "warning", enabled: true },
-      { id: "sc-4", icon: "mail", name: "工作邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
+      { id: "sc-1", accountId: "demo-1", connectorId: "whatsapp", icon: "whatsapp", name: "WhatsApp · 客户对接群", detail: "高优穿透：陈总（VIP）", dot: "success", enabled: true },
+      { id: "sc-6", accountId: "demo-1", connectorId: "whatsapp", icon:"whatsapp", name:"财务对账群",detail:"每周五对账",dot:"success",enabled:true },
+      { id: "sc-2", accountId: "demo-2", connectorId: "github", icon: "github", name: "GitHub · acme/commerce-app", detail: "增量同步 PR / Issue / CI", dot: "info", enabled: true },
+      { id: "sc-3", accountId: "demo-3", connectorId: "asana", icon: "asana", name: "Asana · Q4 产品研发总看板", detail: "每 10 分钟同步任务变更", dot: "warning", enabled: true },
+      { id: "sc-4", accountId: "demo-4", connectorId: "email", icon: "mail", name: "工作邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
       { id: "sc-5", icon: "folder", name: "本地工作区 · ~/code/commerce-app", detail: "OS 沙箱写保护", dot: "muted", enabled: true },
     ],
     events: [
-      { id: "ev-1", source: "WhatsApp", icon: "whatsapp", time: "10:02", author: "陈总（VIP）", urgent: true, topicName: "商城改版", title: "测试环境并发刷新偶尔掉登录态", body: "刚测试同事反馈多开标签页刷新会踢回登录页，今天下午前能修复上线吗？" },
-      { id: "ev-2", source: "GitHub", icon: "github", time: "09:46", author: "ci-bot", urgent: false, topicName: "商城改版", title: "PR #418 CI Checks Passed", body: "acme/commerce-app 分支构建与 42 项集成测试通过，等待合入登录后置修复。" },
-      { id: "ev-3", source: "Asana", icon: "asana", time: "09:20", author: "周磊", urgent: false, topicName: "商城改版", title: "任务「支付回调压测」截止时间更新", body: "截止时间由周五调整为明天 18:00，与数据看板导出接口共用同一后端小组排期。" },
-      { id: "ev-4", source: "Email", icon: "mail", time: "09:05", author: "林楠", urgent: false, topicName: "数据看板", title: "新版 Q4 核心指标口径表格（请确认）", body: "附件更新了复购率与留存率 SQL 口径，请确认对外看板是否统一剔除内部测试单。" },
-      { id: "ev-5", source: "Asana", icon: "asana", time: "昨天 19:15", author: "张明", urgent: false, topicName: "数据看板", title: "周报导出接口移至「待评审」", body: "已完成 CSV 流式导出改造，百万行耗时从 28s 降至 4.2s。" },
-      { id: "ev-6", source: "WhatsApp", icon: "whatsapp", time: "昨天 17:40", author: "客户对接群 · 小吴", urgent: false, topicName: "日常通用", title: "周五下午例行对账会议时间确认", body: "暂定周五 15:00 腾讯会议同步上线清单，已静默归档。" },
+      { id: "ev-1", accountId: "demo-1", connectorId: "whatsapp", scopeId: "sc-1", source: "WhatsApp", icon: "whatsapp", time: "10:02", author: "陈总（VIP）", urgent: true, topicName: "商城改版", title: "测试环境并发刷新偶尔掉登录态", body: "刚测试同事反馈多开标签页刷新会踢回登录页，今天下午前能修复上线吗？" },
+      { id: "ev-2", accountId: "demo-2", connectorId: "github", scopeId: "sc-2", eventType: "pr", source: "GitHub", icon: "github", time: "09:46", author: "ci-bot", urgent: false, topicName: "商城改版", title: "PR #418 CI Checks Passed", body: "acme/commerce-app 分支构建与 42 项集成测试通过，等待合入登录后置修复。" },
+      { id: "ev-3", accountId: "demo-3", connectorId: "asana", scopeId: "sc-3", source: "Asana", icon: "asana", time: "09:20", author: "周磊", urgent: false, topicName: "商城改版", title: "任务「支付回调压测」截止时间更新", body: "截止时间由周五调整为明天 18:00，与数据看板导出接口共用同一后端小组排期。" },
+      { id: "ev-4", accountId: "demo-4", connectorId: "email", scopeId: "sc-4", source: "Email", icon: "mail", time: "09:05", author: "林楠", urgent: false, topicName: "数据看板", title: "新版 Q4 核心指标口径表格（请确认）", body: "附件更新了复购率与留存率 SQL 口径，请确认对外看板是否统一剔除内部测试单。" },
+      { id: "ev-5", accountId: "demo-3", connectorId: "asana", scopeId: "sc-3", source: "Asana", icon: "asana", time: "昨天 19:15", author: "张明", urgent: false, topicName: "数据看板", title: "周报导出接口移至「待评审」", body: "已完成 CSV 流式导出改造，百万行耗时从 28s 降至 4.2s。" },
+      { id: "ev-6", accountId: "demo-1", connectorId: "whatsapp", scopeId: "sc-6", source: "WhatsApp", icon: "whatsapp", time: "昨天 17:40", author: "财务对账群 · 小吴", urgent: false, topicName: "日常通用", title: "周五下午例行对账会议时间确认", body: "暂定周五 15:00 腾讯会议同步上线清单，已静默归档。" },
     ],
     schedules: [
       { id: "s1", name: "工作日早报", cron: "30 9 * * 1-5", desc: "汇总昨晚至今 WhatsApp / Email / Asana / GitHub 增量，按项目分组呈现", enabled: true },
@@ -114,7 +115,7 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
     ],
     bots: [
       { id: "lead", name: "Lila", role: "主助手 · DeepSeek-V3", status: "在线", tone: "success", busy: false, avatar: "L", progress: null },
-      { id: "eng", name: "工程师", role: "pi-coding-agent · 沙箱", status: "待确认 PR", tone: "warning", busy: true, taskTitle: "修复商城登录态刷新超时 Bug", taskDesc: "单测通过 14/14 · 等待确认推送 PR", avatar: "工", progress: 88 },
+      { id: "eng", executorKind: "pi_coding", name: "工程师", role: "pi-coding-agent · 沙箱", status: "待确认 PR", tone: "warning", busy: true, taskTitle: "修复商城登录态刷新超时 Bug", taskDesc: "单测通过 14/14 · 等待确认推送 PR", avatar: "工", progress: 88 },
       { id: "ops", name: "事务专员", role: "DeepSeek-R1 · 梳理", status: "空闲", tone: "muted", busy: false, avatar: "事", progress: null },
     ],
     artifacts: [
@@ -207,10 +208,10 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
       { id: "read", name: "阅读笔记", dot: "info" },
     ],
     scopes: [
-      { id: "sc-p1", icon: "mail", name: "个人邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
+      { id: "sc-p1", accountId: "demo-p1", connectorId: "email", icon: "mail", name: "个人邮箱 · INBOX", detail: "IMAP 增量拉取", dot: "success", enabled: true },
     ],
     events: [
-      { id: "ev-p1", source: "Email", icon: "mail", time: "昨晚 22:10", author: "东方航空", urgent: false, topicName: "生活行程", title: "MU5120 航班值机提醒（明晚 19:20）", body: "上海虹桥 T2 -> 北京首都 T2，已开放线上值机选座。" },
+      { id: "ev-p1", accountId: "demo-p1", connectorId: "email", scopeId: "sc-p1", source: "Email", icon: "mail", time: "昨晚 22:10", author: "东方航空", urgent: false, topicName: "生活行程", title: "MU5120 航班值机提醒（明晚 19:20）", body: "上海虹桥 T2 -> 北京首都 T2，已开放线上值机选座。" },
     ],
     schedules: [
       { id: "sp-1", name: "每日晨间行程提醒", cron: "30 8 * * *", desc: "梳理今日航班、账单与个人邮箱重要来信", enabled: true },
@@ -242,6 +243,29 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
     ],
   },
 ];
+
+export const DEMO_ACCOUNTS: ConnectorAccountView[] = INITIAL_SPACES.flatMap(space =>
+  space.scopes.flatMap((scope,index,scopes) => scope.accountId && scope.connectorId && scopes.findIndex(s=>s.accountId===scope.accountId)===index ? [{
+    id: scope.accountId,
+    connectorId: scope.connectorId,
+    displayName: `${space.name} · ${scope.name}`,
+    authState: "connected" as const,
+    meta: {},
+    updatedAt: new Date(0).toISOString(),
+  }] : []),
+);
+
+// Standalone preview fixtures never replace desktop data.
+export function previewSpaces(scene:string|null):WorkspaceSpace[]{
+  const work=INITIAL_SPACES[0]!;
+  if(scene==="empty")return [{...work,topics:work.topics.slice(0,1),bots:work.bots.slice(0,1),messages:[],pendingItems:[],scopes:[],events:[],artifacts:[],memories:[],schedules:[]}];
+  if(scene==="partial")return [{...work,syncErrors:["GitHub 账号需要重新连接"]}];
+  if(scene==="large"){
+    const memories=Array.from({length:1000},(_,i)=>({...work.memories[2]!,id:`long-${i}`,title:`跨区域交付 ${i+1} · ${"CustomerDelivery".repeat(7)}`,updatedBy:"ai" as const}));
+    return [{...work,memories},...Array.from({length:8},(_,i)=>({...INITIAL_SPACES[1]!,id:`space-${i+2}`,name:`跨区域协作计划 · ${i+2}`}))];
+  }
+  return INITIAL_SPACES;
+}
 
 export const INITIAL_DRAWER_STEPS: DrawerStep[] = [
   { done: true, text: "加载仓库上下文 AGENTS.md 与绑定目录 ~/code/commerce-app" },

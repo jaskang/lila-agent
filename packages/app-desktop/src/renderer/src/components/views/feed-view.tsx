@@ -1,3 +1,12 @@
+import type { ExternalEventRecord } from "@lila/protocol";
+import { coreClient } from "@/lib/core-client";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { PlugIcon, RefreshCwIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ChannelGlyph } from "@/components/icons/brand-icons";
@@ -62,6 +71,35 @@ export function FeedView() {
   const setWhatsAppContactAlias = useWorkspaceStore(
     (s) => s.setWhatsAppContactAlias,
   );
+
+  const eventId = useWorkspaceStore((s) => s.eventTargetId);
+  const [record, setRecord] = useState<ExternalEventRecord | null | undefined>();
+  const cached = space.events.find((ev) => ev.id === eventId);
+  const target =
+    cached ?? (record && record.id === eventId && record.spaceId === space.id ? record : undefined);
+  useEffect(() => {
+    if (!eventId || cached) return;
+    let active = true;
+    setRecord(undefined);
+    void coreClient
+      .request<{ event: ExternalEventRecord | null }>({
+        type: "event.get",
+        spaceId: space.id,
+        eventId,
+      })
+      .then((res) => {
+        if (active) setRecord(res.event);
+      })
+      .catch(() => {
+        if (active) setRecord(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [space.id, eventId, !!cached]);
+  useEffect(() => {
+    if (target?.connectorId) setFeedFilter(target.connectorId);
+  }, [target?.connectorId, setFeedFilter]);
 
   const contactNames = useMemo(
     () => extractWhatsAppContactNames(connectorAccounts),
@@ -145,6 +183,10 @@ export function FeedView() {
     return firstWithEvents?.id ?? channelTabs.visibleChannels[0]?.id ?? null;
   }, [channelTabs, requestedTab]);
 
+  useEffect(() => {
+    if (activeTab && !requestedTab && !eventId) setFeedFilter(activeTab);
+  }, [activeTab, requestedTab, eventId, setFeedFilter]);
+
   const channelEvents = useMemo(() => {
     if (!activeTab) return [];
     return space.events.filter((ev) => normalizeEventChannel(ev) === activeTab);
@@ -171,22 +213,58 @@ export function FeedView() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container/feed flex h-full min-h-0 flex-col">
+      <Dialog
+        open={!!eventId}
+        onOpenChange={(open) => {
+          if (!open) useWorkspaceStore.setState({ eventTargetId: undefined });
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="wrap-anywhere">{target?.title || "高优动态"}</DialogTitle>
+            <DialogDescription>
+              {target
+                ? [
+                    target.connectorId,
+                    target.author,
+                    target.occurredAt && new Date(target.occurredAt).toLocaleString(),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : space.name}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm">
+            {target
+              ? target.body
+              : record === null
+                ? "无法读取这条动态，可能已移除或连接已中断。"
+                : "正在读取动态…"}
+          </div>
+          {target?.rawUrl && (
+            <Button onClick={() => openOriginalUrl(target.rawUrl!)}>打开原文</Button>
+          )}
+        </DialogContent>
+      </Dialog>
       {/* Unified Single Top Bar: Title + Channel Tabs (no "All") + Actions */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 shadow-[inset_0_-1px_0_var(--border)] md:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-h-11 flex-wrap shrink-0 items-center justify-between gap-2 py-1 px-4 shadow-[inset_0_-1px_0_var(--border)] md:px-5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <span className="shrink-0 text-base font-semibold tracking-tight">
             外部动态
           </span>
 
           {channelTabs.visibleChannels.length > 0 && (
-            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+            <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               {channelTabs.visibleChannels.map((meta) => {
                 const active = activeTab === meta.id;
                 const counts = channelTabs.countsByChannel[meta.id];
                 return (
                   <button
                     key={meta.id}
+                    aria-pressed={active}
+                    aria-label={`${meta.label}，${counts.undigested} 条未汇总`}
+                    title={`${counts.undigested} 条未汇总，已加载 ${counts.total} 条`}
                     type="button"
                     onClick={() => setFeedFilter(meta.id)}
                     className={cn(
@@ -201,10 +279,6 @@ export function FeedView() {
                     {counts.undigested > 0 ? (
                       <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/15 px-1 text-xs font-medium text-info-foreground tabular-nums">
                         {counts.undigested}
-                      </span>
-                    ) : counts.total > 0 ? (
-                      <span className="tabular-nums text-muted-foreground/75">
-                        {counts.total}
                       </span>
                     ) : null}
                   </button>
@@ -241,6 +315,7 @@ export function FeedView() {
               size="sm"
               disabled={digesting || syncing || offline}
               className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+              title="汇总全部渠道最多 100 条未汇总动态，并将本批标记为已汇总"
               onClick={() => void handleDigest()}
             >
               {digesting ? (
@@ -248,7 +323,7 @@ export function FeedView() {
               ) : (
                 <SparklesIcon className="size-3.5" />
               )}
-              <span>生成简报</span>
+              <span>生成全空间简报</span>
             </Button>
           )}
         </div>
@@ -301,6 +376,7 @@ export function FeedView() {
         />
       ) : (
         <DetailFeed
+          key={activeTab}
           channelMode={activeTab}
           events={channelEvents}
           scopes={space.scopes}

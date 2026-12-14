@@ -192,7 +192,7 @@ function ModelProfileRow({
   binding: ModelProfileBinding;
   providers: ModelProviderView[];
   disabled: boolean;
-  onSave: (providerId: string, modelId: string) => Promise<void>;
+  onSave: (providerId: string, modelId: string) => Promise<boolean>;
 }) {
   const listModelProviderModels = useWorkspaceStore(
     (s) => s.listModelProviderModels,
@@ -209,14 +209,17 @@ function ModelProfileRow({
     const trimmed = nextModelId.trim();
     if (!trimmed) return;
     setSaving(true);
-    await onSave(nextProviderId, trimmed);
+    if (!(await onSave(nextProviderId, trimmed))) {
+      setProviderId(binding.providerId);
+      setModelId(binding.modelId);
+    }
     setSaving(false);
   };
 
   const handleProviderChange = async (nextProviderId: string) => {
     setProviderId(nextProviderId);
     const nextProvider = providers.find((p) => p.id === nextProviderId);
-    let nextModel = modelId.trim() || binding.modelId;
+    const nextModel = modelId.trim() || binding.modelId;
 
     if (nextProvider) {
       setSaving(true);
@@ -225,12 +228,12 @@ function ModelProfileRow({
         kind: nextProvider.kind,
         baseUrl: nextProvider.baseUrl,
       });
-      if (res.models.length > 0 && !res.models.some((m) => m.id === nextModel)) {
-        nextModel = res.models[0]!.id;
-        setModelId(nextModel);
+      if (!res.models.some((m) => m.id === nextModel)) {
+        setModelId("");
+        setSaving(false);
+        return;
       }
-      await onSave(nextProviderId, nextModel);
-      setSaving(false);
+      await commit(nextProviderId, nextModel);
       return;
     }
 
@@ -274,6 +277,11 @@ function ModelProfileRow({
           className="w-[208px]"
         />
 
+        {!modelId && !saving && (
+          <span className="text-xs text-warning-foreground">
+            请选择模型后生效，当前仍使用 {binding.modelId}
+          </span>
+        )}
         {saving && <Spinner className="size-3.5 shrink-0 text-muted-foreground" />}
       </div>
     </div>
@@ -351,12 +359,20 @@ export function AppSettingsView() {
     setView(targetView);
   };
 
-  const nonMcpAccounts = isCoreConnected
-    ? connectorAccounts.filter((a) => a.connectorId !== "mcp-bridge")
-    : [];
-  const mcpAccounts = isCoreConnected
-    ? connectorAccounts.filter((a) => a.connectorId === "mcp-bridge")
-    : [];
+  const manageScopes = (acc: { id: string; connectorId: string }) => {
+    useWorkspaceStore.setState({
+      scopeTarget: { spaceId: activeSpace.id, accountId: acc.id, connectorId: acc.connectorId },
+    });
+    closeAndNavigate("scopes");
+  };
+  const nonMcpAccounts =
+    isCoreConnected || coreStatus === "standalone"
+      ? connectorAccounts.filter((a) => a.connectorId !== "mcp-bridge")
+      : [];
+  const mcpAccounts =
+    isCoreConnected || coreStatus === "standalone"
+      ? connectorAccounts.filter((a) => a.connectorId === "mcp-bridge")
+      : [];
 
   const tabs: {
     id: AppSettingsTab;
@@ -520,6 +536,8 @@ export function AppSettingsView() {
           <div className="shrink-0 p-2 shadow-[inset_0_-1px_0_var(--border)]">
             <button
               type="button"
+              aria-label={`返回 ${activeSpace.name}`}
+              title={`返回 ${activeSpace.name}`}
               onClick={() => setOpen(false)}
               className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted/55 active:scale-[0.98]"
             >
@@ -715,9 +733,9 @@ export function AppSettingsView() {
                                     variant="ghost"
                                     size="xs"
                                     className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
-                                    onClick={() => closeAndNavigate("scopes")}
+                                    onClick={() => manageScopes(acc)}
                                   >
-                                    管理范围
+                                    为{activeSpace.name}选择范围
                                   </Button>
                                   {isWhatsApp && (
                                     <Button
@@ -856,7 +874,7 @@ export function AppSettingsView() {
                                   variant="ghost"
                                   size="xs"
                                   className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
-                                  onClick={() => closeAndNavigate("scopes")}
+                                  onClick={() => manageScopes(acc)}
                                 >
                                   管理范围
                                 </Button>
@@ -1102,7 +1120,7 @@ export function AppSettingsView() {
                               providers={modelSettings.providers}
                               disabled={!isCoreConnected}
                               onSave={async (providerId, modelId) => {
-                                await updateModelProfile({
+                                return updateModelProfile({
                                   profile: binding.profile,
                                   providerId,
                                   modelId,
@@ -1223,6 +1241,7 @@ export function AppSettingsView() {
       {/* Single-layer Connector & MCP Auth Dialog */}
       <ConnectorAuthDialog
         connectorId={authDialogConnector}
+        onConnected={manageScopes}
         onClose={() => setAuthDialogConnector(null)}
       />
 
@@ -1240,7 +1259,10 @@ export function AppSettingsView() {
             active={qrDialogOpen}
             onGoToScopes={() => {
               setQrDialogOpen(false);
-              closeAndNavigate("scopes");
+              manageScopes({
+                id: useWorkspaceStore.getState().whatsappAuth.accountId ?? "",
+                connectorId: "whatsapp",
+              });
             }}
           />
 

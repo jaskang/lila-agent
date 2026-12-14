@@ -312,6 +312,7 @@ export function mapCorePendingToUiPending(item: CorePendingItem): PendingItem {
       : warning,
     status: mappedStatus,
     executionStatus,
+    executionTime: exec?.updatedAt,
     executionOutput: exec?.output,
     executionError: exec?.error,
     receiptUrl: receipt.url,

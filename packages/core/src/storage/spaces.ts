@@ -1167,6 +1167,7 @@ export class SpaceRepository {
   }
 
   appendMessage(input: {
+    clientMessageId?: string;
     spaceId: string;
     topicId?: string | null;
     senderType: MessageSenderType;
@@ -1176,7 +1177,7 @@ export class SpaceRepository {
     attachments?: MessageAttachment[];
     meta?: Record<string, unknown> | null;
   }): SpaceMessage {
-    const id = randomUUID();
+    const id = input.clientMessageId ?? randomUUID();
     const now = new Date().toISOString();
     const kind = input.kind ?? "chat";
     const attachments =
@@ -1528,6 +1529,31 @@ export class SpaceRepository {
     return rows.map(mapMessageRow);
   }
 
+  listTasks(spaceId: string, beforeTaskId?: string, limit = 50) {
+    return (
+      this.db
+        .prepare(
+          `SELECT id, space_id, topic_id, bot_id, title, external_session_id, status, progress_text, result_summary, error_text, created_at, finished_at
+           FROM tasks
+           WHERE space_id = ?
+           ${
+             beforeTaskId
+               ? `AND (created_at, rowid) < (
+             SELECT created_at, rowid FROM tasks WHERE space_id = ? AND id = ?
+           )`
+               : ""
+           }
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT ?`,
+        )
+        .all(
+          spaceId,
+          ...(beforeTaskId ? [spaceId, beforeTaskId] : []),
+          limit,
+        ) as unknown as TaskRow[]
+    ).map(mapTaskRow);
+  }
+
   openSnapshot(spaceId: string): SpaceSnapshot | null {
     const space = this.get(spaceId);
     if (!space) {
@@ -1543,17 +1569,7 @@ export class SpaceRepository {
     const summaries = this.listSummaries(spaceId, 30);
     const artifacts = this.listArtifacts(spaceId, 30);
 
-    const tasks = (
-      this.db
-        .prepare(
-          `SELECT id, space_id, topic_id, bot_id, title, external_session_id, status, progress_text, result_summary, error_text, created_at, finished_at
-           FROM tasks
-           WHERE space_id = ?
-           ORDER BY created_at DESC
-           LIMIT 50`,
-        )
-        .all(spaceId) as unknown as TaskRow[]
-    ).map(mapTaskRow);
+    const tasks = this.listTasks(spaceId);
 
     // Always return ALL unresolved pending items so older approvals can never be crowded out,
     // plus the most recent 50 resolved records for history display.

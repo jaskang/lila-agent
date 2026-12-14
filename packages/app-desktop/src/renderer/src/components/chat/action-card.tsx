@@ -80,6 +80,15 @@ export function ActionCard({
     !isCommand && !isQuestion && item.fields && item.fields.length > 0,
   );
 
+  const showsBranch =
+    item.branch &&
+    item.baseBranch &&
+    item.fields?.some(
+      (field) =>
+        !field.editable &&
+        field.value.includes(item.branch!) &&
+        field.value.includes(item.baseBranch!),
+    );
   const [commandNote, setCommandNote] = useState("");
   const [answerText, setAnswerText] = useState("");
   const [expanded, setExpanded] = useState(isExecutionFailed);
@@ -155,8 +164,12 @@ export function ActionCard({
               ? "高风险确认"
               : "待确认";
 
-  const resolvedTime = item.createdAt
-    ? new Date(item.createdAt).toLocaleTimeString("zh-CN", {
+  const receiptTime = item.executionTime ?? item.createdAt;
+  const resolvedTime = receiptTime
+    ? (item.executionTime ? "执行更新于 " : "发起于 ") +
+      new Date(receiptTime).toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,
@@ -183,6 +196,8 @@ export function ActionCard({
   if (resolved) {
     return (
       <div
+        tabIndex={-1}
+        aria-label={item.title}
         id={`card-${item.id}`}
         className={cn(
           "rounded-xl bg-surface text-xs ring-1 transition-colors",
@@ -415,6 +430,8 @@ export function ActionCard({
 
   return (
     <div
+      tabIndex={-1}
+      aria-label={item.title}
       id={`card-${item.id}`}
       className={cn(
         "flex flex-col rounded-2xl bg-surface p-1.5 transition-opacity duration-150",
@@ -448,12 +465,14 @@ export function ActionCard({
             )}
           </span>
           <span className="min-w-0 wrap-anywhere text-sm font-semibold tracking-tight text-foreground">
-            {item.title}
+            {isPr && item.branch && item.baseBranch ? "创建 GitHub PR" : item.title}
           </span>
           {isPr && item.branch && item.baseBranch ? (
-            <span className="inline-flex min-h-5 min-w-0 items-center wrap-anywhere rounded-sm bg-background px-1.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
-              {item.branch} → {item.baseBranch}
-            </span>
+            !showsBranch && (
+              <span className="wrap-anywhere font-mono text-xs">
+                {item.branch} → {item.baseBranch}
+              </span>
+            )
           ) : headerSubtitle ? (
             <span className="text-xs text-muted-foreground">
               {headerSubtitle}

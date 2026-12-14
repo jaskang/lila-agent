@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { selectRightClosed } from "@/store/workspace-store";
+import { useState, useLayoutEffect, useRef } from "react";
 import {
   ArchiveIcon,
   LayoutGridIcon,
@@ -35,7 +36,7 @@ export function TopTitlebar() {
   const view = useWorkspaceStore((s) => s.view);
   const appSettingsOpen = useWorkspaceStore((s) => s.appSettingsOpen);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
-  const rightClosed = useWorkspaceStore((s) => s.rightClosed);
+  const rightClosed = useWorkspaceStore(selectRightClosed);
   const themeMode = useWorkspaceStore((s) => s.themeMode);
   const dark = useWorkspaceStore((s) => s.dark);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
@@ -55,6 +56,19 @@ export function TopTitlebar() {
     navigator.userAgent.includes("Electron") &&
     navigator.userAgent.includes("Mac");
 
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const reveal = () =>
+      el
+        .querySelector("[aria-current]")
+        ?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "instant" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeSpaceId, appSettingsOpen, spaces.length]);
   const cycleTheme = () => {
     const next =
       themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
@@ -108,6 +122,7 @@ export function TopTitlebar() {
         {/* Space Tabs aligned flush with center main pane */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <div
+            ref={strip}
             className={cn(
               "app-no-drag -mx-1 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-2 py-1",
               spaces.length > 3 && "lila-tab-strip",
@@ -148,7 +163,18 @@ export function TopTitlebar() {
                     ) : (
                       <LayoutGridIcon className="size-3.5 shrink-0" />
                     )}
-                    <span className="truncate">{space.name}</span>
+                    <span className="flex min-w-0" aria-label={space.name}>
+                      <span className="truncate">
+                        {space.name.length > 9
+                          ? Array.from(space.name).slice(0, -3).join("")
+                          : space.name}
+                      </span>
+                      {space.name.length > 9 && (
+                        <span className="shrink-0">
+                          {Array.from(space.name).slice(-3).join("")}
+                        </span>
+                      )}
+                    </span>
                     {pendingCount > 0 && (
                       <StatusDot tone="warning" className="ml-0.5 shrink-0" />
                     )}

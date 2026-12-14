@@ -193,6 +193,25 @@ describe("Core M0 end-to-end flow", () => {
       .resolves.toMatchObject({ ok: true });
   });
 
+  it("records a retried queued message once even when its first receipt was lost", async () => {
+    const { server, token, defaultSpace, spaces } = setupCore();
+    const client = await TestWsClient.connect(await server.ready(), token);
+    cleanups.push(() => client.close());
+    const spaceId = defaultSpace.id;
+    const clientMessageId = crypto.randomUUID();
+    const command = { type: "message.send", spaceId, content: "只核对一次周报", clientMessageId };
+    await client.command(command);
+    await client.waitForEvent((event) => event.type === "message.failed");
+    expect(await client.command({
+      type: "space.message.get", spaceId, messageId: clientMessageId, contextCount: 0,
+    })).toMatchObject({ message: { id: clientMessageId, content: command.content } });
+    expect(await client.command(command)).toMatchObject({ alreadyReceived: true });
+    await expect(client.command({ ...command, content: "不同的请求" })).rejects.toThrow("CONFLICT");
+    const messages = spaces.listRecentMessages(spaceId, 20);
+    expect(messages.filter((m) => m.senderType === "user")).toHaveLength(1);
+    expect(messages.filter((m) => m.senderType === "lead")).toHaveLength(1);
+  });
+
   it("reports an empty model stream as a failure instead of a successful reply", async () => {
     const { server, token, defaultSpace } = setupCore({ streamChunks: [] });
     const client = await TestWsClient.connect(await server.ready(), token);

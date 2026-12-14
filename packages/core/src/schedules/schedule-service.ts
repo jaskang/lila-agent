@@ -127,13 +127,15 @@ export class ScheduleService {
   async runDigestNow(
     spaceId: string,
     scheduleId?: string,
-  ): Promise<{ message: SpaceMessage; eventCount: number; errors: string[] }> {
+  ): Promise<{ message: SpaceMessage; eventCount: number; remaining: number; errors: string[] }> {
     const space = this.spaces.get(spaceId);
     if (!space) {
       throw new Error(`空间不存在：${spaceId}`);
     }
 
     const schedule = scheduleId ? this.plugins.getSchedule(scheduleId) : null;
+    if (scheduleId && (!schedule || schedule.spaceId !== spaceId))
+      throw new Error("定时汇报已移除或不属于当前空间");
     const tag = schedule?.name ?? "即时汇总";
 
     // Pull latest external updates before digesting
@@ -219,6 +221,7 @@ export class ScheduleService {
         sections,
         archivedCount: nonUrgentCount,
         totalCount: undigested.length,
+        digestedEventIds: undigested.map((event) => event.id),
       },
     });
 
@@ -251,7 +254,12 @@ export class ScheduleService {
       message,
     });
 
-    return { message, eventCount: undigested.length, errors };
+    return {
+      message,
+      eventCount: undigested.length,
+      remaining: this.plugins.countUndigested(spaceId),
+      errors,
+    };
   }
 
   private registerJob(schedule: SpaceScheduleRecord): void {

@@ -203,6 +203,8 @@ if (!gotSingleInstanceLock) {
         body?: unknown;
         spaceId?: unknown;
         targetElementId?: unknown;
+        taskId?: unknown;
+        eventId?: unknown;
         view?: unknown;
         force?: unknown;
       };
@@ -222,6 +224,8 @@ if (!gotSingleInstanceLock) {
         showMainWindow();
         mainWindow?.webContents.send("notify:clicked", {
           spaceId: typeof payload.spaceId === "string" ? payload.spaceId : undefined,
+          taskId: typeof payload.taskId === "string" ? payload.taskId : undefined,
+          eventId: typeof payload.eventId === "string" ? payload.eventId : undefined,
           targetElementId:
             typeof payload.targetElementId === "string"
               ? payload.targetElementId

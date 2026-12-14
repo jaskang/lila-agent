@@ -1,3 +1,6 @@
+import { useFeedScroll, useSessionValue } from "@/hooks/use-session-value";
+import { useDraft } from "@/hooks/use-draft";
+import { useActiveSpace } from "@/store/workspace-store";
 import {
   ArrowLeftIcon,
   AtSignIcon,
@@ -370,11 +373,12 @@ export function WhatsAppFeed({
         isGroupAuthor ||
         Boolean(ev.title && ev.title !== ev.body.slice(0, 60));
 
-      const threadId = extractedJid
+      const chatId = extractedJid
         ? `wa:${extractedJid}`
         : !isWildcardScope && ev.scopeId
           ? ev.scopeId
           : `wa-chat:${chatLabel}`;
+      const threadId = JSON.stringify([ev.accountId ?? scope?.accountId, chatId]);
       const threadName =
         scopeName ||
         (isGroup && ev.title
@@ -454,11 +458,19 @@ export function WhatsAppFeed({
     return result.sort((a, b) => b.latestTimeMs - a.latestTimeMs);
   }, [effectiveContactNames, events, scopeById]);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [onlyUndigestedThreads, setOnlyUndigestedThreads] = useState(false);
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
-  const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [replyIntent, setReplyIntent] = useState("");
+  const spaceId = useActiveSpace().id;
+  const position = `${spaceId}:whatsapp:`;
+  const listRef = useFeedScroll(position + "list");
+  const [searchQuery, setSearchQuery] = useSessionValue(position + "searchQuery", "");
+  const [onlyUndigestedThreads, setOnlyUndigestedThreads] = useSessionValue(
+    position + "onlyUndigestedThreads",
+    false,
+  );
+  const [selectedThreadId, setSelectedThreadId] = useSessionValue<string | null>(
+    position + "selectedThreadId",
+    null,
+  );
+  const [mobileShowChat, setMobileShowChat] = useSessionValue(position + "mobileShowChat", false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -479,11 +491,22 @@ export function WhatsAppFeed({
     });
   }, [allThreads, onlyUndigestedThreads, q]);
 
+  useEffect(() => {
+    if (selectedThreadId && !allThreads.some(thread => thread.id === selectedThreadId)) {
+      setSelectedThreadId(null);
+      toast.add({title:"原会话已不在当前列表中，已返回可用的会话",type:"info"});
+    }
+  }, [selectedThreadId, allThreads, setSelectedThreadId]);
+
   const activeThread =
     visibleThreads.find((t) => t.id === selectedThreadId) ??
     visibleThreads[0] ??
     null;
 
+  const [replyIntent, setReplyIntent] = useDraft(
+    "wa-reply:" + spaceId + ":" + activeThread?.id,
+    "",
+  );
   const lastMatchedMsgId = useMemo(() => {
     if (!q || !activeThread) return null;
     for (let i = activeThread.messages.length - 1; i >= 0; i--) {
@@ -555,8 +578,8 @@ export function WhatsAppFeed({
       {/* Left: Conversations List */}
       <aside
         className={cn(
-          "flex min-h-0 w-full shrink-0 flex-col border-r border-border bg-surface/50 md:w-[260px]",
-          mobileShowChat ? "hidden md:flex" : "flex",
+          "flex min-h-0 w-full shrink-0 flex-col border-r border-border bg-surface/50 @min-[43rem]/feed:w-[260px]",
+          mobileShowChat ? "hidden @min-[43rem]/feed:flex" : "flex",
         )}
       >
         <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2.5">
@@ -600,7 +623,7 @@ export function WhatsAppFeed({
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+        <div ref={listRef} className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
           {visibleThreads.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted-foreground">
               没有匹配的会话
@@ -677,7 +700,7 @@ export function WhatsAppFeed({
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
-            mobileShowChat ? "flex" : "hidden md:flex",
+            mobileShowChat ? "flex" : "hidden @min-[43rem]/feed:flex",
           )}
         >
           {/* Chat Header */}
@@ -687,7 +710,7 @@ export function WhatsAppFeed({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 shrink-0 md:hidden"
+                className="size-7 shrink-0 @min-[43rem]/feed:hidden"
                 aria-label="返回会话列表"
                 onClick={() => setMobileShowChat(false)}
               >
@@ -965,7 +988,14 @@ export function WhatsAppFeed({
             }}
             className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-4 py-2.5"
           >
+            <span
+              className="max-w-32 truncate text-xs text-muted-foreground"
+              title={activeThread.name}
+            >
+              回复 {activeThread.name}
+            </span>
             <Input
+              aria-label={"回复 " + activeThread.name}
               value={replyIntent}
               onChange={(e) => setReplyIntent(e.target.value)}
               placeholder="输入要点，让 Lila 起草回复…"
@@ -982,7 +1012,7 @@ export function WhatsAppFeed({
           </form>
         </div>
       ) : (
-        <div className="hidden flex-1 items-center justify-center text-sm text-muted-foreground md:flex">
+        <div className="hidden flex-1 items-center justify-center text-sm text-muted-foreground @min-[43rem]/feed:flex">
           选择左侧会话查看聊天记录
         </div>
       )}

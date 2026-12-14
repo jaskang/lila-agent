@@ -81,9 +81,7 @@ export function computePresetNextRun(
   weekday = "1",
   now = new Date(),
 ): Date {
-  const [hRaw = "09", mRaw = "30"] = time.split(":");
-  const hour = Math.min(23, Math.max(0, Number.parseInt(hRaw, 10) || 9));
-  const minute = Math.min(59, Math.max(0, Number.parseInt(mRaw, 10) || 0));
+  const [hour, minute] = parseTime(time);
   const targetDow = Number.parseInt(weekday, 10) % 7;
 
   const candidate = new Date(
@@ -110,16 +108,38 @@ export function computePresetNextRun(
 
 export type ScheduleFrequency = "weekdays" | "daily" | "weekly" | "custom";
 
+export function schedulePreset(cron: string) {
+  const match = /^([0-5]?\d)\s+([01]?\d|2[0-3])\s+\*\s+\*\s+(\*|1-5|[0-6])$/.exec(cron.trim());
+  const day = match?.[3];
+  const freq: ScheduleFrequency = !day
+    ? "custom"
+    : day === "*"
+      ? "daily"
+      : day === "1-5"
+        ? "weekdays"
+        : "weekly";
+  return {
+    freq,
+    time: match ? `${match[2]!.padStart(2, "0")}:${match[1]!.padStart(2, "0")}` : "13:30",
+    weekday: freq === "weekly" ? day! : "1",
+    cron,
+  };
+}
+
+function parseTime(time: string) {
+  const [h, m] = time.split(":").map(Number);
+  return [
+    Number.isInteger(h) && h! >= 0 && h! < 24 ? h! : 9,
+    Number.isInteger(m) && m! >= 0 && m! < 60 ? m! : 30,
+  ] as const;
+}
+
 export function buildCronFromPreset(
   freq: Exclude<ScheduleFrequency, "custom">,
   time: string,
   weekday = "1",
 ): string {
-  const [hRaw = "09", mRaw = "30"] = time.split(":");
-  const hour = Number.parseInt(hRaw, 10);
-  const minute = Number.parseInt(mRaw, 10);
-  const safeHour = Number.isFinite(hour) ? Math.min(23, Math.max(0, hour)) : 9;
-  const safeMin = Number.isFinite(minute) ? Math.min(59, Math.max(0, minute)) : 30;
+  const [safeHour, safeMin] = parseTime(time);
   if (freq === "daily") return `${safeMin} ${safeHour} * * *`;
   if (freq === "weekly") return `${safeMin} ${safeHour} * * ${weekday}`;
   return `${safeMin} ${safeHour} * * 1-5`;

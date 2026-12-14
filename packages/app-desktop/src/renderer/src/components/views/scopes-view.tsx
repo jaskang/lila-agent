@@ -343,10 +343,18 @@ export function ScopesView() {
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
 
-  const [selectedSourceId, setSelectedSourceId] = useState<SourceId>("local");
+  const target = useWorkspaceStore((s) => s.scopeTarget);
+  const targetSource =
+    target?.spaceId === space.id
+      ? SOURCE_CATALOG.find((src) => src.id === target.connectorId)?.id
+      : undefined;
+  const [selectedSourceId, setSelectedSourceId] = useState<SourceId>(targetSource ?? "local");
+  useEffect(() => {
+    if (target) useWorkspaceStore.setState({ scopeTarget: undefined });
+  }, [target]);
   const [selectedAccountIdBySource, setSelectedAccountIdBySource] = useState<
     Partial<Record<SourceId, string>>
-  >({});
+  >(targetSource && target ? { [targetSource]: target.accountId } : {});
 
   // Local folder binding state
   const [showManualPath, setShowManualPath] = useState(false);
@@ -370,7 +378,7 @@ export function ScopesView() {
     new Set(),
   );
   const [expandedWaAccounts, setExpandedWaAccounts] = useState<Set<string>>(
-    new Set(),
+    () => new Set(targetSource === "whatsapp" && target?.accountId ? [target.accountId] : []),
   );
 
   // Inline scope metadata editor (topic + urgent keywords)
@@ -407,8 +415,14 @@ export function ScopesView() {
     () =>
       isLocalSource
         ? []
-        : connectedAccounts.filter((acc) => acc.connectorId === activeSource.id),
-    [activeSource.id, connectedAccounts, isLocalSource],
+        : connectedAccounts
+            .filter((acc) => acc.connectorId === activeSource.id)
+            .sort(
+              (a, b) =>
+                Number(b.id === selectedAccountIdBySource[activeSource.id]) -
+                Number(a.id === selectedAccountIdBySource[activeSource.id]),
+            ),
+    [activeSource.id, connectedAccounts, isLocalSource, selectedAccountIdBySource],
   );
 
   const activeAccount =

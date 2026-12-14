@@ -1,5 +1,8 @@
+import { NAME_LIMITS } from "@lila/protocol";
+import { useDraft } from "@/hooks/use-draft";
+import { isDesktopOffline } from "@/store/workspace-store";
 import type { AgyAcpMode, BotExecutorKind } from "@lila/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   ArchiveIcon,
   ChevronDownIcon,
@@ -27,6 +30,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   buildCronFromPreset,
+  schedulePreset,
   computePresetNextRun,
   EXECUTOR_DISPLAY_NAMES,
   formatCronHuman,
@@ -69,17 +73,45 @@ export function SpaceSettingsView() {
 
   const [nameDraft, setNameDraft] = useState(space.name);
   const [descDraft, setDescDraft] = useState(space.description);
-  const [newTopic, setNewTopic] = useState("");
-  const [newSchedName, setNewSchedName] = useState("");
-  const [schedFreq, setSchedFreq] = useState<ScheduleFrequency>("weekdays");
-  const [schedTime, setSchedTime] = useState("13:30");
-  const [schedWeekday, setSchedWeekday] = useState("1");
-  const [customCron, setCustomCron] = useState("30 13 * * 1-5");
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const [newTopic, setNewTopic, clearTopic] = useDraft("topic:" + space.id, "");
+  const [addingTopic, setAddingTopic] = useState(false);
+  const invalidTopic = newTopic.trim().length > NAME_LIMITS.topic;
+  const submitTopic = async () => {
+    if (offline || invalidTopic || !newTopic.trim() || addingTopic) return;
+    setAddingTopic(true);
+    try {
+      if (await addTopic(newTopic)) clearTopic();
+    } finally {
+      setAddingTopic(false);
+    }
+  };
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = space.schedules.find((sc) => sc.id === editingId);
+  const [schedule, updateSchedule, clearSchedule] = useDraft(
+    "schedule:" + space.id + ":" + (editingId ?? "new"),
+    {
+      name: editing?.name ?? "",
+      ...schedulePreset(editing?.cron ?? "30 13 * * 1-5"),
+    },
+  );
+  const {
+    name: newSchedName,
+    freq: schedFreq,
+    time: schedTime,
+    weekday: schedWeekday,
+    cron: customCron,
+  } = schedule;
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const invalidName = newSchedName.trim().length > NAME_LIMITS.schedule;
+  const invalidCron = schedFreq === "custom" && customCron.trim().length > NAME_LIMITS.cron;
+  const editForm = useRef<HTMLInputElement>(null);
 
   const [confirmRemoveBot, setConfirmRemoveBot] = useState<SpaceBot | null>(null);
   const [confirmDeleteSched, setConfirmDeleteSched] = useState<SpaceSchedule | null>(null);
   const [confirmArchiveSpace, setConfirmArchiveSpace] = useState(false);
-  const [showAdvancedExecutor, setShowAdvancedExecutor] = useState(true);
+  const [showAdvancedExecutor, setShowAdvancedExecutor] = useState(false);
   const [refreshingExecutors, setRefreshingExecutors] = useState(false);
 
   useEffect(() => {
@@ -193,6 +225,9 @@ export function SpaceSettingsView() {
               <div className="flex flex-col gap-2">
                 {space.bots.map((b) => {
                   const isLead = b.isLead ?? b.id.startsWith("lead");
+                  const unavailable =
+                    !isLead &&
+                    executorStatuses.find((st) => st.kind === b.executorKind && !st.available);
                   return (
                     <div
                       key={b.id}
@@ -223,9 +258,20 @@ export function SpaceSettingsView() {
                               {isLead ? "总管 · 默认" : "专业成员"}
                             </Badge>
                           </div>
-                          <div className="mt-0.5 text-xs text-muted-foreground">
-                            {b.role}
-                          </div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">{b.role}</div>
+                          {unavailable && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-warning-foreground">
+                              {unavailable.reason || "当前执行引擎不可用"}
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={offline}
+                                onClick={() => updateBotExecutor(b.id, "builtin", {})}
+                              >
+                                改用内置引擎
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -527,12 +573,34 @@ export function SpaceSettingsView() {
                           variant="outline"
                           size="xs"
                           className="h-6 gap-1 rounded-md px-2 text-xs"
-                          onClick={() => void runScheduleNow(sc.id)}
+                          disabled={!!runningId || offline}
+                          onClick={async () => {
+                            setRunningId(sc.id);
+                            try {
+                              await runScheduleNow(sc.id);
+                            } finally {
+                              setRunningId(null);
+                            }
+                          }}
                         >
                           <PlayIcon className="size-3" />
-                          <span>立即运行</span>
+                          <span>{runningId === sc.id ? "运行中…" : "立即运行"}</span>
                         </Button>
+                        {coreStatus === "connected" && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={savingSchedule}
+                            onClick={() => {
+                              setEditingId(sc.id);
+                              requestAnimationFrame(() => editForm.current?.focus());
+                            }}
+                          >
+                            编辑
+                          </Button>
+                        )}
                         <Switch
+                          disabled={offline || savingSchedule}
                           checked={sc.enabled}
                           onCheckedChange={() => toggleSchedule(sc.id)}
                           aria-label={`开关 ${sc.name}`}
@@ -554,15 +622,21 @@ export function SpaceSettingsView() {
                 )}
               </div>
 
-              {coreStatus === "connected" && (
-                <div className="flex flex-col gap-2.5 rounded-xl bg-surface p-4">
+              {coreStatus !== "standalone" && (
+                <fieldset
+                  disabled={savingSchedule}
+                  className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-surface p-4"
+                >
                   <div className="text-xs font-semibold text-foreground">
-                    新增定时汇报
+                    {editingId ? "编辑定时汇报" : "新增定时汇报"} · {space.name}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
+                      ref={editForm}
+                      aria-invalid={invalidName}
+                      disabled={savingSchedule}
                       value={newSchedName}
-                      onChange={(e) => setNewSchedName(e.target.value)}
+                      onChange={(e) => updateSchedule({ ...schedule, name: e.target.value })}
                       placeholder="汇报名称（如：午间简报、周五复盘）"
                       className="h-8 min-w-[180px] flex-1 rounded-lg bg-background text-xs"
                     />
@@ -571,7 +645,7 @@ export function SpaceSettingsView() {
                       aria-label="汇报频率"
                       value={schedFreq}
                       onChange={(e) =>
-                        setSchedFreq(e.target.value as ScheduleFrequency)
+                        updateSchedule({ ...schedule, freq: e.target.value as ScheduleFrequency })
                       }
                       className="w-[124px] bg-background text-xs"
                     >
@@ -586,7 +660,7 @@ export function SpaceSettingsView() {
                         size="sm"
                         aria-label="星期"
                         value={schedWeekday}
-                        onChange={(e) => setSchedWeekday(e.target.value)}
+                        onChange={(e) => updateSchedule({ ...schedule, weekday: e.target.value })}
                         className="w-[92px] bg-background text-xs"
                       >
                         <NativeSelectOption value="1">周一</NativeSelectOption>
@@ -602,7 +676,7 @@ export function SpaceSettingsView() {
                     {schedFreq === "custom" ? (
                       <Input
                         value={customCron}
-                        onChange={(e) => setCustomCron(e.target.value)}
+                        onChange={(e) => updateSchedule({ ...schedule, cron: e.target.value })}
                         placeholder="如 30 13 * * 1-5"
                         className="h-8 w-[156px] rounded-lg bg-background font-mono text-xs"
                       />
@@ -610,27 +684,58 @@ export function SpaceSettingsView() {
                       <Input
                         type="time"
                         value={schedTime}
-                        onChange={(e) => setSchedTime(e.target.value)}
+                        onChange={(e) => updateSchedule({ ...schedule, time: e.target.value })}
                         aria-label="推送时间"
-                        className="h-8 w-[112px] rounded-lg bg-background font-mono text-xs tabular-nums"
+                        className="h-8 w-[148px] rounded-lg bg-background font-mono text-xs tabular-nums"
                       />
                     )}
 
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={!newSchedName.trim() || !effectiveCron}
+                      disabled={
+                        savingSchedule ||
+                        offline ||
+                        !newSchedName.trim() ||
+                        !effectiveCron ||
+                        invalidName ||
+                        invalidCron ||
+                        (schedFreq !== "custom" && !schedTime) ||
+                        (!!editingId && !editing)
+                      }
                       className="h-8 rounded-lg px-3 text-xs"
                       onClick={async () => {
+                        setSavingSchedule(true);
                         const ok = await upsertSchedule({
+                          id: editingId ?? undefined,
+                          timezone: getLocalTimezone(),
                           name: newSchedName.trim(),
                           cronExpr: effectiveCron,
                         });
-                        if (ok) setNewSchedName("");
+                        setSavingSchedule(false);
+                        if (ok) {
+                          clearSchedule();
+                          setEditingId(null);
+                        }
                       }}
                     >
-                      + 添加
+                      {savingSchedule ? "保存中…" : editingId ? "保存更改" : "+ 添加"}
                     </Button>
+                    {editingId && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={savingSchedule}
+                        onClick={() => {
+                          clearSchedule();
+                          setEditingId(null);
+                        }}
+                      >
+                        取消编辑
+                      </Button>
+                    )}
+                    {invalidName && <span role="alert">名称最多 {NAME_LIMITS.schedule} 字</span>}
+                    {invalidCron && <span role="alert">表达式最多 {NAME_LIMITS.cron} 字</span>}
                   </div>
                   <div className="text-xs text-muted-foreground tabular-nums">
                     {schedFreq === "custom" ? (
@@ -640,20 +745,28 @@ export function SpaceSettingsView() {
                           ({effectiveCron})
                         </span>
                         <span className="ml-2 text-muted-foreground/75">
-                          · {getLocalTimezone()}
+                          · {editing?.timezone ?? getLocalTimezone()}
                         </span>
                       </>
                     ) : (
                       <>
                         当前计划：{formatCronHuman(effectiveCron)} ·{" "}
-                        {formatNextRunTime(
-                          computePresetNextRun(schedFreq, schedTime, schedWeekday).toISOString(),
-                          getLocalTimezone(),
-                        )}
+                        {editing?.timezone && editing.timezone !== getLocalTimezone()
+                          ? editing.timezone
+                          : !schedTime
+                            ? "请选择时间"
+                            : formatNextRunTime(
+                                computePresetNextRun(
+                                  schedFreq,
+                                  schedTime,
+                                  schedWeekday,
+                                ).toISOString(),
+                                getLocalTimezone(),
+                              )}
                       </>
                     )}
                   </div>
-                </div>
+                </fieldset>
               )}
             </>
           )}
@@ -747,12 +860,13 @@ export function SpaceSettingsView() {
                 <div className="flex gap-2 pt-0.5">
                   <Input
                     value={newTopic}
+                    aria-invalid={invalidTopic}
+                    disabled={addingTopic}
                     onChange={(e) => setNewTopic(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.nativeEvent.isComposing && newTopic.trim()) {
                         e.preventDefault();
-                        addTopic(newTopic);
-                        setNewTopic("");
+                        void submitTopic();
                       }
                     }}
                     placeholder="新增主题名，例如：Q1 性能优化…"
@@ -761,15 +875,17 @@ export function SpaceSettingsView() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={!newTopic.trim()}
+                    disabled={offline || addingTopic || invalidTopic || !newTopic.trim()}
                     className="h-8 rounded-lg px-3 text-xs"
-                    onClick={() => {
-                      addTopic(newTopic);
-                      setNewTopic("");
-                    }}
+                    onClick={() => void submitTopic()}
                   >
                     + 添加主题
                   </Button>
+                  {invalidTopic && (
+                    <span role="alert" className="text-xs text-destructive-foreground">
+                      主题名最多 {NAME_LIMITS.topic} 字
+                    </span>
+                  )}
                 </div>
               </div>
 

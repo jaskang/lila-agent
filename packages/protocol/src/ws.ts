@@ -24,6 +24,7 @@ import type {
 import type { ScopeDescriptor } from "./connector.js";
 
 export const PROTOCOL_VERSION = 3;
+export const NAME_LIMITS = { topic: 60, schedule: 80, cron: 80 } as const;
 export const MEMORY_LIMITS = { title: 120, content: 4000 } as const;
 
 export const MemoryCategorySchema = z.enum([
@@ -120,7 +121,7 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("topic.upsert"),
     spaceId: z.string().min(1),
     id: z.string().min(1).optional(),
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).max(NAME_LIMITS.topic),
     color: z.string().max(32).optional(),
     description: z.string().max(300).nullable().optional(),
   }),
@@ -150,6 +151,7 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   z.object({
     reqId: z.string().min(1),
     type: z.literal("message.send"),
+    clientMessageId: z.string().uuid().optional(),
     spaceId: z.string().min(1),
     topicId: z.string().nullable().optional(),
     content: z.string(),
@@ -223,6 +225,18 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("workspace.scope.remove"),
     spaceId: z.string().min(1),
     scopeId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("event.get"),
+    spaceId: z.string().min(1),
+    eventId: z.string().min(1),
+  }),
+  z.object({
+    reqId: z.string().min(1),
+    type: z.literal("task.list"),
+    spaceId: z.string().min(1),
+    beforeTaskId: z.string().min(1),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -310,8 +324,8 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("schedule.upsert"),
     spaceId: z.string().min(1),
     id: z.string().min(1).optional(),
-    name: z.string().min(1).max(80),
-    cronExpr: z.string().min(1).max(80),
+    name: z.string().min(1).max(NAME_LIMITS.schedule),
+    cronExpr: z.string().min(1).max(NAME_LIMITS.cron),
     timezone: z.string().min(1).max(80).optional(),
     kind: z.enum(["digest", "custom_prompt"]).optional(),
     promptTemplate: z.string().max(2000).optional(),

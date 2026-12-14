@@ -1,3 +1,6 @@
+import { useDraft } from "@/hooks/use-draft";
+import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
+import { isDesktopOffline } from "@/store/workspace-store";
 import { AlertCircleIcon, PlayIcon, RotateCwIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
@@ -82,7 +85,18 @@ export function TaskTraceSheet() {
   const cancelActiveTask = useWorkspaceStore((s) => s.cancelActiveTask);
   const resumeActiveTask = useWorkspaceStore((s) => s.resumeActiveTask);
 
-  const [steerText, setSteerText] = useState("");
+  const [steerText, setSteerText, clearSteer] = useDraft(
+    "task-steer:" + space.id + ":" + activeTaskId,
+    "",
+  );
+  const offline = useWorkspaceStore(isDesktopOffline);
+  const [sending, setSending] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [cancelId, setCancelId] = useState<string | null>(null);
+  const jump = useWorkspaceStore((s) => s.jumpToElement);
+  const pending = space.pendingItems.find(
+    (item) => activeTaskId && item.taskId === activeTaskId && item.status === "pending",
+  );
 
   const task = activeTaskDetail?.task ?? null;
   const fallbackTaskSummary = activeTaskId
@@ -130,15 +144,28 @@ export function TaskTraceSheet() {
       : null;
   const diffLines = liveDiffText ? parseDiffLines(liveDiffText) : [];
 
-  const submitSteer = () => {
-    if (!steerText.trim() || !isRunning) return;
-    addSteerStep(steerText);
-    setSteerText("");
+  const submitSteer = async () => {
+    if (
+      !steerText.trim() ||
+      !isRunning ||
+      !activeTaskId ||
+      sending ||
+      offline ||
+      steerText.trim().length > 4000
+    )
+      return;
+    setSending(activeTaskId);
+    try {
+      if (await addSteerStep(steerText)) clearSteer();
+    } finally {
+      setSending(null);
+    }
   };
 
   return (
     <Sheet open={open} onOpenChange={setSheetOpen}>
       <SheetContent
+        initialFocus={false}
         side="right"
         className="w-full gap-0 bg-popover p-0 sm:max-w-[520px]"
       >
@@ -195,20 +222,11 @@ export function TaskTraceSheet() {
                         size="sm"
                         variant="outline"
                         className="h-7 gap-1 px-2.5 text-xs"
-                        onClick={cancelActiveTask}
+                        disabled={offline}
+                        onClick={() => setCancelId(activeTaskId)}
                       >
                         <SquareIcon className="size-3" />
-                        <span>取消</span>
-                      </Button>
-                    )}
-                    {canResume && (
-                      <Button
-                        size="sm"
-                        className="h-7 gap-1 px-2.5 text-xs"
-                        onClick={resumeActiveTask}
-                      >
-                        <PlayIcon className="size-3" />
-                        <span>恢复继续</span>
+                        <span>取消任务</span>
                       </Button>
                     )}
                   </div>
@@ -352,10 +370,50 @@ export function TaskTraceSheet() {
           )}
         </div>
 
+        <ConfirmDialog
+          open={!!cancelId && cancelId === activeTaskId}
+          onOpenChange={(open) => {
+            if (!open) setCancelId(null);
+          }}
+          title="取消这项任务？"
+          description={`将停止「${task?.title}」，已完成的操作不会撤销。`}
+          confirmLabel="取消任务"
+          cancelLabel="继续执行"
+          onConfirm={cancelActiveTask}
+        />
+        {pending && (
+          <div className="flex items-center justify-between gap-2 p-3 bg-warning/10">
+            <span className="text-xs wrap-anywhere">
+              {pending.shortTitle} · 补充说明不能代替审批
+            </span>
+            <Button
+              size="sm"
+              onClick={() => {
+                setSheetOpen(false);
+                jump("card-" + pending.id, { clearTopic: true });
+              }}
+            >
+              查看并拍板
+            </Button>
+          </div>
+        )}
+        {!isRunning && task && steerText && (
+          <div className="px-4 py-2 text-xs">
+            <label>
+              未提交的补充要求，可复制后继续使用
+              <Input readOnly value={steerText} onFocus={(e) => e.currentTarget.select()} />
+            </label>
+            <Button size="xs" variant="ghost" onClick={clearSteer}>
+              清除草稿
+            </Button>
+          </div>
+        )}
         {isRunning ? (
           <SheetFooter className="flex-row items-center gap-2 bg-surface px-4 py-3 shadow-[inset_0_1px_0_var(--border)]">
             <Input
               value={steerText}
+              disabled={!!sending}
+              aria-label={"给任务补充要求：" + task?.title}
               onChange={(e) => setSteerText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -368,26 +426,41 @@ export function TaskTraceSheet() {
             />
             <Button
               size="sm"
-              disabled={!steerText.trim()}
+              disabled={offline || !!sending || !steerText.trim() || steerText.trim().length > 4000}
               className="h-8 rounded-lg px-3 text-xs"
               onClick={submitSteer}
             >
-              发送
+              {steerText.trim().length > 4000
+                ? "最多 4000 字"
+                : offline
+                  ? "等待重连"
+                  : sending
+                    ? "提交中…"
+                    : "发送"}
             </Button>
           </SheetFooter>
         ) : (
           <SheetFooter className="flex-row items-center justify-between gap-2 bg-surface px-4 py-3 text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)]">
             <span>
               任务状态：{statusMeta?.label ?? "未加载"}
+              {canResume && " · 恢复后可能重新执行部分步骤"}
             </span>
             {canResume && (
               <Button
                 size="sm"
                 className="h-7 gap-1 rounded-lg px-2.5 text-xs"
-                onClick={resumeActiveTask}
+                disabled={offline || resuming}
+                onClick={async () => {
+                  setResuming(true);
+                  try {
+                    await resumeActiveTask();
+                  } finally {
+                    setResuming(false);
+                  }
+                }}
               >
                 <PlayIcon className="size-3" />
-                <span>恢复继续执行</span>
+                <span>{resuming ? "恢复中…" : "恢复任务"}</span>
               </Button>
             )}
           </SheetFooter>
