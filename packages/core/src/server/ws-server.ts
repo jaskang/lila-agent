@@ -46,7 +46,6 @@ import {
 } from "../model/gateway.js";
 import { SpaceOrchestrator } from "../orchestrator/space-orchestrator.js";
 import { PluginHost } from "../plugins/plugin-host.js";
-import { WhatsAppWorkerManager } from "../plugins/whatsapp-manager.js";
 import { ScheduleService } from "../schedules/schedule-service.js";
 import type { SecretStore } from "../secrets/secret-store.js";
 import {
@@ -195,7 +194,6 @@ export class CoreWsServer {
   private readonly spaceMcpServer?: SpaceReadOnlyMcpServer;
   private readonly orchestrator?: SpaceOrchestrator;
   private readonly pluginHost?: PluginHost;
-  private readonly whatsappManager?: WhatsAppWorkerManager;
   private readonly scheduleService?: ScheduleService;
   private readonly contextEngine: ContextEngine;
   private readonly leadChat: LeadChatService;
@@ -238,13 +236,6 @@ export class CoreWsServer {
         secrets: options.secrets,
         emitEvent: (event) => this.broadcast(event),
       });
-      this.whatsappManager = new WhatsAppWorkerManager({
-        dataDir: options.dataDir ?? join(tmpdir(), "lila-data"),
-        plugins: options.plugins,
-        pluginHost: this.pluginHost,
-        secrets: options.secrets,
-        emitEvent: (event) => this.broadcast(event),
-      });
       this.scheduleService = new ScheduleService({
         spaces: options.spaces,
         plugins: options.plugins,
@@ -256,7 +247,7 @@ export class CoreWsServer {
       this.scheduleService.start();
       if (options.enableBackgroundTimers !== false) {
         this.pluginHost.startPollingLoop();
-        this.whatsappManager.startSavedAccounts();
+        this.pluginHost.whatsapp.start();
       }
     }
     if (options.tasks) {
@@ -387,7 +378,7 @@ export class CoreWsServer {
     this.gateway.chatgpt.close();
     this.pluginHost?.stopPollingLoop();
     this.scheduleService?.stop();
-    await this.whatsappManager?.stopAll();
+    await this.pluginHost?.whatsapp.stop();
     await this.spaceMcpServer?.close();
     for (const client of this.wss.clients) client.terminate();
     await new Promise<void>((resolve, reject) => {
@@ -1438,6 +1429,7 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        if (scope.connectorId === "whatsapp") this.pluginHost?.refreshFeed(cmd.spaceId);
         // Trigger initial background sync right after binding a new external scope
         void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
@@ -1470,12 +1462,16 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        if (scope.connectorId === "whatsapp") this.pluginHost?.refreshFeed(cmd.spaceId);
         // Trigger initial background sync right after binding a new external scope
         void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
       }
 
       case "workspace.scope.remove": {
+        const whatsapp = this.spaces
+          .listScopes(cmd.spaceId)
+          .some((s) => s.id === cmd.scopeId && s.connectorId === "whatsapp");
         const removed = this.spaces.removeScope(cmd.spaceId, cmd.scopeId);
         if (!removed) {
           this.send(ws, {
@@ -1498,6 +1494,7 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scopeId: cmd.scopeId,
         });
+        if (whatsapp) this.pluginHost?.refreshFeed(cmd.spaceId);
         return;
       }
 
@@ -1701,7 +1698,6 @@ export class CoreWsServer {
           });
           return;
         }
-        await this.whatsappManager?.disconnect(cmd.accountId, true).catch(() => undefined);
         const accounts = await this.pluginHost.deleteAccount(cmd.accountId);
         this.send(ws, {
           kind: "response",
@@ -1834,6 +1830,7 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        if (scope.connectorId === "whatsapp") this.pluginHost?.refreshFeed(cmd.spaceId);
         // Trigger initial background sync right after binding a new external scope
         void this.pluginHost?.syncSpace(cmd.spaceId).catch(() => undefined);
         return;
@@ -1866,6 +1863,7 @@ export class CoreWsServer {
           spaceId: cmd.spaceId,
           scope,
         });
+        if (scope.connectorId === "whatsapp") this.pluginHost?.refreshFeed(cmd.spaceId);
         return;
       }
 
@@ -2029,51 +2027,9 @@ export class CoreWsServer {
       }
 
       case "whatsapp.connect": {
-        if (!this.whatsappManager) {
-          this.send(ws, {
-            kind: "response",
-            reqId: cmd.reqId,
-            ok: false,
-            error: {
-              code: "UNAVAILABLE",
-              message: "WhatsAppWorkerManager not initialized",
-            },
-          });
-          return;
-        }
-        const result = await this.whatsappManager.connect({
-          accountId: cmd.accountId,
-          resetAuth: cmd.resetAuth,
-        });
-        this.send(ws, {
-          kind: "response",
-          reqId: cmd.reqId,
-          ok: true,
-          data: result,
-        });
-        return;
-      }
-
-      case "whatsapp.disconnect": {
-        if (!this.whatsappManager) {
-          this.send(ws, {
-            kind: "response",
-            reqId: cmd.reqId,
-            ok: false,
-            error: {
-              code: "UNAVAILABLE",
-              message: "WhatsAppWorkerManager not initialized",
-            },
-          });
-          return;
-        }
-        await this.whatsappManager.disconnect(cmd.accountId, cmd.logout);
-        this.send(ws, {
-          kind: "response",
-          reqId: cmd.reqId,
-          ok: true,
-          data: { disconnected: true },
-        });
+        if (!this.pluginHost) throw new Error("PluginHost not initialized");
+        const result = await this.pluginHost.whatsapp.connect();
+        this.send(ws, { kind: "response", reqId: cmd.reqId, ok: true, data: result });
         return;
       }
     }

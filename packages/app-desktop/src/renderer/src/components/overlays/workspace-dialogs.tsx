@@ -5,7 +5,7 @@ import {
   type BotDriverValue,
 } from "@/components/overlays/bot-driver-config";
 import { SpaceSearchDialog } from "@/components/overlays/space-search-dialog";
-import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
+import { WhatsAppConnectDialog } from "@/components/overlays/whatsapp-connect-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -114,13 +114,11 @@ const SPACE_TEMPLATE_OPTIONS: SpaceTemplateOption[] = [
 export function WorkspaceDialogs() {
   const space = useActiveSpace();
   const activeDialog = useWorkspaceStore((s) => s.activeDialog);
-  const coreStatus = useWorkspaceStore((s) => s.coreStatus);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const setView = useWorkspaceStore((s) => s.setView);
   const addBot = useWorkspaceStore((s) => s.addBot);
   const executorStatuses = useWorkspaceStore((s) => s.executorStatuses);
   const createSpace = useWorkspaceStore((s) => s.createSpace);
-  const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
 
   const [customSpaceName, setCustomSpaceName] = useState("");
   const [selectedSpaceTemplate, setSelectedSpaceTemplate] =
@@ -131,12 +129,6 @@ export function WorkspaceDialogs() {
     executorKind: "builtin",
     executorConfig: null,
   });
-
-  const close = () => {
-    setActiveDialog(null);
-    setSelectedPreset(null);
-    setCustomBotName("");
-  };
 
   const existingRoleKeys = new Set(
     space.bots.map((b) => b.roleKey).filter(Boolean),
@@ -455,43 +447,11 @@ export function WorkspaceDialogs() {
         </DialogContent>
       </Dialog>
 
-      {/* WhatsApp QR Reconnect Dialog */}
-      <Dialog
-        open={activeDialog === "qr"}
-        onOpenChange={(open) => setActiveDialog(open ? "qr" : null)}
-      >
-        <DialogContent className="sm:max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle className="text-base">连接个人 WhatsApp</DialogTitle>
-            <DialogDescription className="text-xs">
-              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。
-            </DialogDescription>
-          </DialogHeader>
-
-          <WhatsAppQrPanel
-            active={activeDialog === "qr"}
-            onGoToScopes={() => {
-              close();
-              setView("scopes");
-            }}
-          />
-
-          <DialogFooter className="gap-2">
-            {coreStatus === "connected" && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void connectWhatsApp(true)}
-              >
-                重新扫码
-              </Button>
-            )}
-            <Button size="sm" onClick={close}>
-              完成
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <WhatsAppConnectDialog
+        open={activeDialog === "whatsapp"}
+        onOpenChange={(open) => setActiveDialog(open ? "whatsapp" : null)}
+        onConnected={() => setView("scopes")}
+      />
     </>
   );
 }

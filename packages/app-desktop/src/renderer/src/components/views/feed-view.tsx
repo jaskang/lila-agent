@@ -376,7 +376,7 @@ export function FeedView() {
           }}
           onAskLila={(prompt) =>
             fillComposer(prompt, {
-              returnContext: { label: "WhatsApp", actionHint: "已填入草稿" },
+              returnContext: { label: "WhatsApp", actionHint: "起草回复" },
             })
           }
           onAssignBot={(botName, prompt) =>

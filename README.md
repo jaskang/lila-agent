@@ -31,6 +31,18 @@ LILA_CORE_PORT=47892 LILA_DATA_DIR=.lila-dev/second pnpm dev
 
 渲染层支持热更新；`pnpm dev` 同时会监听 `protocol`、`plugins` 与 `core` 的源码变更，自动按依赖顺序增量编译并重启开发 Core。
 
+## 在 macOS 上连接 WhatsApp
+
+1. 登录 Mac 版官方 WhatsApp，等聊天同步完成。安装 [wa-mcp](https://github.com/jaskang/wa-mcp) 并运行 `wa-mcp doctor`，确认可以读取本机数据库。
+2. 重新启动 Lila Core，在「应用设置 → 连接账号」找到 WhatsApp，点击「连接」。Core 会启动一个 `wa-mcp serve --stdio` 子进程，无需开放端口、配置通用 MCP 或再登录一次。
+3. 在空间「连接」中选择关注的聊天，或开启全部会话。可在对话中要求「把 WhatsApp 未读消息翻译成繁体中文，保留发件人、群组和时间，并拟中英对照回复」。请复制草稿到官方客户端发送。
+
+Core 优先使用环境变量 `LILA_WA_MCP_PATH` 指定的可执行文件，其次使用桌面应用提供的 `Resources/bin/wa-mcp`（如有），默认使用 `~/.cargo/bin/wa-mcp`。可通过 `WA_MCP_CONFIG` 和 `WA_MCP_DATA_DIR` 指定配置和本机数据目录。修改配置后重启 Core。如果终端能读但桌面应用报权限错误，请检查 macOS 给启动进程的访问权限。
+
+连接后，Core 将 wa-mcp 可见的非系统消息同步到 Lila 的本地 SQLite，每 10 秒左右检查新增消息。**任何启用了 WhatsApp 的空间都可主动查询全部可见聊天**。空间关注范围仅决定动态、主题、提醒和简报。要限制整个 Lila 可见的聊天，请在首次连接前设置 wa-mcp 的 `whatsapp.allowed_chats`。查询和简报可能将内容发送给所选模型，图片仅按需读取。官方客户端未同步的消息和未缓存的原图可能不可用。动态是增量记录，编辑、撤回和已读状态请以官方客户端为准。
+
+从旧版升级时请重新连接并选择关注范围。旧账号、历史事件和登录凭据不会导入或自动擦除。请在手机 WhatsApp「已关联设备」中注销旧版 Lila 的设备，保留官方 Mac 客户端。移除新连接会停止同步并移除新连接的消息缓存和订阅，已生成的简报与对话会保留。
+
 ## 使用 ChatGPT 套餐
 
 在桌面端欢迎页，或「应用设置 → 模型设置 → 新增服务商」选择「使用 ChatGPT 登录」。在系统浏览器中授权 Lila 使用套餐，返回应用后选择当前账号可用的模型，点击「设为对话模型」。登录不会自动改动其他用途。测试连接会发起一次模型请求，消耗套餐额度或已授权的点数。点击输入框旁的额度按钮，在「管理用量」中打开 [ChatGPT 用量设置](https://chatgpt.com/settings/usage)。

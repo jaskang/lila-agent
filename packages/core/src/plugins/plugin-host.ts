@@ -1,3 +1,5 @@
+import { WHATSAPP_ACCOUNT } from "@lila/plugins";
+import { WhatsAppManager } from "./whatsapp-manager.js";
 import type { ConnectorRegistry } from "@lila/plugins";
 import type {
   ActionPreviewCard,
@@ -64,6 +66,7 @@ export class PluginHost {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private readonly activeAuthControllers = new Map<string, AbortController>();
 
+  readonly whatsapp: WhatsAppManager;
   constructor(options: PluginHostOptions) {
     this.connectors = options.connectors;
     this.plugins = options.plugins;
@@ -71,6 +74,14 @@ export class PluginHost {
     this.tasks = options.tasks;
     this.secrets = options.secrets;
     this.emitEvent = options.emitEvent;
+    this.whatsapp = new WhatsAppManager({
+      client: this.connectors.whatsapp,
+      plugins: this.plugins,
+      emitEvent: this.emitEvent,
+      urgent: matchesUrgentRules,
+      refresh: () => this.refreshWhatsAppFeeds(),
+      publish: (events) => this.publishWhatsApp(events),
+    });
     this.pollIntervalMs = options.pollIntervalMs ?? 5 * 60 * 1000;
   }
 
@@ -118,6 +129,9 @@ export class PluginHost {
     displayName?: string;
     params: Record<string, unknown>;
   }): Promise<{ account: ConnectorAccountView; accounts: ConnectorAccountView[] }> {
+    if (input.accountId?.trim() === WHATSAPP_ACCOUNT || input.connectorId === "whatsapp") {
+      throw new Error("请使用本机 WhatsApp 连接入口");
+    }
     const connector = this.connectors.get(input.connectorId);
     if (!connector) {
       throw new Error(`未知连接器：${input.connectorId}`);
@@ -186,11 +200,14 @@ export class PluginHost {
   }
 
   async deleteAccount(accountId: string): Promise<ConnectorAccountView[]> {
+    const affected = accountId === WHATSAPP_ACCOUNT ? this.whatsAppSpaces() : [];
+    if (accountId === WHATSAPP_ACCOUNT) await this.whatsapp.stop();
     const deleted = this.plugins.deleteAccount(accountId);
     if (!deleted) {
       throw new Error(`账号不存在：${accountId}`);
     }
-    await this.secrets.delete(deleted.secretRef);
+    if (accountId !== WHATSAPP_ACCOUNT) await this.secrets.delete(deleted.secretRef);
+    for (const spaceId of affected) this.refreshFeed(spaceId);
     const accounts = this.plugins.listAccountViews();
     this.emitEvent({
       kind: "event",
@@ -213,7 +230,8 @@ export class PluginHost {
     if (!connector) {
       throw new Error(`连接器未注册：${account.connectorId}`);
     }
-    const secret = await this.loadAccountSecret(account.secretRef);
+    const secret =
+      account.id === WHATSAPP_ACCOUNT ? {} : await this.loadAccountSecret(account.secretRef);
     const beforeSnapshot = JSON.stringify(secret);
     const scopes = await connector.listScopes(secret);
     await this.persistSecretIfMutated(account.secretRef, beforeSnapshot, secret);
@@ -226,11 +244,11 @@ export class PluginHost {
 
   async syncAllSpaces(): Promise<void> {
     for (const space of this.spaces.list()) {
-      await this.syncSpace(space.id).catch(() => undefined);
+      await this.syncSpace(space.id, false).catch(() => undefined);
     }
   }
 
-  async syncSpace(spaceId: string): Promise<SpaceSyncNowResult> {
+  async syncSpace(spaceId: string, includeWhatsApp = true): Promise<SpaceSyncNowResult> {
     const boundScopes = this.plugins
       .listBoundScopesForSpace(spaceId)
       .filter((s) => s.enabled && s.connectorId !== "local-workspace");
@@ -256,6 +274,19 @@ export class PluginHost {
         continue;
       }
       const connector = this.connectors.get(account.connectorId);
+      if (account.id === WHATSAPP_ACCOUNT) {
+        // The global timer polls once for all spaces. Manual refresh can also request a poll.
+        if (!includeWhatsApp) continue;
+        try {
+          const events = (await this.whatsapp.sync()).filter((e) => e.spaceId === spaceId);
+          checkedAccounts++;
+          ingestedCount += events.length;
+          urgentCount += events.filter((e) => e.isUrgent).length;
+        } catch (err) {
+          errors.push("WhatsApp: " + String(err));
+        }
+        continue;
+      }
       if (!connector?.ingest?.poll) continue;
 
       try {
@@ -358,171 +389,47 @@ export class PluginHost {
     return { checkedAccounts, ingestedCount, urgentCount, errors };
   }
 
-  /**
-   * Routes a real-time stream event (e.g. from the isolated WhatsApp worker)
-   * strictly into spaces that explicitly bound its `scopeExternalId`.
-   * Unbound personal chats are dropped silently to preserve privacy boundaries.
-   */
-  ingestStreamEvent(
-    accountId: string,
-    event: NormalizedExternalEvent,
-  ): { ingestedCount: number; urgentCount: number } {
-    const account = this.plugins.getAccount(accountId);
-    if (!account) return { ingestedCount: 0, urgentCount: 0 };
-
-    const connector = this.connectors.get(account.connectorId);
-    const enabledAccountScopes = this.plugins
-      .listBoundScopesForAccount(accountId)
-      .filter((s) => s.enabled);
-
-    // Prefer exact scope match per space; fall back to wildcard "*" scope without duplicating within the same space
-    const matchingBySpace = new Map<string, EnrichedBoundScope>();
-    for (const s of enabledAccountScopes) {
-      if (s.externalId === event.scopeExternalId) {
-        matchingBySpace.set(s.spaceId, s);
-      }
-    }
-    for (const s of enabledAccountScopes) {
-      if (s.externalId === "*" && !matchingBySpace.has(s.spaceId)) {
-        matchingBySpace.set(s.spaceId, s);
-      }
-    }
-    const matchingScopes = Array.from(matchingBySpace.values());
-
-    let ingestedCount = 0;
-    let urgentCount = 0;
-
-    for (const scope of matchingScopes) {
-      const isUrgent = matchesUrgentRules(event, scope.urgentRules);
-      const inserted = this.plugins.ingestEvents({
-        accountId: account.id,
-        spaceId: scope.spaceId,
-        scopeId: scope.id,
-        topicId: scope.topicId,
-        connectorId: account.connectorId,
-        events: [{ ...event, isUrgent }],
-      });
-
-      if (inserted.length === 0) continue;
-      ingestedCount += inserted.length;
-
-      this.emitEvent({
-        kind: "event",
-        type: "event.ingested",
-        spaceId: scope.spaceId,
-        events: inserted,
-      });
-
-      if (isUrgent) {
-        urgentCount += 1;
-        const urgentEv = inserted[0]!;
-        const leadBot = this.spaces.ensureLeadBot(scope.spaceId);
-        const alertMsg = this.spaces.appendMessage({
-          spaceId: scope.spaceId,
-          topicId: urgentEv.topicId,
-          senderType: "lead",
-          senderBotId: leadBot.id,
-          kind: "chat",
-          content: `[高优穿透提醒 · ${connector?.displayName ?? account.connectorId}] ${urgentEv.author}：${urgentEv.body.slice(0, 260)}`,
-          meta: {
-            urgentEventId: urgentEv.id,
-            connectorId: urgentEv.connectorId,
-            tag: "高优穿透",
-          },
-        });
-        this.emitEvent({
-          kind: "event",
-          type: "message.created",
-          spaceId: scope.spaceId,
-          message: alertMsg,
-        });
-      }
-    }
-
-    return { ingestedCount, urgentCount };
+  private whatsAppSpaces() {
+    return new Set(this.plugins.listBoundScopesForAccount(WHATSAPP_ACCOUNT).map((s) => s.spaceId));
   }
 
-  /**
-   * Silently ingests historical/backfill events (e.g. WhatsApp history sync or
-   * on-demand pagination) strictly for explicitly bound scopes without firing
-   * urgent alert messages.
-   */
-  ingestHistoryEvents(
-    accountId: string,
-    events: NormalizedExternalEvent[],
-  ): { ingestedCount: number } {
-    if (events.length === 0) return { ingestedCount: 0 };
-    const account = this.plugins.getAccount(accountId);
-    if (!account) return { ingestedCount: 0 };
+  private refreshWhatsAppFeeds() {
+    for (const spaceId of this.whatsAppSpaces()) this.refreshFeed(spaceId);
+  }
 
-    const boundScopes = this.plugins
-      .listBoundScopesForAccount(accountId)
-      .filter((s) => s.enabled);
-    if (boundScopes.length === 0) return { ingestedCount: 0 };
+  // A scope change also changes which previously stored messages belong in the feed.
+  refreshFeed(spaceId: string) {
+    this.emitEvent({
+      kind: "event",
+      type: "space.feed.updated",
+      spaceId,
+      scopes: this.spaces.listScopes(spaceId),
+      events: this.plugins.listEvents(spaceId, { limit: 120 }),
+    });
+  }
 
-    const scopesByExternalId = new Map<string, EnrichedBoundScope[]>();
-    for (const scope of boundScopes) {
-      const list = scopesByExternalId.get(scope.externalId) ?? [];
-      list.push(scope);
-      scopesByExternalId.set(scope.externalId, list);
+  private publishWhatsApp(events: ExternalEventRecord[]) {
+    const bySpace = new Map<string, ExternalEventRecord[]>();
+    for (const event of events) {
+      const batch = bySpace.get(event.spaceId) ?? [];
+      batch.push(event);
+      bySpace.set(event.spaceId, batch);
     }
-
-    const grouped = new Map<
-      string,
-      {
-        scope: EnrichedBoundScope;
-        events: Array<NormalizedExternalEvent & { isUrgent: boolean }>;
-      }
-    >();
-
-    const wildcardScopes = boundScopes.filter((s) => s.externalId === "*");
-    for (const ev of events) {
-      const exactMatches = scopesByExternalId.get(ev.scopeExternalId) ?? [];
-      const matchedSpaceIds = new Set<string>();
-      for (const scope of exactMatches) {
-        matchedSpaceIds.add(scope.spaceId);
-        const bucket = grouped.get(scope.id) ?? { scope, events: [] };
-        bucket.events.push({ ...ev, isUrgent: false });
-        grouped.set(scope.id, bucket);
-      }
-      for (const scope of wildcardScopes) {
-        if (matchedSpaceIds.has(scope.spaceId)) continue;
-        matchedSpaceIds.add(scope.spaceId);
-        const bucket = grouped.get(scope.id) ?? { scope, events: [] };
-        bucket.events.push({ ...ev, isUrgent: false });
-        grouped.set(scope.id, bucket);
+    for (const [spaceId, batch] of bySpace) {
+      this.emitEvent({ kind: "event", type: "event.ingested", spaceId, events: batch });
+      for (const event of batch.filter((e) => e.isUrgent)) {
+        const message = this.spaces.appendMessage({
+          spaceId,
+          topicId: event.topicId,
+          senderType: "lead",
+          senderBotId: this.spaces.ensureLeadBot(spaceId).id,
+          kind: "chat",
+          content: "[高优穿透提醒 · WhatsApp] " + event.author + "：" + event.body.slice(0, 260),
+          meta: { urgentEventId: event.id, connectorId: "whatsapp", tag: "高优穿透" },
+        });
+        this.emitEvent({ kind: "event", type: "message.created", spaceId, message });
       }
     }
-
-    let ingestedCount = 0;
-    const insertedBySpace = new Map<string, ExternalEventRecord[]>();
-
-    for (const { scope, events: scopedEvents } of grouped.values()) {
-      const inserted = this.plugins.ingestEvents({
-        accountId: account.id,
-        spaceId: scope.spaceId,
-        scopeId: scope.id,
-        topicId: scope.topicId,
-        connectorId: account.connectorId,
-        events: scopedEvents,
-      });
-      if (inserted.length === 0) continue;
-      ingestedCount += inserted.length;
-      const list = insertedBySpace.get(scope.spaceId) ?? [];
-      list.push(...inserted);
-      insertedBySpace.set(scope.spaceId, list);
-    }
-
-    for (const [spaceId, spaceEvents] of insertedBySpace.entries()) {
-      this.emitEvent({
-        kind: "event",
-        type: "event.ingested",
-        spaceId,
-        events: spaceEvents,
-      });
-    }
-
-    return { ingestedCount };
   }
 
   /**
@@ -572,7 +479,8 @@ export class PluginHost {
     if (!account) {
       throw new Error(`关联外部账号不存在：${accountId}`);
     }
-    const secret = await this.loadAccountSecret(account.secretRef);
+    const secret =
+      account.id === WHATSAPP_ACCOUNT ? {} : await this.loadAccountSecret(account.secretRef);
     const beforeSnapshot = JSON.stringify(secret);
     const ctx = {
       accountId: account.id,

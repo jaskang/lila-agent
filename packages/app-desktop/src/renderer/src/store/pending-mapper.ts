@@ -65,8 +65,6 @@ export function resolveConfirmLabel(
     case "send_email":
     case "reply_email":
       return "发送邮件";
-    case "send_message":
-      return "确认发送";
     case "call_tool":
       return "确认调用";
     default:

@@ -171,6 +171,42 @@ CREATE TABLE IF NOT EXISTS external_events (
 
 CREATE INDEX IF NOT EXISTS idx_events_space_occurred ON external_events(space_id, occurred_at);
 
+-- WhatsApp is account-wide. Only delivery state (digest and urgency) belongs to a space.
+CREATE TABLE IF NOT EXISTS whatsapp_sync (
+  account_id TEXT PRIMARY KEY REFERENCES connector_accounts(id) ON DELETE CASCADE,
+  last_pk INTEGER NOT NULL, anchor TEXT, initialized INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES connector_accounts(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL, jid TEXT NOT NULL, author TEXT NOT NULL,
+  title TEXT, body TEXT NOT NULL, occurred_at TEXT NOT NULL, ingested_at TEXT NOT NULL,
+  UNIQUE(account_id, external_id)
+);
+CREATE INDEX IF NOT EXISTS whatsapp_chat ON whatsapp_messages(account_id, jid, occurred_at);
+CREATE TABLE IF NOT EXISTS whatsapp_delivery (
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES whatsapp_messages(id) ON DELETE CASCADE,
+  is_urgent INTEGER NOT NULL DEFAULT 0, digested_at TEXT,
+  PRIMARY KEY (space_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS whatsapp_delivery_message ON whatsapp_delivery(message_id);
+CREATE VIEW IF NOT EXISTS space_events AS
+  SELECT e.*, e.id AS source_id FROM external_events e WHERE connector_id <> 'whatsapp'
+  UNION ALL
+  SELECT m.id || ':' || s.space_id, m.account_id, s.space_id, s.id, s.topic_id, 'whatsapp',
+         m.external_id, 'message', m.author, m.title, m.body, NULL, m.occurred_at, m.ingested_at,
+         COALESCE(d.is_urgent, 0), d.digested_at, m.id
+    FROM whatsapp_messages m
+    JOIN space_scopes s ON s.account_id=m.account_id AND s.scope_external_id IN (m.jid, '*')
+    LEFT JOIN whatsapp_delivery d ON d.message_id=m.id AND d.space_id=s.space_id
+   WHERE COALESCE(json_extract(s.permissions_json,'$.enabled'),1)
+     AND (s.scope_external_id <> '*' OR NOT EXISTS (
+       SELECT 1 FROM space_scopes exact WHERE exact.space_id=s.space_id
+         AND exact.account_id=m.account_id AND exact.scope_external_id=m.jid
+         AND COALESCE(json_extract(exact.permissions_json,'$.enabled'),1)
+     ));
+
 CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY,
   space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -263,6 +299,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS external_events_fts USING fts5(
   author,
   tokenize = 'unicode61'
 );
+CREATE TRIGGER IF NOT EXISTS whatsapp_cleanup AFTER DELETE ON whatsapp_messages
+BEGIN DELETE FROM external_events_fts WHERE event_id = OLD.id; END;
 `;
 
 export function openCoreDatabase(dbPath: string): DatabaseSync {

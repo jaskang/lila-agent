@@ -131,7 +131,7 @@ allowedExtendedColorTokens:
 | **用户气泡 `Bubble[tinted]`** | 直接使用官方 `components/ui/bubble.tsx` 的 `variant="tinted"`（由 `--primary` 相对色自动派生，无需额外变量）。 |
 | **早报块 `DigestSection`** | 主题分组槽用 `bg-surface rounded-xl`；来源胶囊用 `bg-muted text-muted-foreground`；行内代码用 `bg-background text-foreground ring-1 ring-border`；紧急图标用 `text-warning-foreground`；归档计数用 `text-muted-foreground/75`。 |
 | **活动轨迹 `TraceLine` / 记忆条** | 无框 `bg-surface hover:bg-accent rounded-lg`；链接文字用 `text-info-foreground`。 |
-| **签字确认卡 `ActionCard`** | 外槽 `bg-surface rounded-2xl p-1.5`；渠道图标用 `bg-success/10 text-success-foreground`（WhatsApp）或 `bg-background text-foreground ring-1 ring-border`（GitHub）；内嵌草稿卡用 `bg-background rounded-lg ring-1 ring-border shadow-2xs focus-within:ring-2 focus-within:ring-ring/50`；Diff 跳转栏用 `bg-surface hover:bg-muted border-t border-border`。 |
+| **签字确认卡 `ActionCard`** | 外槽 `bg-surface rounded-2xl p-1.5`；渠道图标用 `bg-background text-foreground ring-1 ring-border`；内嵌草稿卡用 `bg-background rounded-lg ring-1 ring-border shadow-2xs focus-within:ring-2 focus-within:ring-ring/50`；Diff 跳转栏用 `bg-surface hover:bg-muted border-t border-border`。 |
 | **底部输入框 `PromptComposer`** | `bg-card rounded-2xl lila-composer-ring`；占位符 `placeholder:text-muted-foreground/75`；快捷按钮 `hover:bg-muted/55 hover:text-foreground`；发送按钮标准 `Button default`。 |
 | **右侧栏 `RightPane`** | 空间团队、待我拍板、最近产出三段统一采用无框透明列表行（仅悬停 `hover:bg-muted/55`），成员头像统一 `bg-muted text-foreground`；待拍板与阻塞项仅靠标题旁 `bg-warning/12 text-warning-foreground` 计数徽标与带慢速波纹动效的 `warning` 小圆点轻柔提示。 |
 | **二级视图（设置 / 数据源 / 动态 / 记忆）** | 列表分组卡 `bg-surface rounded-xl`；槽内图标框/小徽标 `bg-background ring-1 ring-border`；槽内输入框 `bg-background`；状态徽标统一用 `bg-{tone}/10 text-{tone}-foreground`。 |

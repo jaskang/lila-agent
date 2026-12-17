@@ -11,8 +11,8 @@
 | 层级                 | 选型                                                                          | 选型理由                                                                                                                                                                                       |
 | :------------------- | :---------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **桌面壳**           | **Electron** + electron-vite                                                  | Windows 企业办公本兼容与中文 IME 体验无短板；内置 Node 运行时，全栈 TypeScript 共享协议与类型，打包分发成熟                                                                                    |
-| **前端界面**         | React 19 + Tailwind CSS v4 + **shadcn/ui（Base UI）** + Zustand               | 复用成熟基础组件与 AI 组件，富文本/Markdown/Diff/扫码向导/表单卡片迭代效率最高                                                                                                                 |
-| **本地后台常驻引擎** | **独立常驻 Node Core 进程**（`ELECTRON_RUN_AS_NODE=1`）                       | 关闭窗口后保持个人 WhatsApp 长连接、定时巡检与后台任务不断线；UI 与 Core 通过 WebSocket 解耦，未来可无缝扩展移动端或企业内网部署                                                               |
+| **前端界面**         | React 19 + Tailwind CSS v4 + **shadcn/ui（Base UI）** + Zustand               | 复用成熟基础组件与 AI 组件，富文本/Markdown/Diff/连接向导/表单卡片迭代效率最高                                                                                                                 |
+| **本地后台常驻引擎** | **独立常驻 Node Core 进程**（`ELECTRON_RUN_AS_NODE=1`）                       | 关闭窗口后持续同步本机 WhatsApp、定时巡检与后台任务不断线；UI 与 Core 通过 WebSocket 解耦，未来可无缝扩展移动端或企业内网部署                                                               |
 | **模型抽象层**       | **Vercel AI SDK（`ai`）**                                                     | TS 生态最成熟的多厂商统一抽象：原生一套代码覆盖 DeepSeek、国内 OpenAI 兼容网关（火山引擎/阿里云百炼/硅基流动/私有部署）及海外 Claude / GPT / Gemini，内置流式、Tool Calling 与强类型结构化输出 |
 | **本地持久化**       | **SQLite（`better-sqlite3`）+ Drizzle ORM + FTS5**                            | 单文件零运维、强事务保证 Task 状态机与外部事件去重不乱、原生毫秒级全文检索（支撑永续对话回溯）                                                                                                 |
 | **凭据安全**         | Electron `safeStorage` / OS 钥匙串（macOS Keychain / Windows DPAPI）          | API Key、OAuth Token、IMAP 密码全部加密存储，不落明文到 SQLite 或配置文件                                                                                                                      |
@@ -24,7 +24,7 @@
 
 ## 2. 总体进程拓扑与故障隔离
 
-整个系统采用**四类进程边界**，确保 UI 不卡顿、长连接崩溃不拖垮内核、工程师执行命令不越界：
+整个系统采用**四类进程边界**，确保 UI 不卡顿、子进程退出不拖垮内核、工程师执行命令不越界：
 
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
@@ -43,11 +43,11 @@
 │  ├─ ModelGateway      ：多厂商适配、Model Profile 路由、容错与用量  │
 │  └─ Storage (SQLite)  ：消息/摘要/记忆/Task/Pending/Event/Schedule  │
 └──────────────┬────────────────────────────────────┬────────────────┘
-               │ IPC（独立子进程防崩隔离）            │ 受控子进程（OS 沙箱）
+               │ MCP（stdio 本机只读）            │ 受控子进程（OS 沙箱）
 ┌──────────────▼──────────────────┐  ┌──────────────▼────────────────┐
-│  Long-lived Plugin Workers      │  │  Engineer Execution Sandbox   │
-│  如：个人 WhatsApp（Baileys）    │  │  bash / git / test / build    │
-│  独立心跳保活、断线退避重连      │  │  限制写入绑定目录、屏蔽敏感文件│
+│  wa-mcp serve --stdio           │  │  Engineer Execution Sandbox   │
+│  WhatsApp Desktop 本地快照       │  │  bash / git / test / build    │
+│  全局增量同步、按需查询          │  │  限制写入绑定目录、屏蔽敏感文件│
 └─────────────────────────────────┘  └───────────────────────────────┘
 ```
 
@@ -72,7 +72,7 @@ UI 完全不直接碰数据库、模型 SDK 或外部插件，只消费 Core 的
    - `search_space_history`：通过 SQLite FTS5 检索已被压缩归档的历史原话与旧任务档案
    - `read_plugin_detail`：必要时对单个对象发起实时只读查询（如拉取某个 PR 的最新 Diff 或单条 Asana 详情）
 2. **快捷动作提议工具**：
-   - `propose_action`：针对简单明确的外部写操作（如“帮我回张三一条 WhatsApp 说 4 点前上线”），直接生成 `PendingItem` 确认卡片供用户一键审批，无需劳师动众起子任务。
+   - `propose_action`：针对简单明确的外部写操作（如“帮我回邮件告诉张三 4 点前上线”），直接生成 `PendingItem` 确认卡片供用户一键审批，无需劳师动众起子任务。
 3. **异步派单与管理工具**：
    - `dispatch_task`：向指定专业 Bot（如 `engineer`、`ops`、`researcher`）下发结构化任务简报（含目标、Topic、背景摘要、允许使用的插件 Scope 列表）。
    - `steer_task` / `cancel_task`：当用户在空间里补充要求或叫停某个进行中任务时，向运行中的 Worker 注入纠偏指令或中止。
@@ -95,7 +95,7 @@ Task 生命周期：
 ```
 
 **持久化保障**：
-与旧架构“待处理项仅存内存”不同，v2 中所有的 `Task` 状态、执行步骤（`task_steps`）以及 `PendingItem`（阻塞提问、写操作草稿）**全部持久化在 SQLite**。即使重启应用或 Core 升级，用户的待拍板卡片和历史任务记录都不会丢失；用户确认某个外部写操作卡片时，Core 直接从 SQLite 读出已审阅参数执行，具备幂等保护（防止重复发邮件或 WhatsApp）。
+与旧架构“待处理项仅存内存”不同，v2 中所有的 `Task` 状态、执行步骤（`task_steps`）以及 `PendingItem`（阻塞提问、写操作草稿）**全部持久化在 SQLite**。即使重启应用或 Core 升级，用户的待拍板卡片和历史任务记录都不会丢失；用户确认某个外部写操作卡片时，Core 直接从 SQLite 读出已审阅参数执行，具备幂等保护（防止重复发邮件）。
 
 ---
 

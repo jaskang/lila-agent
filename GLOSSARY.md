@@ -30,7 +30,7 @@ _Avoid_: Group、Session、Thread、Conversation。
 外部系统或本地工作区的标准化接入单元（WhatsApp、Email、Asana、GitHub、本地工作区、MCP 桥接），统一包含认证、Scope 发现、主动采集与分级动作四类能力。
 
 **Scope（关注范围）**:
-某连接器下的具体资源子集（如仓库、Asana Project、WhatsApp 聊天、邮箱文件夹、本地目录）。账号全局授权一次，Scope 按空间勾选绑定。
+某连接器下的具体资源子集（如仓库、Asana Project、WhatsApp 聊天、邮箱文件夹、本地目录）。账号全局授权一次，Scope 按空间勾选绑定。WhatsApp 的 Scope 用于动态、主题、提醒和简报，启用该连接的空间可跨聊天只读查询。
 
 **External Event（外部事件）**:
 连接器经长连接推送或定时轮询采集入库的标准化增量记录（按账号与源 ID 严格去重）。默认静默入库并由总管定时汇总，仅高优规则实时提醒。

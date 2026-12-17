@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-export type AuthMode = "qr_code" | "oauth" | "credentials" | "local_path";
+export type AuthMode = "oauth" | "credentials" | "local_path";
 export type ActionRiskLevel = "read" | "write" | "external_send";
 export type IngestMode = "poll" | "stream" | "none";
 
@@ -50,7 +50,7 @@ export interface ActionPreviewCard {
 export type DecryptedSecret = Record<string, string>;
 
 export interface AuthProgressEvent {
-  type: "qr" | "device_code" | "oauth_url" | "status";
+  type: "device_code" | "oauth_url" | "status";
   payload: Record<string, unknown>;
 }
 
@@ -92,7 +92,6 @@ export interface ConnectorDefinition {
   description: string;
   authMode: AuthMode;
   ingestMode: IngestMode;
-  isolatedWorker?: boolean;
   auth: {
     startAuth(
       params: Record<string, unknown>,
@@ -109,15 +108,6 @@ export interface ConnectorDefinition {
       secret: DecryptedSecret;
       scopes: BoundScope[];
     }): Promise<{ events: NormalizedExternalEvent[]; nextCursors: Record<string, string> }>;
-    startStream?(params: {
-      secret: DecryptedSecret;
-      scopes: BoundScope[];
-      onEvent: (event: NormalizedExternalEvent) => void;
-      onStatusChange: (
-        status: "connected" | "reconnecting" | "reauth_required",
-        detail?: string,
-      ) => void;
-    }): Promise<{ stop(): Promise<void> }>;
   };
   actions: ConnectorAction[];
   promptHint?: string;

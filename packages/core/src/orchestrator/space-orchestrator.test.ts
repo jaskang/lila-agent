@@ -287,9 +287,9 @@ describe("M2 SpaceOrchestrator, command guard, and multi-backend CodingExecutor"
         const writeRes = await callMcp(3, "tools/call", {
           name: "read_plugin_detail",
           arguments: {
-            connectorId: "whatsapp",
-            actionName: "send_message",
-            input: { jid: "123", text: "hi" },
+            connectorId: "email",
+            actionName: "send_email",
+            input: { to: "test@example.com", subject: "test", body: "hi" },
           },
         });
         mcpWriteRejected = Boolean(writeRes.result?.isError);

@@ -20,17 +20,9 @@ import {
 } from "@/components/overlays/connector-auth-dialog";
 import { ModelSettingsPanel } from "./model-settings-panel";
 import { ModelUsagePanel } from "./model-usage-panel";
-import { WhatsAppQrPanel } from "@/components/overlays/whatsapp-qr-panel";
+import { WhatsAppConnectDialog } from "@/components/overlays/whatsapp-connect-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -54,7 +46,7 @@ const ACCOUNT_SERVICES: AccountServiceSpec[] = [
   {
     id: "whatsapp",
     name: "WhatsApp",
-    desc: "同步指定群聊与联系人消息",
+    desc: "本机只读，同步 WhatsApp Desktop 可见消息",
     icon: "whatsapp",
     multiAccount: false,
   },
@@ -104,16 +96,14 @@ export function AppSettingsView() {
   const setTab = useWorkspaceStore((s) => s.setAppSettingsTab);
   const setView = useWorkspaceStore((s) => s.setView);
   const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
-  const deleteConnectorAccount = useWorkspaceStore(
-    (s) => s.deleteConnectorAccount,
-  );
-  const connectWhatsApp = useWorkspaceStore((s) => s.connectWhatsApp);
+  const deleteConnectorAccount = useWorkspaceStore((s) => s.deleteConnectorAccount);
   const requestCoreReconnect = useWorkspaceStore((s) => s.requestCoreReconnect);
 
   // Single-layer modal states (no nested dialog-in-dialog)
-  const [authDialogConnector, setAuthDialogConnector] =
-    useState<AuthDialogConnectorId | null>(null);
-  const [qrDialogOpen, setQrDialogOpen] = useState(false);
+  const [authDialogConnector, setAuthDialogConnector] = useState<AuthDialogConnectorId | null>(
+    null,
+  );
+  const [waDialogOpen, setWaDialogOpen] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
 
   const [confirmDeleteAccount, setConfirmDeleteAccount] =
@@ -187,7 +177,7 @@ export function AppSettingsView() {
 
   const openServiceAuth = (svcId: AccountServiceSpec["id"]) => {
     if (svcId === "whatsapp") {
-      setQrDialogOpen(true);
+      setWaDialogOpen(true);
     } else {
       setAuthDialogConnector(svcId);
     }
@@ -371,7 +361,7 @@ export function AppSettingsView() {
                                 : "destructive";
                             const statusText = isOnline
                               ? isWhatsApp
-                                ? "在线"
+                                ? "已连接 · 只读"
                                 : "已连接"
                               : acc.authState === "reauth_required"
                                 ? "需重新授权"
@@ -400,6 +390,11 @@ export function AppSettingsView() {
                                     <div className="truncate text-sm font-medium text-foreground">
                                       {cleanName}
                                     </div>
+                                    {isWhatsApp && typeof acc.meta?.error === "string" && (
+                                      <p className="truncate text-xs text-destructive-foreground" title={acc.meta.error}>
+                                        {acc.meta.error}
+                                      </p>
+                                    )}
                                     <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                                       <span>{svc?.name ?? acc.connectorId}</span>
                                       <span className="text-muted-foreground/40">
@@ -427,9 +422,9 @@ export function AppSettingsView() {
                                       variant="outline"
                                       size="xs"
                                       className="h-7 rounded-lg px-2.5 text-xs"
-                                      onClick={() => setQrDialogOpen(true)}
+                                      onClick={() => setWaDialogOpen(true)}
                                     >
-                                      重连
+                                      检查连接
                                     </Button>
                                   )}
                                   <Button
@@ -786,48 +781,11 @@ export function AppSettingsView() {
         onClose={() => setAuthDialogConnector(null)}
       />
 
-      {/* Single-layer WhatsApp QR Dialog */}
-      <Dialog open={qrDialogOpen} onOpenChange={setQrDialogOpen}>
-        <DialogContent className="sm:max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle className="text-base">连接个人 WhatsApp</DialogTitle>
-            <DialogDescription className="text-xs">
-              打开手机 WhatsApp → 已关联设备 → 关联新设备，扫描下方二维码。
-            </DialogDescription>
-          </DialogHeader>
-
-          <WhatsAppQrPanel
-            active={qrDialogOpen}
-            onGoToScopes={() => {
-              setQrDialogOpen(false);
-              manageScopes({
-                id: useWorkspaceStore.getState().whatsappAuth.accountId ?? "",
-                connectorId: "whatsapp",
-              });
-            }}
-          />
-
-          <DialogFooter className="gap-2">
-            {coreStatus === "connected" && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void connectWhatsApp(true)}
-              >
-                重新扫码
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setQrDialogOpen(false)}
-            >
-              完成
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <WhatsAppConnectDialog
+        open={waDialogOpen}
+        onOpenChange={setWaDialogOpen}
+        onConnected={(id) => manageScopes({ id, connectorId: "whatsapp" })}
+      />
 
       <ConfirmDialog
         open={confirmDeleteAccount !== null}
@@ -836,9 +794,11 @@ export function AppSettingsView() {
         }}
         title="移除连接账号？"
         description={
-          confirmDeleteAccount
-            ? `移除「${stripConnectorPrefix(confirmDeleteAccount.displayName)}」后，该账号在各空间的连接将停止同步，本地凭据会被清除。`
-            : ""
+          confirmDeleteAccount?.connectorId === "whatsapp"
+            ? "停止本机同步，移除各空间的 WhatsApp 关注范围和 Lila 缓存的消息。官方 WhatsApp 中的聊天、已有简报和对话不会被删除。"
+            : confirmDeleteAccount
+              ? `移除「${stripConnectorPrefix(confirmDeleteAccount.displayName)}」后，该账号在各空间的连接将停止同步，本地凭据会被清除。`
+              : ""
         }
         confirmLabel="确认移除"
         onConfirm={() => {

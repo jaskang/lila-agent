@@ -38,12 +38,12 @@ afterEach(() => {
 it("does not simulate approval or memory writes until desktop reconnection and sync finish", async () => {
   const before = state().spaces;
   state().setCoreStatus("reconnecting");
-  state().resolvePending("p-wa-1", "approved");
+  state().resolvePending("p-gh-1", "approved");
   state().setCoreStatus("connected");
-  state().resolvePending("p-wa-1", "rejected");
+  state().resolvePending("p-gh-1", "rejected");
   expect(await state().upsertMemory(memory)).toBeNull();
   expect(state().spaces).toBe(before);
-  expect(state().spaces[0]?.pendingItems.find((p) => p.id === "p-wa-1")?.status).toBe("pending");
+  expect(state().spaces[0]?.pendingItems.find((p) => p.id === "p-gh-1")?.status).toBe("pending");
   expect(request).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
 });

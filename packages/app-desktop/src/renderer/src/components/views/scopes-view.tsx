@@ -83,8 +83,8 @@ const SOURCE_CATALOG: SourceCatalogItem[] = [
     id: "whatsapp",
     name: "WhatsApp",
     icon: "whatsapp",
-    shortHint: "整号接入或按会话细选",
-    description: "开启整号同步即可自动接收全部群聊与联系人消息，也支持按会话单独开关。",
+    shortHint: "关注全部或指定聊天",
+    description: "选择要在动态、提醒和简报中关注的聊天。启用后可跨所有可见聊天查询。",
   },
   {
     id: "mcp-bridge",
@@ -534,7 +534,7 @@ export function ScopesView() {
   const handleConnectActiveSource = () => {
     if (activeSource.id === "local") return;
     if (activeSource.id === "whatsapp") {
-      setActiveDialog("qr");
+      setActiveDialog("whatsapp");
     } else {
       setAuthDialogConnector(activeSource.id);
     }
@@ -1142,7 +1142,7 @@ export function ScopesView() {
                         activeSourceScopes.some(
                           (s) => s.enabled && (s.detail === "*" || s.scopeType === "all"),
                         )
-                          ? "已开启整号同步"
+                          ? "已关注全部聊天"
                           : `已启用 ${activeEnabledCount}`}
                       </span>
                     )}
@@ -1258,7 +1258,7 @@ export function ScopesView() {
                         className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
                         onClick={handleConnectActiveSource}
                       >
-                        扫码重连
+                        检查连接
                       </Button>
                     ) : (
                       <Button
@@ -1428,7 +1428,7 @@ export function ScopesView() {
                     onClick={handleConnectActiveSource}
                   >
                     {activeSource.id === "whatsapp"
-                      ? "扫码连接 WhatsApp"
+                      ? "连接本机 WhatsApp"
                       : `立即连接 ${activeSource.name}`}
                   </Button>
                 </div>
@@ -1616,7 +1616,7 @@ export function ScopesView() {
                                   renderScopeMetaBadges(wildcardScope)}
                               </div>
                               <div className="truncate text-xs text-muted-foreground">
-                                同步全部群聊与联系人（含后续新增会话，无需逐个挑选）
+                                关注所有可见聊天（包括新会话）。不限制主动查询范围。
                               </div>
                             </div>
                           </div>

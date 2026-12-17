@@ -164,6 +164,10 @@ async function ensureCoreRunningImpl(port: number): Promise<CoreConnectionInfo> 
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
+        ...(process.env.LILA_WA_MCP_PATH ||
+        !existsSync(join(process.resourcesPath, "bin", "wa-mcp"))
+          ? {}
+          : { LILA_WA_MCP_PATH: join(process.resourcesPath, "bin", "wa-mcp") }),
         LILA_CORE_PORT: String(port),
         NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? "1",
       },

@@ -365,13 +365,16 @@ export function WhatsAppFeed({
         !isWildcardScope && scope?.name
           ? resolveContactIdsInText(scope.name, effectiveContactNames)
           : undefined;
-      const { chatLabel, senderName, rawSenderId, isGroupAuthor } =
-        parseWhatsAppAuthor(ev.author, effectiveContactNames, scopeName);
-      const isGroup =
-        Boolean(extractedJid?.endsWith("@g.us")) ||
-        Boolean(!isWildcardScope && scope?.detail?.endsWith("@g.us")) ||
-        isGroupAuthor ||
-        Boolean(ev.title && ev.title !== ev.body.slice(0, 60));
+      const { chatLabel, senderName, rawSenderId, isGroupAuthor } = parseWhatsAppAuthor(
+        ev.author,
+        effectiveContactNames,
+        scopeName,
+      );
+      const isGroup = extractedJid
+        ? extractedJid.endsWith("@g.us")
+        : Boolean(!isWildcardScope && scope?.detail?.endsWith("@g.us")) ||
+          isGroupAuthor ||
+          Boolean(ev.title && ev.title !== ev.body.slice(0, 60));
 
       const chatId = extractedJid
         ? `wa:${extractedJid}`
@@ -381,7 +384,7 @@ export function WhatsAppFeed({
       const threadId = JSON.stringify([ev.accountId ?? scope?.accountId, chatId]);
       const threadName =
         scopeName ||
-        (isGroup && ev.title
+        (extractedJid && ev.title
           ? resolveContactIdsInText(ev.title, effectiveContactNames)
           : chatLabel);
 
@@ -547,12 +550,12 @@ export function WhatsAppFeed({
     const intent = replyIntent.trim();
     if (intent) {
       onAskLila(
-        `请结合 WhatsApp「${activeThread.name}」最近的聊天内容，帮我起草一条回复并给我确认，要点：${intent}`,
+        `请结合 WhatsApp「${activeThread.name}」最近的聊天内容，起草自然简洁的英文回复，附繁体中文对照，我会自行复制发送。要点为${intent}`,
       );
       setReplyIntent("");
     } else {
       onAskLila(
-        `请结合 WhatsApp「${activeThread.name}」最近的聊天内容，帮我起草一条合适的回复给我确认`,
+        `请结合 WhatsApp「${activeThread.name}」最近的聊天内容，起草自然简洁的英文回复，附繁体中文对照，我会自行复制发送。`,
       );
     }
   };
@@ -1006,7 +1009,7 @@ export function WhatsAppFeed({
             <Button
               type="submit"
               size="sm"
-              title="带入主对话输入框，确认后由 Lila 起草并请你签字发送"
+              title="在主对话中起草英文回复，复制到 WhatsApp 发送"
               className="h-9 shrink-0 gap-1.5 rounded-lg px-3.5 text-xs"
             >
               <SendIcon className="size-3.5" />

@@ -323,10 +323,10 @@ export class ContextEngine {
         ? `- 已绑定连接器可用动作（以此为准）：\n${connectorActionLines.join("\n")}`
         : "",
       externalScopes.length > 0
-        ? "- 实时核实规则：外部事件库数量与连接器能力会随用户同步/升级动态变化。只要用户询问外部消息、任务、邮件、@提及或最新动态，必须先调用 `query_events` 或 `read_plugin_detail` 重新查询当前真实数据，严禁沿用旧对话里“0 条 / 无只读权限 / 读不到”的历史结论。"
+        ? "- 实时核实规则：外部事件库数量与连接器能力会随用户同步/升级动态变化。只要用户询问外部消息、任务、邮件、@提及或最新动态，必须先调用对应的只读工具、`query_events` 或 `read_plugin_detail` 重新查询当前真实数据，严禁沿用旧对话里“0 条 / 无只读权限 / 读不到”的历史结论。"
         : "",
       hasWriteConnectorActions
-        ? "- 外部写操作与确认卡片规则：当用户明确要发送消息、发邮件或执行外部写操作且目标与内容已确定时，**必须实际调用对应的写入/预览卡片工具**（如 `whatsapp_send_message` / `email_send_email` 等，也可使用 `propose_action`），由系统弹出可编辑的预览确认卡片；严禁先在聊天里发纯文本草稿并要求用户打字回复“确认”，也严禁不调用工具就口头声称“预览/卡片已生成”或“点卡片确认”。若工具返回 `ok: false`，应修正参数重试或如实说明失败原因。卡片生成成功后，仅用 1-2 句简短提示用户点击下方卡片的「确认发送」按钮，不要要求用户在输入框回复“确认”，也不要重复粘贴整段正文。"
+        ? "- 外部写操作与确认卡片规则：仅对具备写工具的连接器，当用户明确要发邮件或执行外部写操作且目标与内容已确定时，**必须实际调用对应的写入/预览卡片工具**（如 `email_send_email` 等，也可使用 `propose_action`），由系统弹出可编辑的预览确认卡片；严禁先在聊天里发纯文本草稿并要求用户打字回复“确认”，也严禁不调用工具就口头声称“预览/卡片已生成”或“点卡片确认”。若工具返回 `ok: false`，应修正参数重试或如实说明失败原因。卡片生成成功后，仅用 1-2 句简短提示用户点击下方卡片的「确认发送」按钮，不要要求用户在输入框回复“确认”，也不要重复粘贴整段正文。"
         : "",
     ].filter(Boolean);
 
@@ -514,7 +514,7 @@ export class ContextEngine {
         .map((c) => `${String(c.tool)}(${c.ok === false ? "error" : "ok"})`)
         .join(", ");
       const nextMsg = selectedL1[idx + 1];
-      const normalizedText = msg.content.replace(/[「」『』“”"'`*_（）()【】\[\]]/g, "");
+      const normalizedText = msg.content.replace(/[「」『』“”"'`*_（）()【】[\]]/g, "");
       const isLegacyHallucinatedCard =
         !toolSummary &&
         nextMsg?.kind !== "pending_notice" &&

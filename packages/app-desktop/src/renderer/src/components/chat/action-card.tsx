@@ -131,7 +131,7 @@ export function ActionCard({
         : undefined) ||
       null;
     if (!raw) return null;
-    return raw.replace(/^(?:WhatsApp|Email|GitHub|Asana)\s*·\s*/i, "").trim() || raw;
+    return raw.replace(/^(?:Email|GitHub|Asana)\s*·\s*/i, "").trim() || raw;
   })();
 
   const headerSubtitle =
@@ -490,9 +490,7 @@ export function ActionCard({
                 ? "bg-destructive/10 text-destructive-foreground"
                 : isQuestion
                   ? "bg-info/10 text-info-foreground"
-                  : item.icon === "whatsapp"
-                    ? "bg-success/10 text-success-foreground"
-                    : "bg-background text-foreground ring-1 ring-border",
+                  : "bg-background text-foreground ring-1 ring-border",
             )}
           >
             {isQuestion ? (

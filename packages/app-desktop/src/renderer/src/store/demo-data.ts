@@ -11,34 +11,6 @@ import type {
 // so UI verification in standalone/demo mode always matches real Electron behavior.
 const DEMO_WORK_PENDING_CORE: CorePendingItem[] = [
   {
-    id: "p-wa-1",
-    spaceId: "work",
-    topicId: "mall",
-    taskId: null,
-    botId: "lead",
-    kind: "action_approval",
-    title: "发送 WhatsApp 消息给 陈总（VIP）",
-    status: "pending",
-    createdAt: new Date().toISOString(),
-    preview: {
-      summary: "发送 WhatsApp 消息给 陈总（VIP）",
-      connectorId: "whatsapp",
-      connectorName: "WhatsApp（个人号）",
-      actionName: "send_message",
-      fields: [
-        { label: "接收方", value: "客户对接群 · 陈总（VIP）" },
-        {
-          label: "消息正文",
-          value:
-            "陈总您好，测试环境并发刷新掉登录态的原因已定位，正在修复并回归测试，预计今天 16:00 前上线，上线后我第一时间在群里同步您。",
-          editable: true,
-          fieldKey: "text",
-        },
-      ],
-      warning: "消息发出后不可撤回，请核对接收方与正文。",
-    },
-  },
-  {
     id: "p-gh-1",
     spaceId: "work",
     topicId: "mall",
@@ -174,7 +146,7 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
         paragraphs: [
           "已同步安排两件事：",
           "1. 派发后台任务给工程师排查 commerce-app 的并发刷新逻辑并跑完单测；",
-          "2. 已起草给陈总的 WhatsApp 回复，你可以在下方直接微调文字后一键发送。",
+          "2. WhatsApp 回复草稿（可复制）：陈总您好，我们正在修复并回归测试，预计今天 16:00 前上线。",
         ],
         trace: {
           bot: "工程师",
@@ -187,7 +159,6 @@ export const INITIAL_SPACES: WorkspaceSpace[] = [
           text: "已命中空间记忆：陈总（VIP 客户）对外同步优先给明确上线节点",
         },
       },
-      { id: "m-p1", topic: "mall", kind: "approval", pendingId: "p-wa-1" },
       { id: "m-p2", topic: "mall", kind: "approval", pendingId: "p-gh-1" },
     ],
     pendingItems: DEMO_WORK_PENDING_CORE.map(mapCorePendingToUiPending),
@@ -276,7 +247,7 @@ export const INITIAL_DRAWER_STEPS: DrawerStep[] = [
 ];
 
 export const INITIAL_CONNECTORS: GlobalConnector[] = [
-  { id: "whatsapp", name: "WhatsApp（个人号）", icon: "whatsapp", tone: "success", statusLabel: "长连接在线", mode: "Baileys 独立子进程 · 扫码授权", scopes: "已授权给：工作空间（客户对接群、陈总）" },
+  { id: "whatsapp", name: "WhatsApp（本机只读）", icon: "whatsapp", tone: "success", statusLabel: "已连接", mode: "wa-mcp · 本机只读", scopes: "工作空间关注客户对接群和陈总" },
   { id: "github", name: "GitHub", icon: "github", tone: "success", statusLabel: "双轨就绪", mode: "轻量 Octokit + 工程师 gh CLI", scopes: "已授权给：工作空间（acme/commerce-app）" },
   { id: "asana", name: "Asana", icon: "asana", tone: "info", statusLabel: "每 10 分钟同步", mode: "增量轮询 · modified_since", scopes: "已授权给：工作空间（Q4 产品研发总看板）" },
   { id: "email", name: "Email 邮箱", icon: "mail", tone: "success", statusLabel: "IMAP 已连接", mode: "imapflow + nodemailer", scopes: "已授权给：工作空间、个人空间" },

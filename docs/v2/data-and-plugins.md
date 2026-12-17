@@ -37,7 +37,7 @@
 ### 1.3 幂等与安全约束
 
 - **防重复采集**：`external_events` 通过 `(account_id, external_id)` 唯一键去重，轮询重叠或长连接重放不会产生脏事件。
-- **防重复外发**：用户点击“确认发送”时，Core 使用 SQLite 事务先原子更新 `pending_items.status` 并校验 `executed_at IS NULL`，再触发插件执行并回写 `executed_at` 与 `execution_result_json`，杜绝双击或断线重连导致重复发邮件/WhatsApp。
+- **防重复外发**：用户点击“确认发送”时，Core 使用 SQLite 事务先原子更新 `pending_items.status` 并校验 `executed_at IS NULL`，再触发插件执行并回写 `executed_at` 与 `execution_result_json`，杜绝双击或断线重连导致重复发邮件。
 
 ---
 
@@ -70,7 +70,7 @@ export interface NormalizedExternalEvent {
 }
 
 export interface ActionPreviewCard {
-  summary: string; // 人类一眼看懂的中文摘要，如 "发送 WhatsApp 消息给 客户张三"
+  summary: string; // 人类一眼看懂的中文摘要，如 "发送邮件给 客户张三"
   fields: Array<{ label: string; value: string; editable?: boolean; fieldKey?: string }>;
   warning?: string; // 风险提示，如 "将对外发送消息，发送后不可撤回"
 }
@@ -90,10 +90,8 @@ export interface ConnectorDefinition {
   displayName: string;
   authMode: AuthMode;
   ingestMode: IngestMode;
-  /** 是否需要在独立子进程隔离运行（如个人 WhatsApp 长连接） */
-  isolatedWorker?: boolean;
 
-  /** 1. 认证生命周期：发起扫码/OAuth/表单校验并测试连通性 */
+  /** 1. 认证生命周期：发起 OAuth/表单校验并测试连通性 */
   auth: {
     startAuth(
       params: Record<string, unknown>,
@@ -107,22 +105,13 @@ export interface ConnectorDefinition {
   /** 2. 资源发现：列出可供空间勾选绑定的外部范围 */
   listScopes(secret: DecryptedSecret): Promise<ScopeDescriptor[]>;
 
-  /** 3. 主动采集：支持增量轮询或长连接推流 */
+  /** 3. 主动采集：支持增量轮询 */
   ingest?: {
     poll?(params: {
       secret: DecryptedSecret;
       scopes: BoundScope[];
     }): Promise<{ events: NormalizedExternalEvent[]; nextCursors: Record<string, string> }>;
 
-    startStream?(params: {
-      secret: DecryptedSecret;
-      scopes: BoundScope[];
-      onEvent: (event: NormalizedExternalEvent) => void;
-      onStatusChange: (
-        status: "connected" | "reconnecting" | "reauth_required",
-        detail?: string,
-      ) => void;
-    }): Promise<{ stop(): Promise<void> }>;
   };
 
   /** 4. 供 Bot 调用的分级动作 */
@@ -135,7 +124,7 @@ export interface ConnectorDefinition {
 
 ### 硬性安全闸门（Core PluginHost 强制执行）
 
-1. **Scope 隔离校验**：任何 Bot 调用插件 Action 前，Core 强制校验目标资源 ID 必须落在当前空间绑定的 `space_scopes` 白名单内。
+1. **Scope 隔离校验**：Core 检查空间是否启用该连接器。WhatsApp 的 JID 只用于订阅，实时查询遵守 wa-mcp 的全局可见范围。其他连接器沿用各自的资源校验。
 2. **写操作拦截**：凡 `riskLevel !== "read"`，PluginHost 绝不直接调用 `execute`，而是先调用 `formatPreview` 生成 `ActionPreviewCard`，创建持久化 `PendingItem` 并挂起 Task / 推送卡片给用户；仅在收到用户 `approve`（含可选编辑后的参数）指令后才执行。
 
 ---
@@ -144,13 +133,11 @@ export interface ConnectorDefinition {
 
 ### 3.1 个人 WhatsApp 插件（`whatsapp`）
 
-- **底层成熟方案**：`@whiskeysockets/baileys`（基于 WhatsApp Web 多设备协议）。
-- **进程与连接隔离**：`isolatedWorker: true`，运行在独立 Node 子进程，与 Core 通过 IPC 通信；内置指数退避断线重连与连接状态上报，避免协议波动影响 Core。
-- **认证体验**：连接中心点击“绑定 WhatsApp” → 子进程生成二维码推给前端 → 手机扫码完成连接；多设备会话密钥加密存放在独立受限目录。
-- **Scope 绑定**：列出个人聊天与群聊列表（JID + 名称），在空间中勾选需要关注的客户群/团队群/关键联系人。
-- **风控与防封策略**：
-  - 采集端只读接收并入库，不主动高频拉取全量历史；
-  - 发送动作（`send_message` / `reply_message`）为 `external_send`，**100% 强制人工确认卡片**，且严格禁止批量群发行为。
+- Core 为本机官方客户端创建一个 `whatsapp-local` 账号，按需启动并复用 `wa-mcp serve --stdio`。连接时检查 7 个工具的只读标记和快照状态，不保存 WhatsApp 登录凭据。
+- `get_messages` 按 `after_message_id` 全局分页，约每 10 秒轮询一次。`whatsapp_messages` 以聊天 ID 和 stanza ID 去重，缺少 stanza ID 时采用本机消息主键。每页与全文索引、`whatsapp_delivery` 提醒状态和 `whatsapp_sync` 游标在同一事务提交。
+- `space_events` 按空间订阅展示动态，具体聊天优先于全部会话，各空间独立记录简报进度。首次导入不触发历史高优提醒。恢复时复查上一页末条，来源重置时重建本地消息缓存。
+- `list_chats` 一次最多列出 100 个聊天。检查可见性时，若列表达到上限，每轮另核验一个未列出的已缓存聊天，避免误删较旧的会话。已确认不可见的聊天从缓存和全文索引移除。
+- 主动查询可访问 wa-mcp 允许的全部聊天。支持按需读取缓存图片、翻译和起草回复。用户自行在官方客户端发送。
 
 ### 3.2 Email 插件（`email`）
 
@@ -207,5 +194,5 @@ export interface ConnectorDefinition {
      - `message.created` / `message.delta`（流式输出帧合并渲染）
      - `bot.status_changed` / `task.updated` / `task.step_appended`
      - `pending.created` / `pending.resolved`
-     - `memory.updated` / `connector.status_changed` / `connector.auth_event`（如推送 WhatsApp 最新二维码）
+     - `memory.updated` / `connector.status_changed` / `connector.auth_event`（如推送 OAuth 授权链接）
   3. **断线重连原则**：前端断线重连后直接重新调用当前空间的 `space.open` 拉取最新快照，状态天然自愈，无需复杂增量补偿队列。

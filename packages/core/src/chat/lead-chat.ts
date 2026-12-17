@@ -89,7 +89,7 @@ export interface LeadToolCallRecord {
 }
 
 export function looksLikeHallucinatedApprovalCard(text: string): boolean {
-  const normalized = text.replace(/[「」『』“”"'`*_（）()【】\[\]]/g, "");
+  const normalized = text.replace(/[「」『』“”"'`*_（）()【】[\]]/g, "");
   if (
     /(预览(?:卡片)?已生成|确认卡片已生成|请确认这[条版份]?预览|点(?:击)?(?:下方|上方)?卡片.{0,8}(?:确认|发送|执行|按钮)|卡片.{0,8}确认发送|点确认即发出|等待你拍板)/.test(
       normalized,
@@ -517,7 +517,7 @@ export class LeadChatService {
       const plugins = this.plugins;
       tools.query_events = tool({
         description:
-          "实时查询当前空间已采集入库的外部动态事件（支持 github / asana / email / whatsapp，支持关键词或 @ 符号检索）。每次用户询问外部消息、动态或 @ 提及时务必重新调用本工具核实最新数据。",
+          "实时查询当前空间已采集入库的外部动态事件（支持 github / asana / email / whatsapp，支持关键词或 @ 符号检索）。仅含关注范围。WhatsApp 未读、跨群或最新消息请直接用 whatsapp_list_chats、whatsapp_get_messages 和 whatsapp_search_messages。",
         inputSchema: z.object({
           query: z.string().optional().describe("可选检索关键词（支持中文、英文及 @ 等符号）"),
           connectorId: z
@@ -629,6 +629,38 @@ export class LeadChatService {
               tools[toolName] = tool({
                 description: `[${def.displayName} · 只读] ${action.description}`,
                 inputSchema: action.inputSchema,
+                ...(connectorId === "whatsapp" && action.name === "get_image"
+                  ? {
+                      toModelOutput: ({ output }: { output: unknown }) => {
+                        const parsed = z
+                          .object({
+                            output: z
+                              .object({
+                                image: z.object({
+                                  data: z.string(),
+                                  mimeType: z.literal("image/jpeg"),
+                                }),
+                              })
+                              .passthrough(),
+                          })
+                          .safeParse(output);
+                        if (!parsed.success)
+                          return { type: "text" as const, value: JSON.stringify(output) };
+                        const { image, ...metadata } = parsed.data.output;
+                        return {
+                          type: "content" as const,
+                          value: [
+                            { type: "text" as const, text: JSON.stringify(metadata) },
+                            {
+                              type: "file" as const,
+                              mediaType: image.mimeType,
+                              data: { type: "data" as const, data: image.data },
+                            },
+                          ],
+                        };
+                      },
+                    }
+                  : {}),
                 execute: async (input) => {
                   try {
                     const res = await pluginHost.invokeAction({
@@ -668,7 +700,7 @@ export class LeadChatService {
 
       tools.read_plugin_detail = tool({
         description:
-          "通用只读插件动作入口（优先直接调用具名只读工具如 whatsapp_list_recent_messages / asana_list_my_tasks）。",
+          "通用只读插件动作入口（优先直接调用具名只读工具如 whatsapp_get_messages / asana_list_my_tasks）。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),
@@ -696,7 +728,7 @@ export class LeadChatService {
 
       tools.propose_action = tool({
         description:
-          "通用外部写操作入口（优先直接调用具名工具如 whatsapp_send_message / email_send_email）。Core 会强制拦截并在界面渲染带可编辑正文与「确认发送/执行」按钮的预览卡片，绝不会静默外发。",
+          "通用外部写操作入口（优先直接调用具名工具如 email_send_email）。Core 会强制拦截并在界面渲染带可编辑正文与「确认发送/执行」按钮的预览卡片，绝不会静默外发。",
         inputSchema: z.object({
           connectorId: z.string().min(1),
           actionName: z.string().min(1),

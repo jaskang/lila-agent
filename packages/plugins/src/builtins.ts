@@ -3,7 +3,6 @@ import { asanaConnector } from "./connectors/asana.js";
 import { emailConnector } from "./connectors/email.js";
 import { githubConnector } from "./connectors/github.js";
 import { mcpBridgeConnector } from "./connectors/mcp-bridge.js";
-import { whatsappConnector } from "./connectors/whatsapp.js";
 
 function createPlannedConnector(spec: {
   id: string;
@@ -11,7 +10,6 @@ function createPlannedConnector(spec: {
   description: string;
   authMode: AuthMode;
   ingestMode: IngestMode;
-  isolatedWorker?: boolean;
 }): ConnectorDefinition {
   return {
     ...spec,
@@ -41,6 +39,5 @@ export const builtinConnectors: ConnectorDefinition[] = [
   githubConnector,
   asanaConnector,
   emailConnector,
-  whatsappConnector,
   mcpBridgeConnector,
 ];

@@ -14,30 +14,13 @@ export {
   type McpOAuthPreset,
 } from "./connectors/mcp-bridge.js";
 export {
-  getWhatsAppWorkerEntryPath,
-  registerWhatsAppRuntimeBridge,
-  whatsappConnector,
-  type WhatsAppFetchOlderResult,
-  type WhatsAppRecentMessagesResult,
-  type WhatsAppRuntimeBridge,
+  createWhatsAppConnector,
+  WhatsAppClient,
+  WHATSAPP_ACCOUNT,
+  type WhatsAppMessage,
 } from "./connectors/whatsapp.js";
 export { ConnectorRegistry } from "./registry.js";
-export type {
-  ParentToWorkerMessage,
-  WorkerAuthState,
-  WorkerToParentMessage,
-} from "./workers/ipc-protocol.js";
-export {
-  extractBareWhatsAppId,
-  formatPhoneFallback,
-  isGroupJid,
-  isPureNumericDisplayName,
-  normalizeDirectJid,
-  pickPreferredChatName,
-  WhatsAppIdentityStore,
-  type WhatsAppIdKind,
-} from "./workers/whatsapp-jid.js";
-
+import { createWhatsAppConnector } from "./connectors/whatsapp.js";
 import { builtinConnectors } from "./builtins.js";
 import { ConnectorRegistry } from "./registry.js";
 
@@ -46,5 +29,6 @@ export function createDefaultConnectorRegistry(): ConnectorRegistry {
   for (const connector of builtinConnectors) {
     registry.register(connector);
   }
+  registry.register(createWhatsAppConnector(registry.whatsapp));
   return registry;
 }

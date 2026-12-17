@@ -23,7 +23,7 @@ import type {
 } from "./domain.js";
 import type { ScopeDescriptor } from "./connector.js";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const NAME_LIMITS = { topic: 60, schedule: 80, cron: 80 } as const;
 export const MEMORY_LIMITS = { title: 120, content: 4000 } as const;
 
@@ -369,14 +369,6 @@ export const ClientCommandSchema = z.discriminatedUnion("type", [
   z.object({
     reqId: z.string().min(1),
     type: z.literal("whatsapp.connect"),
-    accountId: z.string().min(1).optional(),
-    resetAuth: z.boolean().optional(),
-  }),
-  z.object({
-    reqId: z.string().min(1),
-    type: z.literal("whatsapp.disconnect"),
-    accountId: z.string().min(1),
-    logout: z.boolean().optional(),
   }),
   z.object({
     reqId: z.string().min(1),
@@ -641,10 +633,8 @@ export type ServerEvent =
       type: "connector.auth_event";
       connectorId: string;
       accountId: string;
-      eventType: "qr" | "status" | "oauth_url" | "device_code" | "connected" | "error";
+      eventType: "status" | "oauth_url" | "device_code" | "connected" | "error";
       payload: {
-        qrDataUrl?: string;
-        qrText?: string;
         status?: string;
         message?: string;
         displayName?: string;
@@ -661,6 +651,13 @@ export type ServerEvent =
       connectorId: string;
       authState: "connected" | "reconnecting" | "reauth_required" | "error";
       detail?: string;
+    }
+  | {
+      kind: "event";
+      type: "space.feed.updated";
+      spaceId: string;
+      scopes: SpaceScope[];
+      events: ExternalEventRecord[];
     }
   | {
       kind: "event";

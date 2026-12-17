@@ -399,7 +399,7 @@ export interface ModelProfile {
   desc: string;
 }
 
-export type ActiveDialog = null | "cmd" | "add-bot" | "new-space" | "qr";
+export type ActiveDialog = null | "cmd" | "add-bot" | "new-space" | "whatsapp";
 
 const PROFILE_META: Record<
   ModelProfileKey,
@@ -1089,20 +1089,6 @@ export interface WorkspaceStore {
   leadVerification: "verified" | "untested" | "failed" | null;
   executorStatuses: CodingExecutorStatus[];
   connectorAccounts: ConnectorAccountView[];
-  whatsappAuth: {
-    accountId: string | null;
-    status:
-      | "idle"
-      | "connecting"
-      | "qr"
-      | "connected"
-      | "reconnecting"
-      | "reauth_required"
-      | "error";
-    qrDataUrl: string | null;
-    message: string;
-    displayName?: string;
-  };
   connectorAuthProgress: {
     connectorId: string;
     eventType: "status" | "oauth_url" | "device_code" | "error";
@@ -1175,8 +1161,7 @@ export interface WorkspaceStore {
   }>;
   cancelConnectorAuth: (connectorId?: string) => Promise<void>;
   clearConnectorAuthProgress: () => void;
-  connectWhatsApp: (resetAuth?: boolean) => Promise<void>;
-  disconnectWhatsApp: (accountId: string, logout?: boolean) => Promise<void>;
+  connectWhatsApp: () => Promise<ConnectorAccountView>;
   deleteConnectorAccount: (accountId: string) => Promise<void>;
   setWhatsAppContactAlias: (contactId: string, displayName: string) => Promise<boolean>;
   listConnectorAccountScopes: (
@@ -1465,12 +1450,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
             : account,
         )
       : [],
-  whatsappAuth: {
-    accountId: null,
-    status: "idle",
-    qrDataUrl: null,
-    message: "",
-  },
   connectorAuthProgress: null,
   remoteScopesCacheByAccount: {},
   activeTaskId: null,
@@ -2497,61 +2476,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     }
   },
 
-  connectWhatsApp: async (resetAuth = false) => {
-    if (get().coreStatus !== "connected") return;
-    set({
-      whatsappAuth: {
-        accountId: get().whatsappAuth.accountId,
-        status: "connecting",
-        qrDataUrl: null,
-        message: "正在启动独立 WhatsApp 子进程并拉取二维码…",
-      },
-    });
-    try {
-      const res = await coreClient.request<{
-        account: ConnectorAccountView;
-        accounts: ConnectorAccountView[];
-      }>({
-        type: "whatsapp.connect",
-        resetAuth,
-      });
-      set((s) => ({
-        connectorAccounts: res.accounts,
-        whatsappAuth: {
-          ...s.whatsappAuth,
-          accountId: res.account.id,
-        },
-      }));
-    } catch (err) {
-      set({
-        whatsappAuth: {
-          accountId: null,
-          status: "error",
-          qrDataUrl: null,
-          message: err instanceof Error ? err.message : String(err),
-        },
-      });
-    }
-  },
-
-  disconnectWhatsApp: async (accountId, logout = false) => {
-    if (get().coreStatus !== "connected") return;
-    try {
-      await coreClient.request({
-        type: "whatsapp.disconnect",
-        accountId,
-        logout,
-      });
-      toast.add({
-        title: logout ? "已退出个人 WhatsApp 登录" : "已断开 WhatsApp 长连接",
-        type: "info",
-      });
-    } catch (err) {
-      toast.add({
-        title: `操作失败：${err instanceof Error ? err.message : String(err)}`,
-        type: "error",
-      });
-    }
+  connectWhatsApp: async () => {
+    const res = await coreClient.request<{
+      account: ConnectorAccountView;
+      accounts: ConnectorAccountView[];
+    }>({ type: "whatsapp.connect" });
+    set({ connectorAccounts: res.accounts });
+    return res.account;
   },
 
   deleteConnectorAccount: async (accountId) => {
@@ -3607,36 +3538,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         return;
 
       case "connector.auth_event":
-        if (event.connectorId === "whatsapp") {
-          set((s) => ({
-            whatsappAuth: {
-              accountId: event.accountId,
-              status:
-                event.eventType === "qr"
-                  ? "qr"
-                  : event.eventType === "connected"
-                    ? "connected"
-                    : event.eventType === "error"
-                      ? "error"
-                      : event.payload.status === "reauth_required"
-                        ? "reauth_required"
-                        : "connecting",
-              qrDataUrl:
-                event.eventType === "qr"
-                  ? (event.payload.qrDataUrl ?? null)
-                  : event.eventType === "connected"
-                    ? null
-                    : s.whatsappAuth.qrDataUrl,
-              message:
-                event.payload.message ??
-                (event.eventType === "connected" ? "长连接在线" : ""),
-              displayName:
-                event.payload.displayName ?? s.whatsappAuth.displayName,
-            },
-          }));
-          return;
-        }
-
         if (
           event.eventType === "oauth_url" ||
           event.eventType === "device_code" ||
@@ -3665,16 +3566,19 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         return;
 
       case "connector.status_changed":
-        if (event.connectorId === "whatsapp") {
-          set((s) => ({
-            whatsappAuth: {
-              ...s.whatsappAuth,
-              accountId: event.accountId,
-              status: event.authState,
-              message: event.detail ?? s.whatsappAuth.message,
-            },
-          }));
-        }
+        return;
+
+      case "space.feed.updated":
+        set((s) => ({
+          spaces: updateActiveSpace(s.spaces, event.spaceId, (sp) => {
+            const topics = new Map(sp.topics.map((t) => [t.id, t.name]));
+            return {
+              ...sp,
+              scopes: event.scopes.map(mapCoreScopeToSpaceScope),
+              events: event.events.map((ev) => mapCoreEventToSpaceEvent(ev, topics)),
+            };
+          }),
+        }));
         return;
 
       case "event.ingested":

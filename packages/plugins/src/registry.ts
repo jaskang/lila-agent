@@ -1,6 +1,8 @@
+import { WhatsAppClient } from "./connectors/whatsapp.js";
 import type { ConnectorDefinition } from "@lila/protocol";
 
 export class ConnectorRegistry {
+  readonly whatsapp = new WhatsAppClient();
   private readonly connectors = new Map<string, ConnectorDefinition>();
 
   register(connector: ConnectorDefinition): void {

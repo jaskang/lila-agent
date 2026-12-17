@@ -476,8 +476,8 @@ export function PromptComposer() {
           <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-info/10 px-3 py-1.5 text-xs text-info-foreground ring-1 ring-info/25">
             <span className="min-w-0 truncate">
               {returnToFeedContext?.label
-                ? `来自「${returnToFeedContext.label}」${returnToFeedContext.actionHint ? ` · ${returnToFeedContext.actionHint}` : ""}，按 Enter 发出`
-                : "已从外部动态带入上下文，确认后按 Enter 发出"}
+                ? `来自「${returnToFeedContext.label}」${returnToFeedContext.actionHint ? ` · ${returnToFeedContext.actionHint}` : ""}，按 Enter 发送给 Lila`
+                : "已从外部动态带入上下文，确认后按 Enter 发送给 Lila"}
             </span>
             <Button
               size="xs"

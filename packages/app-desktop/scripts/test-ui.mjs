@@ -37,6 +37,37 @@ try {
   const key = (name) => page.keyboard.press(name);
   const text = (label) => page.getByText(label, { exact: true }).first();
   const field = (pattern) => page.getByPlaceholder(pattern);
+  await start("本机 WhatsApp 连接失败后重试并选择关注范围");
+  await page.evaluate(async () => {
+    const client = (await import("/src/lib/core-client.ts")).coreClient;
+    const account = {
+      id: "whatsapp-local", connectorId: "whatsapp", authState: "connected",
+      displayName: "WhatsApp · 本机只读", meta: {},
+    };
+    let attempts = 0;
+    client.request = async (cmd) => {
+      if (cmd.type === "whatsapp.connect") {
+        if (!attempts++) throw new Error("找不到 wa-mcp");
+        return { account, accounts: [account] };
+      }
+      if (cmd.type === "connector.scopes.list") {
+        return { scopes: [{ externalId: "1@g.us", name: "WA fixture", scopeType: "group" }] };
+      }
+      throw new Error(cmd.type);
+    };
+    store.setState({ coreStatus: "connected", coreSynced: true, hasHydratedOnce: true, connectorAccounts: [] });
+    store.getState().openAppSettings("accounts");
+  });
+  await page.getByText("本机只读，同步 WhatsApp Desktop 可见消息").locator("../../..").getByRole("button", { name: "连接" }).click();
+  const wa = page.getByRole("dialog", { name: "连接本机 WhatsApp" });
+  await wa.getByText(/跨聊天查询/).waitFor();
+  const connect = wa.getByRole("button", { name: "连接并选择关注范围" });
+  await connect.click();
+  await wa.getByText("找不到 wa-mcp").waitFor();
+  await connect.click();
+  await text("WA fixture").waitFor();
+  assert.deepEqual(errors, []);
+
   await start("逐字输入兼容网关地址");
   await page.evaluate(() => {
     const space = store.getState().spaces[0];
@@ -102,6 +133,7 @@ try {
       spaces: [{ ...space, messages: [], pendingItems: [], scopes: [], memories: [] }],
     });
   });
+  await text("ChatGPT 账号登录").click();
   await text("使用 ChatGPT 登录").click();
   await page.locator("#binding-model").click();
   await text("test-plan-model").click();
@@ -112,7 +144,7 @@ try {
   await page.getByRole("progressbar", {name:"每周剩余额度"}).waitFor();
   await key("Escape");
   await page.evaluate(() => store.getState().openAppSettings("models"));
-  await text("任务模型分工").waitFor();
+  await text("系统默认模型").waitFor();
   await text("查看用量与额度").click();
   await text("套餐额度与账户余额").waitFor();
   await text("剩余 82%").waitFor();
@@ -131,20 +163,20 @@ try {
   const composer = page.getByLabel("消息", { exact: true });
   await composer.fill("核算内部预算");
   await nav("外部动态");
-  const intent = field(/输入要点/);
+  const intent = field(/输入回复要点/);
   const search = field(/搜索会话/);
   await search.fill("登录");
   await intent.fill("今天四点更新");
   await search.fill("周五");
   assert.equal(await intent.inputValue(), "");
   await intent.fill("约财务对账");
-  await text("起草回复").click();
+  await text("去对话起草").click();
   assert.equal(await composer.inputValue(), "核算内部预算");
   await text("切换到此草稿").click();
-  assert.match(await composer.inputValue(), /约财务对账/);
+  assert.match(await composer.inputValue(), /英文回复.*繁体中文对照.*自行复制发送.*约财务对账/);
   await text("切换到此草稿").click();
   assert.equal(await composer.inputValue(), "核算内部预算");
-  await text("返回原动态").click();
+  await text("返回外部动态").click();
   assert.equal(await search.inputValue(), "周五");
   await search.fill("登录");
   assert.equal(await intent.inputValue(), "今天四点更新");

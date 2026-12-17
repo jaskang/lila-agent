@@ -797,7 +797,7 @@ export class SpaceRepository {
         `SELECT s.id, s.space_id, s.account_id, a.connector_id, s.topic_id, s.scope_external_id, s.scope_name, s.scope_type, s.permissions_json, s.urgent_rules_json
          FROM space_scopes s
          JOIN connector_accounts a ON a.id = s.account_id
-         WHERE s.space_id = ?
+         WHERE s.space_id = ? AND (a.connector_id != 'whatsapp' OR a.id='whatsapp-local')
          ORDER BY s.rowid ASC`,
       )
       .all(spaceId) as unknown as ScopeRow[];
@@ -1603,7 +1603,7 @@ export class SpaceRepository {
     const eventRows = this.db
       .prepare(
         `SELECT id, account_id, space_id, scope_id, topic_id, connector_id, external_id, event_type, author, title, body, raw_url, occurred_at, ingested_at, is_urgent, digested_at
-         FROM external_events
+         FROM space_events
          WHERE space_id = ?
          ORDER BY occurred_at DESC
          LIMIT 80`,

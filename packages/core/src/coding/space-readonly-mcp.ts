@@ -415,7 +415,7 @@ export class SpaceReadOnlyMcpServer {
       defs.push({
         name: "read_plugin_detail",
         description:
-          "调用当前空间已绑定连接器的实时只读动作（例如 github:list_issues / github:get_pr_diff / asana:list_tasks / asana:get_task / email:search_emails / whatsapp:list_recent_messages）。仅允许只读动作，写操作一律拒绝。",
+          "调用当前空间已绑定连接器的实时只读动作（例如 github:list_issues / github:get_pr_diff / asana:list_tasks / asana:get_task / email:search_emails / whatsapp:get_messages / whatsapp:search_messages）。仅允许只读动作，写操作一律拒绝。",
         inputSchema: {
           type: "object",
           properties: {
