@@ -193,17 +193,18 @@ export function AppSettingsView() {
       >
         {/* Left Settings Navigation Pane */}
         <nav
+          id="workspace-navigation"
           aria-label="应用设置导航"
           inert={leftClosed}
-          className="lila-pane lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150"
+          className="lila-left-pane flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-150"
         >
-          <div className="shrink-0 p-2 shadow-[inset_0_-1px_0_var(--border)]">
+          <div className="shrink-0 p-2">
             <button
               type="button"
               aria-label={`返回 ${activeSpace.name}`}
               title={`返回 ${activeSpace.name}`}
               onClick={() => setOpen(false)}
-              className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted/55 active:scale-[0.98]"
+              className="lila-nav-btn flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-sidebar-accent active:scale-[0.98]"
             >
               <ArrowLeftIcon className="size-4 shrink-0 text-muted-foreground" />
               <span className="lila-nav-hide-rail truncate">
@@ -212,7 +213,7 @@ export function AppSettingsView() {
             </button>
           </div>
 
-          <div className="lila-nav-section flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2.5">
+          <div className="lila-nav-section flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-2">
             <div className="lila-nav-hide-rail px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
               应用设置
             </div>
@@ -229,8 +230,8 @@ export function AppSettingsView() {
                   className={cn(
                     "lila-nav-btn flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors active:scale-[0.98]",
                     active
-                      ? "bg-accent font-medium text-accent-foreground"
-                      : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
+                      ? "bg-background font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -249,7 +250,7 @@ export function AppSettingsView() {
             })}
           </div>
 
-          <div className="lila-nav-hide-rail flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-muted-foreground shadow-[inset_0_1px_0_var(--border)]">
+          <div className="lila-nav-hide-rail flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-muted-foreground">
             <span className="flex min-w-0 items-center gap-1.5">
               <StatusDot
                 tone={
@@ -276,7 +277,7 @@ export function AppSettingsView() {
 
         {/* Right Main Settings Canvas */}
         <main className="lila-pane flex min-h-0 min-w-0 flex-col overflow-hidden">
-          <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-2">
             <span className="text-base font-semibold tracking-tight text-foreground">
               {activeTabMeta?.label ?? "应用设置"}
             </span>
@@ -301,17 +302,19 @@ export function AppSettingsView() {
                   <span>新增服务商</span>
                 </Button>
               )}
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
-                onClick={() => setOpen(false)}
-              >
-                <ArrowLeftIcon className="size-3.5" />
-                <span className="max-w-28 truncate">返回 {activeSpace.name}</span>
-                <Kbd className="hidden sm:inline-flex">Esc</Kbd>
-              </Button>
+              {leftClosed && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="h-7 gap-1.5 rounded-lg px-2.5 text-xs"
+                  onClick={() => setOpen(false)}
+                >
+                  <ArrowLeftIcon className="size-3.5" />
+                  <span className="max-w-28 truncate">返回 {activeSpace.name}</span>
+                  <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -347,7 +350,7 @@ export function AppSettingsView() {
                             {connectedRows.length}
                           </span>
                         </div>
-                        <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface ring-1 ring-border/70">
+                        <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface">
                           {connectedRows.map((acc) => {
                             const svc = serviceById.get(
                               acc.connectorId as AccountServiceSpec["id"],
@@ -450,7 +453,7 @@ export function AppSettingsView() {
                       <div className="px-1 text-xs font-medium text-muted-foreground">
                         {connectedRows.length > 0 ? "添加服务" : "可连接服务"}
                       </div>
-                      <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface ring-1 ring-border/70">
+                      <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface">
                         {addableServices.map((svc) => {
                           const alreadyHas = connectedIds.has(svc.id);
                           return (
@@ -505,7 +508,7 @@ export function AppSettingsView() {
                     </div>
 
                     {mcpAccounts.length > 0 ? (
-                      <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface ring-1 ring-border/70">
+                      <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface">
                         {mcpAccounts.map((acc) => {
                           const cleanName = stripConnectorPrefix(acc.displayName);
                           const isOnline = acc.authState === "connected";
@@ -639,13 +642,13 @@ export function AppSettingsView() {
                     />
                   ) : (
                     <div className="flex flex-col gap-2">
-                      <div className="rounded-xl bg-info/10 px-4 py-2.5 text-xs text-info-foreground">
-                        当前为浏览器预览模式，启动桌面应用连接本地 Core 后可登录 ChatGPT、保存 API Key 并测试模型连通性。
+                      <div className="py-2 text-xs text-muted-foreground">
+                        请在桌面应用中登录 ChatGPT、保存 API Key 或测试连接。
                       </div>
                       {modelProfiles.map((p) => (
                         <div
                           key={p.label}
-                          className="flex items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
+                          className="flex items-center justify-between gap-3.5 border-b border-border/70 py-3"
                         >
                           <div>
                             <div className="text-sm font-medium text-foreground">
@@ -676,15 +679,15 @@ export function AppSettingsView() {
                       onOpenModels={() => setTab("models")}
                     />
                   ) : (
-                    <div className="rounded-xl bg-info/10 px-4 py-3 text-xs text-info-foreground">
-                      当前为浏览器预览模式，启动桌面应用连接本地 Core 后可查看套餐剩余额度、账户余额与本机 Token 调用统计。
+                    <div className="py-2 text-xs text-muted-foreground">
+                      请在桌面应用中查看套餐额度、账户余额与 Token 用量。
                     </div>
                   )}
                 </>
               )}
 
               {tab === "appearance" && (
-                <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface ring-1 ring-border/70">
+                <div className="divide-y divide-border/70 overflow-hidden rounded-xl bg-surface">
                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                     <div>
                       <div className="text-sm font-medium text-foreground">

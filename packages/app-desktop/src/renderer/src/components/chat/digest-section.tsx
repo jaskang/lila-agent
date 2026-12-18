@@ -89,7 +89,7 @@ export function DigestSection({
               <span
                 key={src.label}
                 title={src.label}
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums"
+                className="inline-flex h-6 items-center gap-1 px-1 text-xs font-medium text-muted-foreground tabular-nums"
               >
                 <ChannelGlyph icon={src.icon} className="size-3.5" />
                 <span>{src.count}</span>
@@ -99,7 +99,7 @@ export function DigestSection({
       </div>
 
       {summary && (
-        <div className="rounded-xl bg-surface/65 px-3.5 py-2.5 ring-1 ring-border">
+        <div className="pb-1">
           {filtered && <span className="text-xs text-muted-foreground">全空间摘要</span>}
           <MarkdownContent
             content={summary}
@@ -112,7 +112,7 @@ export function DigestSection({
         {sections.map((sec) => (
           <div
             key={sec.topic}
-            className="flex flex-col gap-2 rounded-xl bg-surface px-3.5 py-3"
+            className="flex flex-col gap-1 border-t border-border/70 pt-3"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-foreground">
@@ -136,7 +136,7 @@ export function DigestSection({
                 return (
                   <li
                     key={`${sec.topic}-${idx}`}
-                    className="group/item flex items-start justify-between gap-2 rounded-lg px-1.5 py-1 text-sm leading-relaxed text-muted-foreground transition-colors hover:bg-background/80"
+                    className="group/item flex items-start justify-between gap-2 rounded-lg px-1.5 py-1 text-sm leading-relaxed text-foreground/85 transition-colors hover:bg-surface"
                   >
                     <div className="flex min-w-0 items-start gap-2">
                       <span
@@ -155,7 +155,7 @@ export function DigestSection({
                           </strong>
                         )}
                         {item.code && (
-                          <code className="mr-1 rounded-sm bg-background px-1.5 py-0.5 font-mono text-xs text-foreground ring-1 ring-border">
+                          <code className="mr-1 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                             {item.code}
                           </code>
                         )}
@@ -164,7 +164,7 @@ export function DigestSection({
                       </span>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                       {onQuoteItem && (
                         <Button
                           type="button"
@@ -241,7 +241,7 @@ export function DigestSection({
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground/75 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
         <span>
           {filtered
             ? `本主题 ${renderedItemCount} 条${totalCount !== undefined ? " · 全空间 " + totalCount + " 条" : ""}`

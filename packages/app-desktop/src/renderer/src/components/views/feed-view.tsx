@@ -248,7 +248,7 @@ export function FeedView() {
         </DialogContent>
       </Dialog>
       {/* Unified Single Top Bar: Title + Channel Tabs (no "All") + Actions */}
-      <div className="flex min-h-11 flex-wrap shrink-0 items-center justify-between gap-2 py-1 px-4 shadow-[inset_0_-1px_0_var(--border)] md:px-5">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-5 py-2">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <span className="shrink-0 text-base font-semibold tracking-tight">
             外部动态
@@ -277,7 +277,7 @@ export function FeedView() {
                     <ChannelGlyph icon={meta.icon} className="size-3.5" />
                     <span>{meta.label}</span>
                     {counts.undigested > 0 ? (
-                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/15 px-1 text-xs font-medium text-info-foreground tabular-nums">
+                      <span className="text-xs text-muted-foreground tabular-nums">
                         {counts.undigested}
                       </span>
                     ) : null}

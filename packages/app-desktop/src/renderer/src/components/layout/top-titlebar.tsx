@@ -1,19 +1,14 @@
-import { selectRightClosed } from "@/store/workspace-store";
 import { useState, useLayoutEffect, useRef } from "react";
 import {
   ArchiveIcon,
-  CheckIcon,
-  LayoutGridIcon,
-  MonitorIcon,
-  MoonIcon,
+  ChevronDownIcon,
   PanelLeftIcon,
   PanelRightIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
-  SunIcon,
-  UserIcon,
+  XIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
@@ -28,7 +23,11 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
@@ -36,10 +35,72 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import {
-  type ThemeMode,
+  selectRightClosed,
+  useActiveSpace,
   type WorkspaceSpace,
   useWorkspaceStore,
 } from "@/store/workspace-store";
+
+function TopicFilter() {
+  const { topics } = useActiveSpace();
+  const activeTopic = useWorkspaceStore((s) => s.activeTopic);
+  const setActiveTopic = useWorkspaceStore((s) => s.setActiveTopic);
+  const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const selected = topics.find((t) => t.id === activeTopic && t.id !== "all");
+
+  return (
+    <div className="flex items-center">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="sm"
+              aria-label="按主题筛选"
+              aria-description={selected?.name ?? "全部主题"}
+              className={cn("max-w-[16vw] hover:bg-sidebar-accent", !selected && "text-muted-foreground")}
+            />
+          }
+        >
+          {selected && <StatusDot tone={selected.dot} />}
+          <span className="truncate">{selected?.name ?? "全部主题"}</span>
+          <ChevronDownIcon data-icon="inline-end" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuRadioGroup value={activeTopic} onValueChange={setActiveTopic}>
+            {topics.map((topic) => (
+              <DropdownMenuRadioItem key={topic.id} value={topic.id} closeOnClick>
+                {topic.id !== "all" && <StatusDot tone={topic.dot} />}
+                <span className="truncate">{topic.name}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => openSpaceSettings("general")}>
+              管理与新建主题…
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {selected && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="清除主题筛选"
+          onClick={() => {
+            setActiveTopic("all");
+            trigger.current?.focus();
+          }}
+        >
+          <XIcon />
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function TopTitlebar() {
   const spaces = useWorkspaceStore((s) => s.spaces);
@@ -48,12 +109,9 @@ export function TopTitlebar() {
   const appSettingsOpen = useWorkspaceStore((s) => s.appSettingsOpen);
   const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const rightClosed = useWorkspaceStore(selectRightClosed);
-  const themeMode = useWorkspaceStore((s) => s.themeMode);
-  const dark = useWorkspaceStore((s) => s.dark);
   const setActiveSpace = useWorkspaceStore((s) => s.setActiveSpace);
   const toggleLeft = useWorkspaceStore((s) => s.toggleLeft);
   const toggleRight = useWorkspaceStore((s) => s.toggleRight);
-  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const setAppSettingsOpen = useWorkspaceStore((s) => s.setAppSettingsOpen);
@@ -80,26 +138,10 @@ export function TopTitlebar() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [activeSpaceId, appSettingsOpen, spaces.length]);
-  const themeOptions: Array<{
-    mode: ThemeMode;
-    label: string;
-    icon: typeof SunIcon;
-  }> = [
-    { mode: "system", label: "跟随系统", icon: MonitorIcon },
-    { mode: "light", label: "浅色", icon: SunIcon },
-    { mode: "dark", label: "深色", icon: MoonIcon },
-  ];
-
-  const themeTooltip =
-    themeMode === "system"
-      ? `外观：跟随系统（当前${dark ? "深色" : "浅色"}）`
-      : themeMode === "dark"
-        ? "外观：深色"
-        : "外观：浅色";
 
   return (
     <>
-      <header className="app-drag flex h-[42px] shrink-0 items-center gap-1.5 pr-3 pl-1.5 select-none">
+      <header className="app-drag flex h-[42px] shrink-0 items-center pr-3 pl-1.5 select-none">
         {/* Left slot aligns with 188px left pane on desktop so Space Tabs sit flush with center pane */}
         <div
           className={cn(
@@ -116,7 +158,7 @@ export function TopTitlebar() {
                   size="icon-sm"
                   className={cn(
                     "app-no-drag size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                    !leftClosed && "text-foreground",
+                    !leftClosed && "text-foreground aria-expanded:bg-transparent",
                   )}
                   onClick={toggleLeft}
                   aria-controls="workspace-navigation"
@@ -135,11 +177,11 @@ export function TopTitlebar() {
         </div>
 
         {/* Space Tabs aligned flush with center main pane */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-6">
           <div
             ref={strip}
             className={cn(
-              "app-no-drag -mx-1 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-2 py-1",
+              "app-no-drag -mx-2 -my-1 flex min-w-0 items-center gap-1 overflow-x-auto px-2 py-1",
               spaces.length > 3 && "lila-tab-strip",
             )}
           >
@@ -151,6 +193,7 @@ export function TopTitlebar() {
                 (b) => b.busy && Boolean(b.taskTitle),
               );
               const active = !appSettingsOpen && activeSpaceId === space.id;
+              const showActivity = !active || (view === "chat" && rightClosed && pendingCount === 0);
               return (
                 <ContextMenu key={space.id}>
                   <ContextMenuTrigger
@@ -168,28 +211,23 @@ export function TopTitlebar() {
                             : space.name
                         }
                         className={cn(
-                          "inline-flex h-7 max-w-[164px] shrink-0 items-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium transition-colors active:scale-[0.98]",
+                          "inline-flex h-7 max-w-[164px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors active:scale-[0.98]",
                           active
-                            ? "border-border bg-card text-card-foreground shadow-xs"
-                            : "border-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                            ? "bg-card font-medium text-card-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                         )}
                       />
                     }
                   >
-                    {space.icon === "user" ? (
-                      <UserIcon className="size-3.5 shrink-0" />
-                    ) : (
-                      <LayoutGridIcon className="size-3.5 shrink-0" />
-                    )}
                     <span className="truncate">{space.name}</span>
-                    {pendingCount > 0 ? (
+                    {!active && pendingCount > 0 ? (
                       <span
                         aria-label={`${pendingCount} 项待拍板`}
                         className="ml-0.5 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/20 px-1 text-xs font-medium text-warning-foreground tabular-nums"
                       >
                         {pendingCount}
                       </span>
-                    ) : hasRunningTask ? (
+                    ) : showActivity && hasRunningTask ? (
                       <StatusDot tone="info" pulse className="ml-0.5 shrink-0" />
                     ) : null}
                   </ContextMenuTrigger>
@@ -242,7 +280,8 @@ export function TopTitlebar() {
         </div>
 
         {/* Right global actions */}
-        <div className="app-no-drag flex items-center gap-1">
+        <div className="app-no-drag flex shrink-0 items-center gap-1">
+          {!appSettingsOpen && view === "chat" && <TopicFilter />}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -273,7 +312,7 @@ export function TopTitlebar() {
                     size="icon-sm"
                     className={cn(
                       "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                      !rightClosed && "text-foreground",
+                      !rightClosed && "text-foreground aria-expanded:bg-transparent",
                     )}
                     onClick={toggleRight}
                     aria-expanded={!rightClosed}
@@ -290,51 +329,6 @@ export function TopTitlebar() {
             </Tooltip>
           )}
 
-          <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                        aria-label="切换外观主题"
-                      />
-                    }
-                  />
-                }
-              >
-                {themeMode === "system" ? (
-                  <MonitorIcon className="size-3.5" />
-                ) : themeMode === "dark" ? (
-                  <MoonIcon className="size-3.5" />
-                ) : (
-                  <SunIcon className="size-3.5" />
-                )}
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{themeTooltip}</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent align="end" className="w-36">
-              {themeOptions.map((opt) => {
-                const Icon = opt.icon;
-                const active = themeMode === opt.mode;
-                return (
-                  <DropdownMenuItem
-                    key={opt.mode}
-                    onClick={() => setThemeMode(opt.mode)}
-                    className="gap-2 text-xs"
-                  >
-                    <Icon className="size-3.5 text-muted-foreground" />
-                    <span className="flex-1">{opt.label}</span>
-                    {active && <CheckIcon className="size-3.5 text-foreground" />}
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
           <Tooltip>
             <TooltipTrigger
               render={
@@ -344,7 +338,7 @@ export function TopTitlebar() {
                   className={cn(
                     "size-7 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
                     appSettingsOpen &&
-                      "bg-card text-card-foreground shadow-2xs ring-1 ring-border",
+                      "bg-card text-card-foreground",
                   )}
                   onClick={() =>
                     appSettingsOpen ? setAppSettingsOpen(false) : openAppSettings()

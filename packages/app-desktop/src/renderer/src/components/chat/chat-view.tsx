@@ -1,8 +1,7 @@
 import { selectRightClosed } from "@/store/workspace-store";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   AlertCircleIcon,
-  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -10,13 +9,9 @@ import {
   CopyIcon,
   KeyRoundIcon,
   PencilIcon,
-  PlugIcon,
-  PlusIcon,
   QuoteIcon,
   RotateCwIcon,
   SparklesIcon,
-  TerminalIcon,
-  XIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
 import { ActionCard } from "@/components/chat/action-card";
@@ -25,8 +20,7 @@ import { DigestSection } from "@/components/chat/digest-section";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { PromptComposer } from "@/components/chat/prompt-composer";
 import { WelcomeSetup } from "@/components/chat/welcome-setup";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,14 +47,6 @@ import {
   useMessageScroller,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
   Trace,
@@ -115,7 +101,6 @@ export function ChatView() {
   const fillComposer = useWorkspaceStore((s) => s.fillComposer);
   const setComposerQuote = useWorkspaceStore((s) => s.setComposerQuote);
   const openMemoriesView = useWorkspaceStore((s) => s.openMemoriesView);
-  const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
   const openAppSettings = useWorkspaceStore((s) => s.openAppSettings);
   const connectorAccounts = useWorkspaceStore((s) => s.connectorAccounts);
   const resolvingPendingIds = useWorkspaceStore((s) => s.resolvingPendingIds);
@@ -139,18 +124,12 @@ export function ChatView() {
     () => extractWhatsAppContactNames(connectorAccounts),
     [connectorAccounts],
   );
-  const topicTrigger = useRef<HTMLButtonElement>(null);
-
   const topicObj =
     space.topics.find((t) => t.id === activeTopic) ?? space.topics[0]!;
   const isFiltered = activeTopic !== "all";
   const hasMultipleTopics = space.topics.length > 2;
   const modelReady = !hasSettings || Boolean(leadProvider?.hasSecret);
   const scopeReady = space.scopes.some((s) => s.enabled && s.icon !== "folder");
-  const memoryReady = space.memories.length > 0;
-  const leadBot =
-    space.bots.find((b) => b.isLead ?? b.id.startsWith("lead")) ?? space.bots[0];
-  const leadAvatar = leadBot?.avatar || "L";
   const workerBots = space.bots.filter(
     (b) => !(b.isLead ?? b.id.startsWith("lead")),
   );
@@ -205,13 +184,6 @@ export function ChatView() {
       pendingId: item.id,
     });
   }
-  const lastLeadMsgId = useMemo(() => {
-    for (let i = visibleMessages.length - 1; i >= 0; i--) {
-      if (visibleMessages[i]?.kind === "lead") return visibleMessages[i]!.id;
-    }
-    return null;
-  }, [visibleMessages]);
-
   const today = new Date();
   const datedMessages = visibleMessages.flatMap<ThreadMessage | { kind: "date"; id: string; label: string }>((message, index) => {
     const date = message.createdAt ? new Date(message.createdAt) : today;
@@ -254,13 +226,10 @@ export function ChatView() {
     }
   }
 
-  const [moreExamples, setMoreExamples] = useState(false);
   const starterPrompts = [
     scopeReady ? "帮我梳理今天最需要优先处理的三件事" : "帮我给下面的待办排个优先级：",
     "记住一条偏好：回复尽量简短，先给结论再列要点",
-    ...(scopeReady
-      ? ["查一下已绑定数据源最近的更新，给我做份简报"]
-      : ["如何把本地代码目录或外部工具接入这个空间？"]),
+    ...(scopeReady ? ["查一下已绑定数据源最近的更新，给我做份简报"] : []),
   ];
 
   const retryFailedActionCard = (pendingItem: (typeof space.pendingItems)[number]) => {
@@ -277,69 +246,9 @@ export function ChatView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Main Pane Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <span className="min-w-0 truncate text-base font-semibold tracking-tight text-foreground" title={space.name}>
-          {space.name}
-        </span>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <Select
-            value={activeTopic}
-            onValueChange={(topic) => {
-              if (topic === "__manage_topics__") {
-                openSpaceSettings("general");
-                return;
-              }
-              if (topic) setActiveTopic(topic);
-            }}
-          >
-            <SelectTrigger
-              ref={topicTrigger}
-              size="sm"
-              aria-label="按主题筛选"
-              className={cn("max-w-44", isFiltered && "text-info-foreground")}
-            >
-              <SelectValue>
-                {isFiltered && <StatusDot tone={topicObj.dot} />}
-                <span className="truncate">{isFiltered ? topicObj.name : "全部主题"}</span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {space.topics.map((topic) => (
-                  <SelectItem key={topic.id} value={topic.id}>
-                    {topic.id !== "all" && <StatusDot tone={topic.dot} />}
-                    {topic.name}
-                  </SelectItem>
-                ))}
-                <SelectItem value="__manage_topics__" className="text-muted-foreground">
-                  <PlusIcon className="size-3.5" />
-                  <span>管理 / 新建主题…</span>
-                </SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {isFiltered && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="清除主题筛选"
-              onClick={() => {
-                setActiveTopic("all");
-                topicTrigger.current?.focus();
-              }}
-            >
-              <XIcon />
-            </Button>
-          )}
-        </div>
-      </div>
-
       {/* Sticky pending banner when right pane is collapsed */}
       {rightClosed && pendingList.length > 0 && (
-        <div className="flex shrink-0 items-center justify-between gap-2 bg-warning/10 px-5 py-1.5 text-xs text-warning-foreground shadow-[inset_0_-1px_0_var(--border)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5 py-2 text-xs text-foreground">
           <button
             type="button"
             onClick={() => {
@@ -350,16 +259,16 @@ export function ChatView() {
             }}
             className="flex min-w-0 items-center gap-2 text-left hover:underline"
           >
-            <StatusDot tone="warning" pulse />
+            <StatusDot tone="warning" />
             <span className="truncate font-medium">
-              有 {pendingList.length} 项待我拍板：{pendingList[0]!.shortTitle}
+              待我拍板 {pendingList.length} · {pendingList[0]!.shortTitle}
             </span>
           </button>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            className="h-6 shrink-0 px-2 text-xs text-warning-foreground hover:bg-warning/15 hover:text-warning-foreground"
+            className="shrink-0"
             onClick={toggleRight}
           >
             展开右侧栏
@@ -371,172 +280,70 @@ export function ChatView() {
       <MessageScrollerProvider autoScroll>
         <MessageJump target={highlightedElementId} />
         <MessageScroller className="flex-1">
-          <MessageScrollerViewport className="px-6 py-5">
-            <MessageScrollerContent className="mx-auto max-w-[700px] gap-[22px]">
+          <MessageScrollerViewport className="px-6 py-5" style={{ scrollbarGutter: "stable both-edges" }}>
+            <MessageScrollerContent className="mx-auto max-w-[700px]">
               {isHydrating ? (
                 <MessageScrollerItem messageId="hydrating-skeleton">
                   <div className="flex flex-col gap-5 py-6">
-                    <div className="flex items-start gap-2.5">
-                      <Skeleton className="size-[22px] shrink-0 rounded-full" />
-                      <div className="flex flex-1 flex-col gap-2">
-                        <Skeleton className="h-3.5 w-28" />
-                        <Skeleton className="h-4 w-full max-w-[460px]" />
-                        <Skeleton className="h-4 w-3/4 max-w-[360px]" />
-                      </div>
+                    <div className="flex flex-col gap-2">
+                      <Skeleton className="h-3.5 w-28" />
+                      <Skeleton className="h-4 w-full max-w-[460px]" />
+                      <Skeleton className="h-4 w-3/4 max-w-[360px]" />
                     </div>
                     <div className="flex justify-end">
                       <Skeleton className="h-10 w-56 rounded-2xl" />
                     </div>
-                    <div className="flex items-start gap-2.5">
-                      <Skeleton className="size-[22px] shrink-0 rounded-full" />
-                      <div className="flex flex-1 flex-col gap-2">
-                        <Skeleton className="h-3.5 w-24" />
-                        <Skeleton className="h-16 w-full max-w-[520px] rounded-xl" />
-                      </div>
+                    <div className="flex flex-col gap-2">
+                      <Skeleton className="h-3.5 w-24" />
+                      <Skeleton className="h-16 w-full max-w-[520px] rounded-xl" />
                     </div>
                   </div>
                 </MessageScrollerItem>
               ) : visibleMessages.length === 0 ? (
                 <MessageScrollerItem messageId="empty-space">
                   {isFiltered ? (
-                    <div className="my-12 flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-8 text-center">
-                      <Avatar className="size-9">
-                        <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
-                          {leadAvatar}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="space-y-1">
-                        <div className="text-base font-semibold text-foreground">
-                          「{topicObj.name}」暂无消息
-                        </div>
-                        <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">
-                          可以直接在下方开始该主题的对话，或切换回全部主题查看历史记录。
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-1 h-7 rounded-lg px-3 text-xs"
-                        onClick={() => setActiveTopic("all")}
-                      >
+                    <Empty className="my-12">
+                      <EmptyHeader>
+                        <EmptyTitle className="text-base">「{topicObj.name}」暂无消息</EmptyTitle>
+                      </EmptyHeader>
+                      <Button size="sm" variant="secondary" onClick={() => setActiveTopic("all")}>
                         查看全部主题
                       </Button>
-                    </div>
+                    </Empty>
                   ) : !modelReady ? (
                     <WelcomeSetup />
                   ) : (
-                    <div className="my-8 flex flex-col gap-4 rounded-2xl bg-surface p-6">
-                      <div className="flex items-center gap-3">
-                        <Avatar className="size-10">
-                          <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
-                            {leadAvatar}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <div className="text-base font-semibold text-foreground">
-                            欢迎来到「{space.name}」
-                          </div>
-                          <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
-                            这里不需要新建会话：你可以直接交代任务、让我记住习惯，或接入外部工具一起打理。
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Onboarding progress checklist */}
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          onClick={() => openAppSettings("models")}
-                          className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-left text-xs ring-1 ring-border transition-colors hover:bg-accent/60"
-                        >
-                          <span className={cn(
-                            "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-                            verification === "verified" ? "bg-success/15 text-success-foreground" : "bg-muted text-muted-foreground",
-                          )}>
-                            {verification === "verified" ? <CheckIcon className="size-3" /> : <KeyRoundIcon className="size-3" />}
-                          </span>
-                          <span className="font-medium text-foreground">
-                            {verification === "verified" ? "对话模型已验证"
-                              : verification === "untested" ? "密钥已保存，未验证"
-                              : verification === "failed" ? "验证失败，检查设置"
-                              : "对话模型设置"}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setView("scopes")}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2.5 text-left text-xs ring-1 ring-border transition-colors hover:bg-accent/60"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-                                scopeReady
-                                  ? "bg-success/15 text-success-foreground"
-                                  : "bg-muted text-muted-foreground",
-                              )}
-                            >
-                              {scopeReady ? <CheckIcon className="size-3" /> : <PlugIcon className="size-3" />}
-                            </span>
-                            <span className="font-medium text-foreground">
-                              {scopeReady ? "已接入外部连接" : "连接第一个工具"}
-                            </span>
-                          </span>
-                          {!scopeReady && <ArrowRightIcon className="size-3.5 text-muted-foreground" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            fillComposer("请帮我记住：回复尽量简短，先给结论再列要点")
-                          }
-                          className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2.5 text-left text-xs ring-1 ring-border transition-colors hover:bg-accent/60"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-                                memoryReady
-                                  ? "bg-success/15 text-success-foreground"
-                                  : "bg-muted text-muted-foreground",
-                              )}
-                            >
-                              {memoryReady ? <CheckIcon className="size-3" /> : <SparklesIcon className="size-3" />}
-                            </span>
-                            <span className="font-medium text-foreground">
-                              {memoryReady ? "已沉淀空间记忆" : "让我记住一件事"}
-                            </span>
-                          </span>
-                          {!memoryReady && <ArrowRightIcon className="size-3.5 text-muted-foreground" />}
-                        </button>
-                      </div>
-
-                      {/* Starter prompts */}
-                      <div className="flex flex-col gap-1.5">
-                        <div className="text-xs font-medium text-muted-foreground">
-                          可以直接这样开始
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {starterPrompts.slice(0, moreExamples ? undefined : 1).map((prompt) => (
-                            <button
-                              key={prompt}
-                              type="button"
-                              onClick={() => fillComposer(prompt)}
-                              className="min-h-8 rounded-lg bg-background px-3 py-1.5 text-left text-xs text-muted-foreground ring-1 ring-border transition-colors hover:bg-accent hover:text-foreground"
-                            >
-                              {prompt}
-                            </button>
-                          ))}
+                    <Empty className="mx-auto mt-12 max-w-md items-start text-left">
+                      <EmptyHeader>
+                        <EmptyTitle className="text-lg font-semibold">今天想先做什么？</EmptyTitle>
+                      </EmptyHeader>
+                      <EmptyContent className="-mx-2 items-stretch gap-1">
+                        {starterPrompts.map((prompt) => (
                           <Button
+                            key={prompt}
                             variant="ghost"
-                            size="xs"
-                            aria-expanded={moreExamples}
-                            onClick={() => setMoreExamples((value) => !value)}
+                            className="h-auto justify-start py-2 text-left font-normal whitespace-normal text-muted-foreground"
+                            onClick={() => fillComposer(prompt)}
                           >
-                            {moreExamples ? "收起" : "更多示例"}
+                            {prompt}
                           </Button>
-                        </div>
-                      </div>
-                    </div>
+                        ))}
+                        {!scopeReady && (
+                          <Button variant="ghost" className="justify-start font-normal text-muted-foreground" onClick={() => setView("scopes")}>
+                            连接本地目录或外部工具
+                          </Button>
+                        )}
+                        {(verification === "untested" || verification === "failed") && (
+                          <Button
+                            variant="secondary"
+                            className="mt-2 self-start"
+                            onClick={() => openAppSettings("models")}
+                          >
+                            {verification === "failed" ? "验证失败，检查模型设置" : "密钥已保存，验证模型"}
+                          </Button>
+                        )}
+                      </EmptyContent>
+                    </Empty>
                   )}
                 </MessageScrollerItem>
               ) : null}
@@ -545,7 +352,7 @@ export function ChatView() {
                 if (msg.kind === "date") {
                   return (
                     <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
-                      <Marker variant="separator" className="text-xs">
+                      <Marker className="justify-center text-xs tabular-nums">
                         <MarkerContent>{msg.label}</MarkerContent>
                       </Marker>
                     </MessageScrollerItem>
@@ -564,57 +371,32 @@ export function ChatView() {
                       <div
                         id={`msg-${msg.id}`}
                         className={cn(
-                          "flex flex-col gap-2 rounded-2xl",
+                          "flex min-w-0 flex-col gap-2 rounded-2xl",
                           highlightedElementId === `msg-${msg.id}` &&
                             "lila-arrive-highlight",
                         )}
                       >
-                        <MessageHeader className="gap-2 px-0">
-                          <span className="flex items-center gap-2">
-                            <Avatar size="sm" className="size-6">
-                              <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
-                                {leadAvatar}
-                              </AvatarFallback>
-                            </Avatar>
-                            <span className="text-sm font-semibold text-foreground">
-                              {msg.author}
-                            </span>
-                            <Badge
-                              variant="secondary"
-                              className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
-                            >
-                              {msg.tag}
-                            </Badge>
-                          </span>
-                        </MessageHeader>
-
-                        <div className="flex flex-col gap-1.5 pl-8">
-                          <DigestSection
-                            title={
-                              msg.tag && msg.tag !== "定时简报"
-                                ? `${msg.tag} · ${msg.time}`
-                                : `跨系统事务简报 · ${msg.time}`
-                            }
-                            filtered={isFiltered}
-                            summary={msg.summary}
-                            sources={msg.sources}
-                            sections={sections}
-                            archivedCount={msg.archivedCount}
-                            totalCount={msg.totalCount}
-                            workerBots={workerBots}
-                            onAskTopic={(prompt) => fillComposer(prompt)}
-                            onQuoteItem={(label, snippet) =>
-                              setComposerQuote({ label, snippet })
-                            }
-                            onAssignBot={(_botName, prompt) =>
-                              fillComposer(prompt)
-                            }
-                            onViewFeed={() => setView("feed")}
-                          />
-                          <MessageFooter className="flex items-center gap-1.5 px-0 text-xs font-normal text-muted-foreground/75 tabular-nums">
-                            <span>{msg.time}</span>
-                          </MessageFooter>
-                        </div>
+                        <DigestSection
+                          title={msg.tag || "跨系统事务简报"}
+                          filtered={isFiltered}
+                          summary={msg.summary}
+                          sources={msg.sources}
+                          sections={sections}
+                          archivedCount={msg.archivedCount}
+                          totalCount={msg.totalCount}
+                          workerBots={workerBots}
+                          onAskTopic={(prompt) => fillComposer(prompt)}
+                          onQuoteItem={(label, snippet) =>
+                            setComposerQuote({ label, snippet })
+                          }
+                          onAssignBot={(_botName, prompt) =>
+                            fillComposer(prompt)
+                          }
+                          onViewFeed={() => setView("feed")}
+                        />
+                        <MessageFooter className="flex items-center gap-1.5 px-0 text-xs font-normal text-muted-foreground tabular-nums">
+                          <span>{msg.author} · {msg.time}</span>
+                        </MessageFooter>
                       </div>
                     </MessageScrollerItem>
                   );
@@ -684,9 +466,9 @@ export function ChatView() {
                               </BubbleContent>
                             </Bubble>
                           )}
-                          <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-xs font-normal text-muted-foreground/75 tabular-nums">
+                          <MessageFooter className="flex items-center justify-end gap-1.5 px-0.5 text-xs font-normal text-muted-foreground tabular-nums">
                             {hasText && (
-                              <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+                              <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
                                 <Button
                                   type="button"
                                   variant="ghost"
@@ -777,31 +559,18 @@ export function ChatView() {
                     contactNames,
                   );
                   const hasContent = displayContent.trim().length > 0;
-                  const isLastLead = msg.id === lastLeadMsgId;
                   const attachedApprovals = attachedApprovalsByLeadId.get(msg.id) ?? [];
                   return (
                     <MessageScrollerItem key={msg.id} data-thread-id={msg.id} messageId={msg.id}>
                       <div id={`msg-${msg.id}`} className="group/msg flex flex-col gap-2">
                         <MessageHeader className="gap-2 px-0">
-                          <span className="flex items-center gap-2">
-                            <Avatar size="sm" className="size-6">
-                              <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
-                                {leadAvatar}
-                              </AvatarFallback>
-                            </Avatar>
-                            <span className="text-sm font-semibold text-foreground" title={msg.modelLabel}>
-                              {msg.author}
-                            </span>
-                            {msg.tag !== "回复" && <Badge
-                              variant="secondary"
-                              className="h-5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground"
-                            >
-                              {msg.tag}
-                            </Badge>}
+                          <span className="text-sm font-semibold text-foreground" title={msg.modelLabel}>
+                            {msg.author}
                           </span>
+                          {msg.tag && msg.tag !== "回复" && <span>{msg.tag}</span>}
                         </MessageHeader>
 
-                        <div className="flex min-w-0 flex-col gap-2 pl-8">
+                        <div className="flex min-w-0 flex-col gap-2">
                           {msg.error && displayContent && displayContent !== msg.error && (
                             <MarkdownContent content={displayContent} />
                           )}
@@ -856,23 +625,20 @@ export function ChatView() {
                           )}
 
                           {(msg.trace || msg.memoryNote) && (
-                            <Trace className="pt-0.5">
+                            <Trace className="gap-0.5 pt-0.5">
                               {msg.trace && (
                                 <button
                                   type="button"
                                   onClick={() => openTaskSheet(msg.trace?.taskId)}
-                                  className="flex w-full! items-center justify-between gap-2.5 rounded-[9px] bg-surface px-3 py-2 text-left transition-colors hover:bg-accent"
+                                  className="-mx-1.5 flex min-h-7 items-center px-1.5 text-left transition-colors hover:bg-surface"
                                 >
-                                  <TraceLine className="w-full justify-between text-sm">
+                                  <TraceLine className="text-xs">
                                     <span className="flex min-w-0 items-center gap-2">
                                       <StatusDot tone={msg.trace.tone} />
-                                      <TraceIcon>
-                                        <TerminalIcon className="size-3.5" />
-                                      </TraceIcon>
                                       <TraceTitle className="font-medium text-foreground">
                                         {msg.trace.bot} · {msg.trace.title}
                                       </TraceTitle>
-                                      <TraceDescription className="truncate text-xs">
+                                      <TraceDescription className="max-w-[45%] truncate text-xs text-muted-foreground">
                                         {msg.trace.desc}
                                       </TraceDescription>
                                     </span>
@@ -889,14 +655,14 @@ export function ChatView() {
                                   onClick={() =>
                                     openMemoriesView(msg.memoryNote!.memoryId)
                                   }
-                                  className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-[7px] bg-surface px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                  className="-mx-1.5 inline-flex min-h-7 w-fit max-w-full items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
                                 >
                                   <SparklesIcon className="size-3 shrink-0" />
                                   <span className="truncate">
                                     {msg.memoryNote.text}
                                   </span>
-                                  <span className="shrink-0 font-medium text-info-foreground">
-                                    查看 / 编辑
+                                  <span className="shrink-0 font-medium">
+                                    查看记忆
                                   </span>
                                 </button>
                               )}
@@ -949,7 +715,7 @@ export function ChatView() {
                             </div>
                           )}
 
-                          <MessageFooter className="flex items-center gap-1.5 px-0 text-xs font-normal text-muted-foreground/75 tabular-nums">
+                          <MessageFooter className="flex items-center gap-1.5 px-0 text-xs font-normal text-muted-foreground tabular-nums">
                             <span>{msg.time}</span>
                             {hasMultipleTopics && msgTopicObj && msgTopicObj.id !== "all" && (
                               <DropdownMenu>
@@ -986,12 +752,7 @@ export function ChatView() {
                             )}
                             {!msg.streaming && !msg.error && hasContent && (
                               <span
-                                className={cn(
-                                  "inline-flex items-center gap-0.5 transition-opacity",
-                                  isLastLead
-                                    ? "opacity-100"
-                                    : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100",
-                                )}
+                                className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"
                               >
                                 <Button
                                   type="button"

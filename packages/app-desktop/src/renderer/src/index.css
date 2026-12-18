@@ -203,7 +203,6 @@
 .lila-panes-grid {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 6px;
 }
 .lila-panes-grid.subview {
   grid-template-columns: auto minmax(0, 1fr);
@@ -237,11 +236,18 @@
   width: 112px;
 }
 
-@media (max-width: 1200px) {
-  .lila-left-pane {
-    width: 52px;
+@media (min-width: 1188px) and (max-width: 1220px) {
+  .lila-left-pane .lila-nav-btn {
+    padding-inline: 6px;
+    gap: 4px;
   }
-  .lila-left-slot,
+}
+
+@media (width < 1188px) {
+  .lila-left-slot {
+    min-width: fit-content;
+    justify-content: center;
+  }
   .lila-left-slot.left-closed {
     width: auto;
   }
@@ -271,29 +277,25 @@
 
 .lila-pane {
   border-radius: 10px;
-  border: 1px solid var(--border);
   background: var(--background);
-  background-clip: padding-box;
-  box-shadow:
-    0 1px 2px --alpha(var(--color-black) / 4%),
-    0 2px 6px --alpha(var(--color-black) / 3%);
 }
-.dark .lila-pane {
-  box-shadow: 0 2px 8px --alpha(var(--color-black) / 45%);
+
+/* The reading area and its resizable inspector share a single surface. */
+.lila-panes-grid:not(.subview, .right-closed):has(.lila-right-pane) > main {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.lila-right-pane > aside {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--border);
 }
 
 .lila-composer-ring {
-  box-shadow:
-    0 0 0 1px var(--input),
-    0 1px 2px --alpha(var(--color-black) / 2.5%);
-}
-.dark .lila-composer-ring {
   box-shadow: 0 0 0 1px var(--input);
 }
 .lila-composer-ring:focus-within {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--ring) 20%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 
 /* Thin subtle scrollbars (consistent across light & dark modes) */

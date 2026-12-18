@@ -6,12 +6,9 @@ import { PANE, selectRightClosed } from "@/store/workspace-store";
 import {
   AlertCircleIcon,
   AtSignIcon,
-  BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ClockIcon,
   FileDiffIcon,
-  HistoryIcon,
   PlusIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
@@ -30,7 +27,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  formatCronHuman,
   formatElapsedDuration,
   TASK_STATUS_META,
 } from "@/lib/formatters";
@@ -54,7 +50,6 @@ export function RightPane({
   const openTaskSheet = useWorkspaceStore((s) => s.openTaskSheet);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const mentionMember = useWorkspaceStore((s) => s.mentionMember);
-  const setView = useWorkspaceStore((s) => s.setView);
   const openSpaceSettings = useWorkspaceStore((s) => s.openSpaceSettings);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -164,13 +159,6 @@ export function RightPane({
     (a) =>
       activeTopic === "all" || a.topic === "all" || a.topic === activeTopic,
   );
-  const activeSchedules = space.schedules.filter((sc) => sc.enabled);
-  const isQuietSpace =
-    sortedPending.length === 0 &&
-    attentionTasks.length === 0 &&
-    runningBots.length === 0 &&
-    artifacts.length === 0;
-
   return (
     <div
       ref={containerRef}
@@ -183,7 +171,7 @@ export function RightPane({
         embedded && "flex-1",
       )}
     >
-      {/* Centered drag handle in the 6px gap between center and right panes (double-click resets to 256px) */}
+      {/* Keep the resize target centered on the divider. */}
       <div
         hidden={embedded || compact}
         role="separator"
@@ -209,7 +197,7 @@ export function RightPane({
         }}
         onPointerDown={startResize}
         onDoubleClick={() => setRightPaneWidth(PANE.default)}
-        className="group/handle absolute inset-y-2.5 -left-[8px] z-20 flex w-[10px] cursor-col-resize justify-center"
+        className="group/handle absolute inset-y-2.5 -left-[5px] z-20 flex w-[10px] cursor-col-resize justify-center"
       >
         <span
           className={cn(
@@ -227,17 +215,16 @@ export function RightPane({
           !embedded && "lila-pane",
         )}
       >
-        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-2.5 pt-3 pb-5">
+        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 pt-5 pb-5">
           {/* 1. Pending Approvals (ALWAYS FIRST — strictly 1:1 with pendingItems) */}
           {sortedPending.length > 0 && (
             <section className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+              <div className="flex items-center justify-between px-2 pb-0.5 text-xs font-medium text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  <StatusDot tone="warning" pulse />
                   <span>待我拍板</span>
                   <Badge
                     variant="secondary"
-                    className="h-5 rounded-md bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
+                    className="h-5 rounded-md bg-warning/10 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
                   >
                     {sortedPending.length}
                   </Badge>
@@ -275,10 +262,7 @@ export function RightPane({
                             {item.shortTitle}
                           </span>
                         </div>
-                        <StatusDot
-                          tone={item.kind === "command" ? "destructive" : "warning"}
-                          className="mt-1.5 shrink-0"
-                        />
+                        {item.kind === "command" && <StatusDot tone="destructive" className="mt-1.5 shrink-0" />}
                       </div>
                       <span className="flex w-full min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground">
                         <span className="truncate">{item.shortMeta}</span>
@@ -298,9 +282,8 @@ export function RightPane({
           {/* 1b. Attention Tasks (Failed / Interrupted tasks clearly separated from approvals) */}
           {attentionTasks.length > 0 && (
             <section className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+              <div className="flex items-center justify-between px-2 pb-0.5 text-xs font-medium text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  <StatusDot tone="destructive" />
                   <span>需排查异常</span>
                   <Badge
                     variant="secondary"
@@ -324,7 +307,7 @@ export function RightPane({
                       key={t.id}
                       type="button"
                       onClick={() => openTaskSheet(t.id)}
-                      className="group flex min-h-9 w-full flex-col gap-0.5 rounded-lg bg-destructive/5 px-2 py-2 text-left transition-colors hover:bg-destructive/10 active:scale-[0.99]"
+                      className="group flex min-h-9 w-full flex-col gap-0.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-destructive/10 active:scale-[0.99]"
                     >
                       <div className="flex w-full items-start justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -338,7 +321,7 @@ export function RightPane({
                         </span>
                       </div>
                       <span className="truncate pl-5 text-xs text-muted-foreground">
-                        {botName} · 查看详情与恢复
+                        {botName}
                       </span>
                     </button>
                   );
@@ -350,11 +333,8 @@ export function RightPane({
           {/* 2. Running Tasks (shown when any worker is actively running) */}
           {runningBots.length > 0 && (
             <section className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+              <div className="flex items-center justify-between px-2 pb-0.5 text-xs font-medium text-muted-foreground">
                 <span>进行中的任务</span>
-                <span className="tabular-nums text-muted-foreground/75">
-                  {runningBots.length}
-                </span>
               </div>
               <div className="flex flex-col gap-1">
                 {runningBots.map((bot) => {
@@ -368,35 +348,18 @@ export function RightPane({
                       key={bot.id}
                       type="button"
                       onClick={() => openTaskSheet(bot.taskId)}
-                      className="group flex w-full flex-col gap-1.5 rounded-lg bg-surface px-2.5 py-2 text-left transition-colors hover:bg-muted/70 active:scale-[0.99]"
+                      className="flex w-full flex-col gap-1 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55"
                     >
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Avatar size="sm" className="size-6">
-                            <AvatarFallback className="bg-background text-xs font-semibold text-foreground ring-1 ring-border">
-                              {bot.avatar}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {bot.name}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                      <span className="line-clamp-2 text-sm leading-snug font-medium wrap-anywhere">
+                        {bot.taskTitle}
+                      </span>
+                      <div className="flex w-full min-w-0 flex-col gap-1">
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
                           <StatusDot tone={bot.tone} />
-                          <span>{elapsed || bot.status}</span>
+                          <span className="truncate">{bot.name} · {elapsed || bot.status}</span>
                         </span>
-                      </div>
-                      <div className="flex w-full flex-col gap-1 pl-8">
-                        <div className="flex min-w-0 items-center justify-between gap-1.5">
-                          <span className="truncate text-xs text-foreground">
-                            {bot.taskTitle}
-                          </span>
-                          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
-                        </div>
                         {isRunning && bot.taskDesc && (
-                          <span className="truncate text-xs text-muted-foreground">
-                            {bot.taskDesc}
-                          </span>
+                          <span className="truncate text-xs text-muted-foreground">{bot.taskDesc}</span>
                         )}
                         {isRunning && (
                           <span className="mt-0.5 block h-[3px] w-full overflow-hidden rounded-full bg-foreground/8">
@@ -414,7 +377,7 @@ export function RightPane({
           {/* 3. Recent Artifacts */}
           {artifacts.length > 0 && (
             <section className="flex flex-col gap-1">
-              <div className="flex items-center justify-between px-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+              <div className="flex items-center justify-between px-2 pb-0.5 text-xs font-medium text-muted-foreground">
                 <span>最近产出</span>
               </div>
 
@@ -450,7 +413,6 @@ export function RightPane({
                         </span>
                       </span>
                     </span>
-                    <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground" />
                   </button>
                 ))}
               </div>
@@ -459,8 +421,8 @@ export function RightPane({
 
           {/* 4. Space Team (compact, predictable click menu) */}
           <section className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between px-1.5 text-xs font-semibold text-muted-foreground">
-              <span>空间团队 ({space.bots.length})</span>
+            <div className="flex items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+              <span>空间团队</span>
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -479,7 +441,7 @@ export function RightPane({
               </Tooltip>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 px-1">
+            <div className="flex flex-col gap-0.5">
               {space.bots.map((bot) => {
                 const isLead = bot.isLead ?? bot.id.startsWith("lead");
                 const botTasks = allTasks.filter((t) => t.botId === bot.id);
@@ -492,24 +454,19 @@ export function RightPane({
                         <button
                           type="button"
                           title={`${bot.name} · ${bot.status}`}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-surface px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
+                          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors hover:bg-muted/55 aria-expanded:bg-muted"
                         />
                       }
                     >
-                      <Avatar size="sm" className="size-5">
-                        <AvatarFallback
-                          className={cn(
-                            "text-xs font-semibold",
-                            isLead
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-background text-foreground ring-1 ring-border",
-                          )}
-                        >
+                      <Avatar size="sm" className="size-6">
+                        <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
                           {bot.avatar}
                         </AvatarFallback>
                       </Avatar>
-                      <span className="max-w-[76px] truncate">{bot.name}</span>
-                      {bot.tone !== "muted" && <StatusDot tone={bot.tone} />}
+                      <span className="truncate">{bot.name}</span>
+                      <span className="ml-auto max-w-1/2 truncate text-xs text-muted-foreground">
+                        {isLead ? "总管" : bot.status}
+                      </span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-56">
                       <div className="px-2 py-1.5">
@@ -557,11 +514,11 @@ export function RightPane({
               <div className="pt-1">
                 <button
                   type="button"
+                  aria-expanded={showTaskHistory}
                   onClick={() => setShowTaskHistory((v) => !v)}
                   className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
                 >
                   <span className="inline-flex items-center gap-1.5">
-                    <HistoryIcon className="size-3.5" />
                     <span>
                       后台任务记录 ({hasMore ? "最近 " : ""}
                       {history.length})
@@ -632,48 +589,6 @@ export function RightPane({
               </div>
             )}
           </section>
-
-          {/* 5. Quiet-state context anchor (prevents 85% blank pane on light spaces) */}
-          {isQuietSpace && (
-            <section className="flex flex-col gap-2 px-1">
-              <div className="rounded-xl bg-surface p-3 text-xs leading-relaxed text-muted-foreground">
-                <div className="font-medium text-foreground">暂无待拍板与后台任务</div>
-                <p className="mt-1">
-                  写操作确认卡片、阻塞提问与专业成员的异步执行进度会自动置顶在此，不会被长对话刷走。
-                </p>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setView("memories")}
-                  className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <BookOpenIcon className="size-3.5 shrink-0" />
-                    <span>空间记忆</span>
-                  </span>
-                  <span className="tabular-nums text-muted-foreground/75">
-                    {space.memories.length} 条
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSpaceSettings("schedules")}
-                  className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <ClockIcon className="size-3.5 shrink-0" />
-                    <span>定时汇报</span>
-                  </span>
-                  <span className="max-w-[110px] truncate tabular-nums text-muted-foreground/75">
-                    {activeSchedules.length > 0
-                      ? formatCronHuman(activeSchedules[0]!.cron)
-                      : "未开启"}
-                  </span>
-                </button>
-              </div>
-            </section>
-          )}
         </div>
       </aside>
     </div>

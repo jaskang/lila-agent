@@ -904,7 +904,7 @@ export function ScopesView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Top Bar */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-2">
         <div className="flex items-center gap-2">
           <span className="text-base font-semibold tracking-tight">空间连接</span>
           {lastSyncedLabel && (
@@ -954,14 +954,15 @@ export function ScopesView() {
               return "local";
             };
             return (
-              <section className="rounded-xl bg-surface px-4 py-3 ring-1 ring-border/70">
+              <section className="py-1">
                 <button
                   type="button"
+                  aria-expanded={showEnabledSummary}
                   onClick={() => setShowEnabledSummary((v) => !v)}
                   className="flex w-full items-center justify-between gap-2 text-left text-xs"
                 >
                   <span className="flex items-center gap-2 font-medium text-foreground">
-                    <span>当前空间已生效连接</span>
+                    <span>已启用的连接</span>
                     <Badge
                       variant="secondary"
                       className="h-5 rounded-md bg-success/10 px-1.5 text-xs font-medium text-success-foreground tabular-nums"
@@ -970,7 +971,7 @@ export function ScopesView() {
                     </Badge>
                   </span>
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    <span>{showEnabledSummary ? "收起清单" : "展开盘点"}</span>
+                    <span>{showEnabledSummary ? "收起清单" : "查看清单"}</span>
                     {showEnabledSummary ? (
                       <ChevronDownIcon className="size-3.5" />
                     ) : (
@@ -1067,19 +1068,14 @@ export function ScopesView() {
                     className={cn(
                       "group/card flex flex-col gap-2 rounded-xl p-3 text-left transition-all duration-150 active:scale-[0.99]",
                       selected
-                        ? "bg-info/8 shadow-2xs ring-1 ring-info/45"
-                        : "bg-surface/80 ring-1 ring-border/70 hover:bg-surface hover:ring-foreground/20",
+                        ? "bg-accent ring-1 ring-ring/60"
+                        : "bg-surface/70 hover:bg-muted",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className={cn(
-                            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors",
-                            selected
-                              ? "bg-info/15 text-info-foreground"
-                              : "bg-background text-muted-foreground ring-1 ring-border group-hover/card:text-foreground",
-                          )}
+                          className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground group-hover/card:text-foreground"
                         >
                           <ChannelGlyph icon={source.icon} />
                         </span>
@@ -1088,21 +1084,11 @@ export function ScopesView() {
                         </span>
                       </div>
 
-                      {statusBadgeLabel ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-5 shrink-0 rounded-md bg-success/10 px-1.5 text-xs font-medium text-success-foreground tabular-nums"
-                        >
-                          {statusBadgeLabel}
-                        </Badge>
-                      ) : primaryAcc ? (
-                        <Badge
-                          variant="secondary"
-                          className="h-5 shrink-0 rounded-md bg-background px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border"
-                        >
-                          已连接
-                        </Badge>
-                      ) : null}
+                      {(statusBadgeLabel || primaryAcc) && (
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                          {statusBadgeLabel || "已连接"}
+                        </span>
+                      )}
                     </div>
 
                     <div

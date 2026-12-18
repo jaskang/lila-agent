@@ -2,14 +2,11 @@ import type { ModelProviderKind } from "@lila/protocol";
 import {
   AlertCircleIcon,
   ArrowRightIcon,
-  CheckCircle2Icon,
   ExternalLinkIcon,
-  SparklesIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { ModelIdCombobox } from "@/components/overlays/model-id-combobox";
 import { PasswordInput } from "@/components/overlays/password-input";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,21 +62,12 @@ export function WelcomeSetup() {
   };
 
   return (
-    <div className="mx-auto my-8 flex w-full max-w-[540px] flex-col gap-5 rounded-2xl bg-surface p-6">
-      <div className="flex items-start gap-3.5">
-        <Avatar className="size-10 shrink-0">
-          <AvatarFallback className="bg-primary text-sm font-semibold text-primary-foreground">
-            L
-          </AvatarFallback>
-        </Avatar>
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">
-            你好，我是你的桌面助理 Lila
-          </h1>
-          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            这里不需要反复新建聊天：我会在同一个空间里长期记住你的事情、帮你打理邮件与项目，重要操作发出前都会先给你确认。
-          </p>
-        </div>
+    <div className="mx-auto my-10 flex w-full max-w-[480px] flex-col gap-6">
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight">欢迎使用 Lila</h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+          连接模型后就能开始对话。重要操作会先请你确认。
+        </p>
       </div>
 
       <Tabs
@@ -91,7 +79,7 @@ export function WelcomeSetup() {
       >
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="api_key" className="text-xs">
-            API Key 接入（推荐 DeepSeek）
+            API Key 接入
           </TabsTrigger>
           <TabsTrigger value="chatgpt" className="text-xs">
             ChatGPT 账号登录
@@ -99,15 +87,10 @@ export function WelcomeSetup() {
         </TabsList>
 
         <TabsContent value="chatgpt" className="mt-0">
-          <div className="flex flex-col gap-3 rounded-xl bg-background p-4 ring-1 ring-border">
-            <div className="flex flex-col gap-1">
-              <span className="text-sm font-semibold text-foreground">
-                使用 ChatGPT 账号授权
-              </span>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                授权后可直接使用 ChatGPT 套餐额度，无需手动配置 API Key。
-              </p>
-            </div>
+          <div className="flex flex-col gap-4 pt-2">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              登录后使用 ChatGPT 套餐额度，无需 API Key。
+            </p>
             <div className="flex flex-col gap-2">
               <ChatGptLogin onConnected={setConnected} disabled={submitting} />
               {accounts.map((account) =>
@@ -158,20 +141,9 @@ export function WelcomeSetup() {
               e.preventDefault();
               void submit(false);
             }}
-            className="flex flex-col gap-4 rounded-xl bg-background p-4 ring-1 ring-border"
+            className="flex flex-col gap-5 pt-2"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                <SparklesIcon className="size-3.5 text-muted-foreground" />
-                选择模型服务商并填写 API Key
-              </span>
-              <span className="text-xs text-muted-foreground">
-                密钥加密保存在本机
-              </span>
-            </div>
-
-            {/* Provider pill selector */}
-            <div className="flex flex-wrap gap-1.5">
+            <div role="group" aria-label="模型服务商" className="grid grid-cols-3 gap-1.5">
               {QUICK_PROVIDERS.map((p) => {
                 const active = selectedKind === p.kind;
                 return (
@@ -186,15 +158,15 @@ export function WelcomeSetup() {
                       setError(null);
                     }}
                     className={cn(
-                      "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors",
+                      "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors",
                       active
-                        ? "bg-primary text-primary-foreground"
+                        ? "bg-accent text-foreground ring-1 ring-ring"
                         : "bg-surface text-muted-foreground hover:bg-accent hover:text-foreground",
                     )}
                   >
                     <span>{p.label}</span>
                     {p.badge && !active && (
-                      <span className="text-xs text-info-foreground">{p.badge}</span>
+                      <span className="text-xs text-muted-foreground">{p.badge}</span>
                     )}
                   </button>
                 );
@@ -297,7 +269,7 @@ export function WelcomeSetup() {
             </div>
 
             <p className="wrap-anywhere text-xs leading-relaxed text-muted-foreground">
-              历史记录与密钥保存在本机。发起对话时，所需上下文会发送给你选择的模型服务商（{isCustomGateway ? baseUrl || "自定义网关" : preset.name}）。
+              历史记录保存在本机，密钥在本机加密保存。对话所需的上下文会发送至{isCustomGateway ? baseUrl || "自定义网关" : preset.name}。
             </p>
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -334,21 +306,6 @@ export function WelcomeSetup() {
         <ModelBindingDialog settings={settings} profile="lead" initialId={connected}
           onClose={() => setConnected(undefined)} />
       )}
-
-      <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1.5">
-          <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
-          <span>长期记住你的习惯</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
-          <span>重要操作先请你拍板</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <CheckCircle2Icon className="size-3.5 shrink-0 text-success-foreground" />
-          <span>历史记录保存在本机</span>
-        </div>
-      </div>
     </div>
   );
 }

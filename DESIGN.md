@@ -34,12 +34,12 @@ allowedExtendedColorTokens:
 
 ## 1. Visual Principles
 
-- **beui.dev 极简黑白灰基底 + coss 克制语义色**：浅色用 `oklch(94.2% 0 0)` 浅灰壳托起 `#ffffff` 纯白大卡、`96.8%` 柔和内嵌面与 `#171717` 碳黑主操；深色用 `#0a0a0a` 黑曜石壳 → `#171717` 主面板 → `#1f1f1f` 卡片/内嵌面 → `#232323` 浮层 + `8%` 锐利细边；聚焦环走中性灰（`neutral-400` / `neutral-500`），语义信息色用经典蓝（`blue`），不使用青色。
+- **beui.dev 极简黑白灰基底 + coss 克制语义色**：浅色用 `oklch(94.2% 0 0)` 浅灰壳托起 `#ffffff` 纯白工作区、`96.8%` 柔和内嵌面与 `#171717` 碳黑主操；深色用 `#0a0a0a` 黑曜石壳 → `#171717` 主面板 → `#1f1f1f` 卡片/内嵌面 → `#232323` 浮层 + `8%` 锐利细边；聚焦环走中性灰（`neutral-400` / `neutral-500`），语义信息色用经典蓝（`blue`），不使用青色。
 - **正统 shadcn/ui（`base-nova`）底盘**：全套官方 shadcn 组件已完整导入 `components/ui/`，优先直接复用原生组件与内置 `variant`，不手写重复样式。
-- **Tern 式实色壳内圆角面板**：
+- **一体式桌面工作区**：
   - 窗口最外层为精致实色窗壳 `--sidebar`（浅色 `oklch(94.2% 0 0)` / 深色 `#0a0a0a`），在任何桌面或底层窗口上保持 100% 稳定协调、零发灰倒挂；
   - 顶部标题/空间标签栏自然融于窗壳、零底边线，macOS 交通灯垂直居中对齐（`{ x: 16, y: 14 }`），并随浅/深切换实时联动 Electron `nativeTheme.themeSource`；
-  - 下方以均匀 `6px` 壳缝隙内嵌三块统一底色（`--background`）的 `10px` 圆角面板，配贴地微阴影拉出清晰前后层次。
+  - 左侧导航沿用窗壳底色。主内容和右侧状态栏共用一块 `--background` 底色，外沿圆角 `10px`，中间以 `1px` 细线分隔。
 - **去框化，优先 `ring` 与表面明度差**：避免满屏 1px 重边框与“框套框”；内嵌分区优先用 `bg-surface` 与 `bg-background` 的明度交替，必要轮廓使用低透明 `ring-1 ring-border` 或 `ring-1 ring-input`。
 - **色彩克制**：高频交互走纯中性灰阶；彩色仅用于语义状态（经典蓝 `info`、翡翠绿 `success`、琥珀金 `warning`、珊瑚红 `destructive`）。
 
@@ -53,7 +53,7 @@ allowedExtendedColorTokens:
 
 | CSS 变量 | 语义定位 | Light (`:root`) | Dark (`.dark`) |
 | :--- | :--- | :--- | :--- |
-| `--background` | 三块主面板底色、内嵌编辑区纸面底 | `#ffffff` | `#171717` |
+| `--background` | 主工作区底色、内嵌编辑区纸面底 | `#ffffff` | `#171717` |
 | `--foreground` | 主正文、主标题 | `oklch(15% 0 0)` | `oklch(96% 0 0)` |
 | `--card` | 独立卡片、激活空间 Tab、底部输入框底 | `#ffffff` | `#1f1f1f` |
 | `--card-foreground` | 卡片内主文 | `var(--foreground)` | `var(--foreground)` |
@@ -116,8 +116,8 @@ allowedExtendedColorTokens:
   - `text-lg`（`18px`）：欢迎页与空态主标题（配 `font-semibold tracking-tight`）；
   - 计数、Diff、时间统一使用 `tabular-nums`。
 - **轮廓与层次（零自定义阴影变量）**：
-  - 主圆角面板 `.lila-pane`：`bg-background rounded-[10px]` + 单层锐利 `1px solid var(--border)`（`background-clip: padding-box`）+ 柔和贴地阴影（浅色双层微影 `4% + 3%`、深色纯黑外扩散影 `45%`）；
-  - 底部输入框 `.lila-composer-ring`：普通态单层 `1px var(--input)`（浅色配极轻外影），聚焦态 `70% var(--ring)` 细边 + `20% var(--ring)` 柔和外晕；
+  - 主面板 `.lila-pane` 使用 `bg-background`，不叠加阴影和外边框。右侧栏展开时，两块面板在接缝处取消圆角。
+  - 对话与输入框均以 `700px` 为最大宽度。输入框 `.lila-composer-ring` 保留一圈 `1px` 轮廓，聚焦时从 `--input` 切换到 `--ring`。
   - 浮层（`Popover` / `Dialog` / `Sheet`）：严格沿用 `components/ui/` 中 shadcn 官方默认的 `bg-popover`、`ring-1 ring-foreground/10`、`shadow-md` / `shadow-lg`。
 
 ---
@@ -126,15 +126,15 @@ allowedExtendedColorTokens:
 
 | 区域 / 组件 | 表面与轮廓配方 |
 | :--- | :--- |
-| **顶部栏 `TopTitlebar`** | 融于 `bg-sidebar`；激活空间 Tab 用 `bg-card text-card-foreground ring-1 ring-border shadow-2xs`；未激活 Tab 与工具按钮用 `text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground`；左侧栏开关保持中性态（不套用彩色高亮）。 |
-| **左侧导航 `LeftNav`** | 位于 `.lila-pane` 内；激活项 `bg-accent text-accent-foreground font-medium`，普通项 `text-muted-foreground hover:bg-muted/55 hover:text-foreground`，计数 `text-muted-foreground/75 tabular-nums`。 |
+| **顶部栏 `TopTitlebar`** | 空间名称只在标签中显示，选中项采用 `bg-card font-medium text-card-foreground`。主题筛选与搜索并排。外观切换放在「应用设置 → 外观与通用」。 |
+| **左侧导航 `LeftNav`** | 与标题栏共用 `bg-sidebar`，选中项采用 `bg-background font-medium text-foreground`。窄窗显示图标和提示，未汇总动态用小圆点标记。 |
 | **用户气泡 `Bubble[tinted]`** | 直接使用官方 `components/ui/bubble.tsx` 的 `variant="tinted"`（由 `--primary` 相对色自动派生，无需额外变量）。 |
-| **早报块 `DigestSection`** | 主题分组槽用 `bg-surface rounded-xl`；来源胶囊用 `bg-muted text-muted-foreground`；行内代码用 `bg-background text-foreground ring-1 ring-border`；紧急图标用 `text-warning-foreground`；归档计数用 `text-muted-foreground/75`。 |
-| **活动轨迹 `TraceLine` / 记忆条** | 无框 `bg-surface hover:bg-accent rounded-lg`；链接文字用 `text-info-foreground`。 |
-| **签字确认卡 `ActionCard`** | 外槽 `bg-surface rounded-2xl p-1.5`；渠道图标用 `bg-background text-foreground ring-1 ring-border`；内嵌草稿卡用 `bg-background rounded-lg ring-1 ring-border shadow-2xs focus-within:ring-2 focus-within:ring-ring/50`；Diff 跳转栏用 `bg-surface hover:bg-muted border-t border-border`。 |
-| **底部输入框 `PromptComposer`** | `bg-card rounded-2xl lila-composer-ring`；占位符 `placeholder:text-muted-foreground/75`；快捷按钮 `hover:bg-muted/55 hover:text-foreground`；发送按钮标准 `Button default`。 |
-| **右侧栏 `RightPane`** | 空间团队、待我拍板、最近产出三段统一采用无框透明列表行（仅悬停 `hover:bg-muted/55`），成员头像统一 `bg-muted text-foreground`；待拍板与阻塞项仅靠标题旁 `bg-warning/12 text-warning-foreground` 计数徽标与带慢速波纹动效的 `warning` 小圆点轻柔提示。 |
-| **二级视图（设置 / 数据源 / 动态 / 记忆）** | 列表分组卡 `bg-surface rounded-xl`；槽内图标框/小徽标 `bg-background ring-1 ring-border`；槽内输入框 `bg-background`；状态徽标统一用 `bg-{tone}/10 text-{tone}-foreground`。 |
+| **早报块 `DigestSection`** | 标题与来源数量同排，主题之间使用 `border-t border-border/70`。紧急标记用 `text-warning-foreground`，引用和派单工具在悬停或键盘聚焦时显示。 |
+| **活动轨迹 `TraceLine` / 记忆条** | 任务与记忆使用 `text-xs` 行，悬停时显示 `bg-surface`。 |
+| **签字确认卡 `ActionCard`** | 外层使用 `bg-surface rounded-xl p-2`。草稿区使用 `bg-background rounded-lg`，字段之间使用 `divide-border/70`。目标、风险和确认操作保持可见。 |
+| **底部输入框 `PromptComposer`** | 使用 `bg-card rounded-2xl lila-composer-ring`。附件、成员和指令使用带可访问名称的图标按钮，发送使用圆形主按钮。 |
+| **右侧栏 `RightPane`** | 待我拍板、异常、任务、产出和团队使用透明列表行。仅显示有内容的分组，待拍板数使用 `bg-warning/10 text-warning-foreground`。右栏收起时在对话顶部提供处理入口。 |
+| **二级视图（设置 / 数据源 / 动态 / 记忆）** | 统一采用最小高度 48px 的页头。记忆与团队使用细线分隔，记忆操作收纳在更多菜单中。连接选择使用 `bg-accent`，表单分组使用 `bg-surface`。 |
 | **浮层与抽屉（`Dialog` / `Popover` / `Sheet` / `CodeBlock`）** | 保持 `components/ui/` 原生 shadcn 样式；`TaskTraceSheet` 采用 `bg-popover`，内部 `CodeBlock` 与底部输入栏分别用 `bg-background` 与 `bg-surface`。 |
 
 ---

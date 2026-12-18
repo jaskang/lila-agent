@@ -650,14 +650,7 @@ export function WhatsAppFeed({
                   )}
                 >
                   <Avatar className="size-9 shrink-0">
-                    <AvatarFallback
-                      className={cn(
-                        "text-xs font-semibold",
-                        thread.isGroup
-                          ? "bg-success/15 text-success-foreground"
-                          : "bg-background text-foreground ring-1 ring-border",
-                      )}
-                    >
+                    <AvatarFallback className="bg-background text-xs font-medium text-muted-foreground">
                       {thread.isGroup ? (
                         <UsersIcon className="size-4" />
                       ) : (
@@ -685,7 +678,7 @@ export function WhatsAppFeed({
                           {thread.urgentCount}
                         </span>
                       ) : thread.undigestedCount > 0 ? (
-                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-success/15 px-1.5 text-xs font-medium text-success-foreground tabular-nums">
+                        <span className="shrink-0 text-xs font-medium text-foreground tabular-nums">
                           {thread.undigestedCount}
                         </span>
                       ) : null}
@@ -719,22 +712,6 @@ export function WhatsAppFeed({
               >
                 <ArrowLeftIcon className="size-4" />
               </Button>
-              <Avatar className="size-8 shrink-0">
-                <AvatarFallback
-                  className={cn(
-                    "text-xs font-semibold",
-                    activeThread.isGroup
-                      ? "bg-success/15 text-success-foreground"
-                      : "bg-surface text-foreground ring-1 ring-border",
-                  )}
-                >
-                  {activeThread.isGroup ? (
-                    <UsersIcon className="size-4" />
-                  ) : (
-                    getInitial(activeThread.name)
-                  )}
-                </AvatarFallback>
-              </Avatar>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold text-foreground">
@@ -804,7 +781,7 @@ export function WhatsAppFeed({
                   >
                     {showDateDivider && (
                       <div className="my-2.5 flex items-center justify-center">
-                        <span className="rounded-full bg-surface px-3 py-0.5 text-xs text-muted-foreground ring-1 ring-border">
+                        <span className="text-xs text-muted-foreground tabular-nums">
                           {msg.dateLabel}
                         </span>
                       </div>
@@ -848,10 +825,10 @@ export function WhatsAppFeed({
                       <div className="relative max-w-[78%]">
                         <div
                           className={cn(
-                            "select-text rounded-2xl px-3.5 py-2 text-sm leading-relaxed shadow-2xs",
+                            "select-text rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
                             msg.isFromMe
-                              ? "rounded-br-sm bg-success/15 text-foreground ring-1 ring-success/25"
-                              : "rounded-bl-sm bg-background text-foreground ring-1 ring-border",
+                              ? "rounded-br-sm bg-accent text-foreground"
+                              : "rounded-bl-sm bg-background text-foreground ring-1 ring-border/70",
                             msg.mentionsMe && "ring-1 ring-warning/60",
                             isSearchHit && "ring-2 ring-info/70",
                           )}

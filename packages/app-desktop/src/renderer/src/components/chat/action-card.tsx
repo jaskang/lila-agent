@@ -8,7 +8,6 @@ import {
   ExternalLinkIcon,
   FileDiffIcon,
   HelpCircleIcon,
-  MessageSquareIcon,
   RotateCwIcon,
   TerminalIcon,
   XIcon,
@@ -473,7 +472,7 @@ export function ActionCard({
       aria-label={item.title}
       id={`card-${item.id}`}
       className={cn(
-        "flex flex-col rounded-2xl bg-surface p-1.5 transition-opacity duration-150",
+        "flex flex-col rounded-xl bg-surface p-2 transition-opacity duration-150",
         isCommand && !resolved && "ring-1 ring-destructive/25",
         resolved && "opacity-80",
         highlighted && "lila-arrive-highlight",
@@ -485,12 +484,12 @@ export function ActionCard({
           <span
             title={item.channel}
             className={cn(
-              "inline-flex size-6 shrink-0 items-center justify-center rounded-md",
+              "inline-flex size-4 shrink-0 items-center justify-center",
               isCommand
                 ? "bg-destructive/10 text-destructive-foreground"
                 : isQuestion
                   ? "bg-info/10 text-info-foreground"
-                  : "bg-background text-foreground ring-1 ring-border",
+                  : "text-muted-foreground",
             )}
           >
             {isQuestion ? (
@@ -544,11 +543,11 @@ export function ActionCard({
       </div>
 
       {/* Pure Inset Surface */}
-      <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border shadow-2xs transition-shadow focus-within:ring-2 focus-within:ring-ring/50">
+      <div className="overflow-hidden rounded-lg bg-background focus-within:ring-1 focus-within:ring-ring">
         {hasStructuredFields ? (
           <div className="divide-y divide-border/70">
             {item.fields!.some((f) => !f.editable) && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5 bg-surface/60 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-3.5 py-2.5 text-xs">
                 {item.fields!
                   .filter((f) => !f.editable)
                   .map((field, idx) => (
@@ -574,11 +573,8 @@ export function ActionCard({
                 const val = getFieldValue(field.fieldKey, field.value);
                 const singleLine = isSingleLineField(field.fieldKey, field.label);
                 return (
-                  <div key={`ed-${key}`} className="flex flex-col gap-1 px-3.5 py-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                      <span>{field.label}</span>
-                      <span className="text-muted-foreground/75">可编辑</span>
-                    </div>
+                  <label key={`ed-${key}`} className="flex cursor-text flex-col gap-1 px-3.5 py-2.5 transition-colors hover:bg-muted/30 focus-within:bg-muted/40">
+                    <span className="text-xs font-medium text-muted-foreground">{field.label}</span>
                     {singleLine ? (
                       <input
                         type="text"
@@ -607,7 +603,7 @@ export function ActionCard({
                         )}
                       />
                     )}
-                  </div>
+                  </label>
                 );
               })}
 
@@ -615,7 +611,7 @@ export function ActionCard({
               <button
                 type="button"
                 onClick={onOpenDiff}
-                className="flex min-h-9 w-full items-center justify-between gap-2.5 bg-surface px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex min-h-9 w-full items-center justify-between gap-2.5 px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
@@ -668,7 +664,7 @@ export function ActionCard({
               <button
                 type="button"
                 onClick={onOpenDiff}
-                className="flex min-h-9 w-full items-center justify-between gap-2.5 border-t border-border bg-surface px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex min-h-9 w-full items-center justify-between gap-2.5 border-t border-border px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <FileDiffIcon className="size-3.5 shrink-0" />
@@ -866,7 +862,6 @@ export function ActionCard({
                     title="带修改意见驳回，便于让 Lila 重写"
                     onClick={() => setShowRejectNote(true)}
                   >
-                    <MessageSquareIcon className="size-3" />
                     <span>提意见</span>
                   </Button>
                 )}

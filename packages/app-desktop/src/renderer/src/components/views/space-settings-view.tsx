@@ -5,14 +5,9 @@ import { useEffect, useState, useRef } from "react";
 import {
   ArchiveIcon,
   ArrowUpRightIcon,
-  ClockIcon,
-  CpuIcon,
   PlayIcon,
   PlusIcon,
-  SlidersHorizontalIcon,
-  TerminalIcon,
   Trash2Icon,
-  UsersIcon,
   XIcon,
 } from "lucide-react";
 import { StatusDot } from "@/components/icons/brand-icons";
@@ -55,6 +50,7 @@ export function SpaceSettingsView() {
   const spacesCount = useWorkspaceStore((s) => s.spaces.length);
   const tab = useWorkspaceStore((s) => s.spaceSettingsTab);
   const setTab = useWorkspaceStore((s) => s.setSpaceSettingsTab);
+  const leftClosed = useWorkspaceStore((s) => s.leftClosed);
   const setView = useWorkspaceStore((s) => s.setView);
   const setActiveDialog = useWorkspaceStore((s) => s.setActiveDialog);
   const removeBot = useWorkspaceStore((s) => s.removeBot);
@@ -132,20 +128,17 @@ export function SpaceSettingsView() {
   const tabs: {
     id: SpaceSettingsTab;
     label: string;
-    icon: typeof UsersIcon;
     count: number;
   }[] = [
-    { id: "team", label: "团队成员", icon: UsersIcon, count: space.bots.length },
+    { id: "team", label: "团队成员", count: space.bots.length },
     {
       id: "schedules",
       label: "定时汇报",
-      icon: ClockIcon,
       count: space.schedules.filter((s) => s.enabled).length,
     },
     {
       id: "general",
       label: "概览与主题",
-      icon: SlidersHorizontalIcon,
       count: Math.max(0, space.topics.length - 1),
     },
   ];
@@ -154,57 +147,35 @@ export function SpaceSettingsView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
-        <span className="text-base font-semibold tracking-tight">空间设置</span>
-        <Button
-          variant="secondary"
-          size="xs"
-          className="h-[26px] rounded-lg px-2.5 text-xs"
-          onClick={() => setView("chat")}
-        >
-          返回对话
-        </Button>
-      </div>
-
-      {/* Horizontal Sub-Navigation Tabs (no nested double sidebar) */}
-      <div className="flex shrink-0 items-center gap-1 px-5 py-2 shadow-[inset_0_-1px_0_var(--border)]">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b border-border/70 px-5 py-2">
+        <h1 className="text-base font-semibold tracking-tight">空间设置</h1>
+        <div className="flex flex-wrap items-center gap-1">
+          {tabs.map((t) => (
+            <Button
               key={t.id}
-              type="button"
+              variant={tab === t.id ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors",
-                active
-                  ? "bg-accent font-medium text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted/55 hover:text-foreground",
-              )}
             >
-              <Icon className="size-3.5 shrink-0" />
               <span>{t.label}</span>
-              <span className="text-xs text-muted-foreground/75 tabular-nums">
-                {t.count}
-              </span>
-            </button>
-          );
-        })}
+              <span className="text-xs text-muted-foreground tabular-nums">{t.count}</span>
+            </Button>
+          ))}
+        </div>
+        {leftClosed && (
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setView("chat")}>
+            返回对话
+          </Button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
         <div className="mx-auto flex max-w-[760px] flex-col gap-4">
           {tab === "team" && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <div>
-                  <h2 className="text-base font-semibold tracking-tight">团队成员</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    每个成员可独立选择「模型服务商」或委派给本机「外部 Agent」驱动。
-                  </p>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground">每位成员可单独选择模型或本机 Agent。</p>
                 <div className="flex items-center gap-1.5">
                   <Button
                     type="button"
@@ -227,10 +198,15 @@ export function SpaceSettingsView() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col divide-y divide-border/70">
                 {space.bots.map((b) => {
                   const isLead = b.isLead ?? b.id.startsWith("lead");
                   const driver = describeBotDriver(b, modelSettings);
+                  const driverName = driver.mode === "external_agent"
+                    ? "外部 Agent"
+                    : b.executorKind === "pi_coding"
+                      ? "内置编码"
+                      : driver.hasCustomModel ? "自定义模型" : "模型驱动";
                   const unavailable =
                     !isLead &&
                     isExternalAgentExecutor(b.executorKind) &&
@@ -238,7 +214,7 @@ export function SpaceSettingsView() {
                   return (
                     <div
                       key={b.id}
-                      className="flex flex-wrap items-center justify-between gap-3.5 rounded-xl bg-surface px-4 py-3"
+                      className="flex flex-wrap items-center justify-between gap-3.5 py-4"
                     >
                       <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
                         <Avatar className="size-8 shrink-0">
@@ -247,7 +223,7 @@ export function SpaceSettingsView() {
                               "text-xs font-semibold",
                               isLead
                                 ? "bg-primary text-primary-foreground"
-                                : "bg-background text-foreground ring-1 ring-border",
+                                : "bg-muted text-foreground",
                             )}
                           >
                             {b.avatar}
@@ -258,31 +234,10 @@ export function SpaceSettingsView() {
                             <span className="text-sm font-semibold text-foreground">
                               {b.name}
                             </span>
-                            <Badge
-                              variant="secondary"
-                              className="h-5 rounded-md bg-background px-2 text-xs font-medium text-muted-foreground ring-1 ring-border"
-                            >
-                              {isLead ? "总管 · 默认" : "专业成员"}
-                            </Badge>
-                            <Badge
-                              variant="secondary"
-                              className={cn(
-                                "h-5 gap-1 rounded-md px-2 text-xs font-medium",
-                                driver.mode === "external_agent"
-                                  ? "bg-info/10 text-info-foreground"
-                                  : "bg-background text-muted-foreground ring-1 ring-border",
-                              )}
-                            >
-                              {driver.mode === "external_agent" ? (
-                                <TerminalIcon className="size-3" />
-                              ) : (
-                                <CpuIcon className="size-3" />
-                              )}
-                              <span>{driver.badgeLabel}</span>
-                            </Badge>
+                            {isLead && <span className="text-xs text-muted-foreground">总管</span>}
                           </div>
                           <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {driver.detailLabel}
+                            {driverName} · {driver.detailLabel}
                           </div>
                           {unavailable && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
@@ -341,11 +296,7 @@ export function SpaceSettingsView() {
 
           {tab === "schedules" && (
             <>
-              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <h2 className="text-base font-semibold tracking-tight">定时汇报</h2>
-              </div>
-
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col divide-y divide-border/70">
                 {space.schedules.length === 0 ? (
                   <div className="py-8 text-center text-xs text-muted-foreground/75">
                     当前空间暂未配置定时汇报
@@ -354,7 +305,7 @@ export function SpaceSettingsView() {
                   space.schedules.map((sc) => (
                     <div
                       key={sc.id}
-                      className="flex items-center justify-between gap-4 rounded-xl bg-surface px-4 py-3"
+                      className="flex flex-wrap items-center justify-between gap-4 py-3"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -587,12 +538,6 @@ export function SpaceSettingsView() {
 
           {tab === "general" && (
             <>
-              <div className="pb-3 shadow-[inset_0_-1px_0_var(--border)]">
-                <h2 className="text-base font-semibold tracking-tight">
-                  概览与主题
-                </h2>
-              </div>
-
               <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
                 <div className="flex flex-col gap-1.5">
                   <div className="text-xs font-medium text-muted-foreground">

@@ -404,14 +404,14 @@ export function App() {
                       clearTopic: true,
                     })
                   }
-                  className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-warning/10 px-5 py-2 text-left text-xs text-warning-foreground transition-colors hover:bg-warning/15"
+                  className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5 py-2 text-left text-xs transition-colors hover:bg-surface"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <StatusDot tone="warning" pulse />
+                    <StatusDot tone="warning" />
                     <span className="shrink-0 font-medium">
-                      有 1 项待你拍板
+                      待我拍板 1
                     </span>
-                    <span className="truncate opacity-85">
+                    <span className="truncate text-muted-foreground">
                       {pendingInSpace[0]!.shortTitle}
                     </span>
                   </span>
@@ -426,26 +426,20 @@ export function App() {
                     render={
                       <button
                         type="button"
-                        className={cn(
-                          "flex shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-2 text-left text-xs transition-colors",
-                          pendingInSpace.length > 0
-                            ? "bg-warning/10 text-warning-foreground hover:bg-warning/15"
-                            : "bg-info/10 text-info-foreground hover:bg-info/15",
-                        )}
+                        className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5 py-2 text-left text-xs transition-colors hover:bg-surface"
                       />
                     }
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <StatusDot
                         tone={pendingInSpace.length > 0 ? "warning" : "info"}
-                        pulse
                       />
                       {pendingInSpace.length > 0 ? (
                         <>
                           <span className="shrink-0 font-medium">
-                            有 {pendingInSpace.length} 项待你拍板
+                            待我拍板 {pendingInSpace.length}
                           </span>
-                          <span className="truncate opacity-85">
+                          <span className="truncate text-muted-foreground">
                             {pendingInSpace[0]!.shortTitle}
                           </span>
                         </>
@@ -454,14 +448,14 @@ export function App() {
                           <span className="shrink-0 font-medium">
                             {runningBotsInSpace.length} 项后台任务进行中
                           </span>
-                          <span className="truncate opacity-85">
+                          <span className="truncate text-muted-foreground">
                             {runningBotsInSpace[0]!.name} · {runningBotsInSpace[0]!.taskTitle}
                           </span>
                         </>
                       )}
                       {pendingInSpace.length > 0 && runningBotsInSpace.length > 0 && (
-                        <span className="shrink-0 rounded bg-background/70 px-1.5 py-0.5 text-xs text-foreground">
-                          另有 {runningBotsInSpace.length} 项任务运行中
+                        <span className="shrink-0 text-muted-foreground">
+                          · {runningBotsInSpace.length} 项任务进行中
                         </span>
                       )}
                     </span>

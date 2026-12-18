@@ -7,12 +7,10 @@ import {
   CheckIcon,
   CornerDownLeftIcon,
   MessageSquareIcon,
-  PencilIcon,
-  PinIcon,
+  EllipsisIcon,
   PlusIcon,
   SearchIcon,
   SparklesIcon,
-  Trash2Icon,
 } from "lucide-react";
 import { isDesktopOffline } from "@/store/workspace-store";
 import { useMemo, useRef, useState } from "react";
@@ -20,6 +18,13 @@ import { StatusDot } from "@/components/icons/brand-icons";
 import { ConfirmDialog } from "@/components/overlays/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
   NativeSelect,
@@ -398,7 +403,7 @@ export function MemoriesView() {
     return (
       <div
         key={mem.id}
-        className="flex flex-col gap-2 rounded-xl bg-surface px-4 py-3"
+        className="flex flex-col gap-1 py-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="flex min-w-0 flex-1 basis-60 flex-wrap items-center gap-1.5 wrap-anywhere">
@@ -406,26 +411,9 @@ export function MemoriesView() {
               {mem.title}
             </span>
             {unfinished.has(mem.id) && <Badge variant="secondary">有未保存的编辑</Badge>}
-            <Badge
-              variant="secondary"
-              className={cn(
-                "h-5 rounded-md px-2 text-xs font-medium",
-                mem.tone === "info"
-                  ? "bg-info/10 text-info-foreground"
-                  : "bg-background text-muted-foreground ring-1 ring-border",
-              )}
-            >
-              {mem.catLabel}
-            </Badge>
-            {topicLabel && (
-              <Badge
-                variant="secondary"
-                title={topicLabel}
-                className="max-w-full h-auto whitespace-normal wrap-anywhere text-xs"
-              >
-                {topicLabel}
-              </Badge>
-            )}
+            <span className="text-xs text-muted-foreground">
+              {mem.catLabel}{topicLabel && ` · ${topicLabel}`}
+            </span>
             {mem.updatedBy === "ai" && (
               <Badge
                 variant="secondary"
@@ -449,48 +437,35 @@ export function MemoriesView() {
                 <span>确认</span>
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 rounded-md text-muted-foreground hover:text-foreground"
-              title="编辑记忆"
-              aria-label={`编辑记忆 ${mem.title}`}
-              onClick={() => setEditingMemoryId(mem.id)}
-            >
-              <PencilIcon className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn(
-                "size-7 rounded-md",
-                mem.pinned
-                  ? "text-info-foreground hover:text-info-foreground"
-                  : "text-muted-foreground",
-              )}
-              title={mem.pinned ? "取消置顶" : "置顶"}
-              aria-label={mem.pinned ? "取消置顶" : "置顶"}
-              onClick={() => togglePinMemory(mem.id)}
-            >
-              <PinIcon className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 rounded-md text-muted-foreground hover:text-destructive-foreground"
-              title="删除记忆"
-              aria-label={`删除记忆 ${mem.title}`}
-              onClick={() => setConfirmDeleteMem(mem)}
-            >
-              <Trash2Icon className="size-3.5" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button variant="ghost" size="icon-sm" aria-label={`更多操作：${mem.title}`} />
+                }
+              >
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={() => setEditingMemoryId(mem.id)}>
+                    编辑记忆
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => togglePinMemory(mem.id)}>
+                    {mem.pinned ? "取消置顶" : "置顶"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmDeleteMem(mem)}>
+                    删除记忆
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </span>
         </div>
 
         <p
           onDoubleClick={() => setEditingMemoryId(mem.id)}
-          title="可直接划选复制，双击或点击右上角铅笔按钮编辑"
-          className="min-w-0 select-text wrap-anywhere whitespace-pre-wrap text-left text-sm leading-relaxed text-muted-foreground"
+          title="双击编辑"
+          className="min-w-0 select-text wrap-anywhere whitespace-pre-wrap text-left text-sm leading-relaxed text-foreground/85"
         >
           {mem.content}
         </p>
@@ -519,7 +494,7 @@ export function MemoriesView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-5 shadow-[inset_0_-1px_0_var(--border)]">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-2">
         <span className="text-base font-semibold tracking-tight">记忆</span>
         <div className="flex items-center gap-1.5">
           {summaryTotal > 0 && (
@@ -554,7 +529,7 @@ export function MemoriesView() {
               e.preventDefault();
               void submitQuickMemory();
             }}
-            className="flex items-center gap-2 rounded-xl bg-surface p-2 ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/50"
+            className="flex items-center gap-2 rounded-xl bg-surface p-2 focus-within:ring-1 focus-within:ring-ring"
           >
             <Input
               ref={quickRef}
@@ -665,7 +640,7 @@ export function MemoriesView() {
                 value={memorySearch}
                 onChange={(e) => { setLimits({}); setMemorySearch(e.target.value); }}
                 placeholder="搜索记忆标题、分类或正文…"
-                className="h-9 rounded-lg bg-surface pl-8 text-sm"
+                className="h-9 pl-8"
               />
             </div>
 
@@ -677,12 +652,13 @@ export function MemoriesView() {
                     <button
                       key={t.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setTopicFilter(t.id)}
                       className={cn(
                         "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
                         active
                           ? "bg-accent font-medium text-accent-foreground"
-                          : "bg-surface text-muted-foreground hover:text-foreground",
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
                       {t.id !== "all" && <StatusDot tone={t.dot} />}
@@ -720,13 +696,13 @@ export function MemoriesView() {
             ) : (
               grouped.map((sec) => (
                 <section key={sec.key} className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2 px-1 text-xs font-semibold text-muted-foreground">
+                  <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                     <span>{sec.label}</span>
                     <span className="tabular-nums text-muted-foreground/75">
                       {sec.items.length}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col divide-y divide-border/70">
                     {sec.items.filter((mem, index) => index < (limits[sec.key] ?? 40) || mem.id === editingMemoryId).map(renderMemoryCard)}
                     {sec.items.length > (limits[sec.key] ?? 40) && (
                       <Button size="sm" variant="ghost" onClick={() =>

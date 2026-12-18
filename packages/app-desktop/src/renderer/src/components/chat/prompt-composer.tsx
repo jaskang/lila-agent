@@ -52,6 +52,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -1051,15 +1052,9 @@ export function PromptComposer() {
                 ? "回复中…输入下一句按 Enter 排队，Esc 停止"
                 : composerQuote
                   ? "输入针对这条引用的追问…"
-                  : activeTopic !== "all"
-                    ? workerBots.length > 0
-                      ? `在「${activeTopicObj.name}」下对话，@ 成员，/ 指令…`
-                      : `在「${activeTopicObj.name}」下对话，/ 指令…`
-                    : workerBots.length > 0
-                      ? "给 Lila 发消息，@ 成员，/ 指令…"
-                      : "给 Lila 发消息，/ 指令…"
+                  : "给 Lila 发消息…"
             }
-            className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground/75"
+            className="min-h-[44px] max-h-[144px] px-3.5 pt-3 pb-1.5 text-sm leading-relaxed placeholder:text-muted-foreground"
           />
 
           <InputGroupAddon
@@ -1083,7 +1078,7 @@ export function PromptComposer() {
                 </span>
               </div>
             ) : (
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-0.5">
                 {leadProvider?.kind === "chatgpt" && (
                   <ChatGptQuotaButton key={leadProvider.id} provider={leadProvider} />
                 )}
@@ -1091,7 +1086,7 @@ export function PromptComposer() {
                   <DropdownMenu>
                     <DropdownMenuTrigger render={
                       <Button type="button" variant="ghost" size="sm"
-                        className="h-7 gap-1 rounded-lg bg-info/10 px-2 text-xs text-info-foreground hover:bg-info/15 hover:text-info-foreground"
+                        className="h-7 gap-1 rounded-lg bg-muted px-2 text-xs"
                         title="选择本条消息的归属主题" />
                     }>
                       <StatusDot tone={activeTopicObj.dot} />
@@ -1102,24 +1097,26 @@ export function PromptComposer() {
                       </span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" side="top">
-                      {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
-                        <DropdownMenuItem
-                          className="text-xs text-info-foreground"
-                          onClick={() => setActiveTopic(draftTopic)}
-                        >
-                          切回「{activeTopic === "all" ? "全部主题" : activeTopicObj.name}」视图
-                        </DropdownMenuItem>
-                      )}
-                      {space.topics.map((topic) => (
-                        <DropdownMenuItem
-                          key={topic.id}
-                          onClick={() =>
-                            draftTopic === undefined ? setActiveTopic(topic.id) : setDraftTopic(topic.id)
-                          }
-                        >
-                          {topic.id === "all" ? "通用（不归属主题）" : topic.name}
-                        </DropdownMenuItem>
-                      ))}
+                      <DropdownMenuGroup>
+                        {!missingTopic && draftTopic !== undefined && draftTopic !== filter && (
+                          <DropdownMenuItem
+                            className="text-xs text-info-foreground"
+                            onClick={() => setActiveTopic(draftTopic)}
+                          >
+                            切回「{activeTopic === "all" ? "全部主题" : activeTopicObj.name}」视图
+                          </DropdownMenuItem>
+                        )}
+                        {space.topics.map((topic) => (
+                          <DropdownMenuItem
+                            key={topic.id}
+                            onClick={() =>
+                              draftTopic === undefined ? setActiveTopic(topic.id) : setDraftTopic(topic.id)
+                            }
+                          >
+                            {topic.id === "all" ? "通用（不归属主题）" : topic.name}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -1128,13 +1125,12 @@ export function PromptComposer() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
-                  title="添加图片或文件（也支持直接拖拽或粘贴截图）"
+                  size="icon-sm"
+                  aria-label="添加图片或文件"
+                  title="添加图片或文件，也可以拖放或粘贴"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <PaperclipIcon className="size-3.5" />
-                  附件
+                  <PaperclipIcon />
                 </Button>
 
                 {/* @Member picker */}
@@ -1145,25 +1141,27 @@ export function PromptComposer() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
+                          size="icon-sm"
+                          aria-label="提及成员"
+                          title="提及成员（@）"
                         />
                       }
                     >
-                      <AtSignIcon className="size-3.5" />
-                      成员
+                      <AtSignIcon />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" side="top">
-                      {workerBots.map((bot) => (
-                        <DropdownMenuItem
-                          key={bot.id}
-                          onClick={() => mentionMember(bot.name)}
-                          className="gap-2 text-sm"
-                        >
-                          <span className="font-medium">@{bot.name}</span>
-                          <span className="text-xs text-muted-foreground">{bot.role}</span>
-                        </DropdownMenuItem>
-                      ))}
+                      <DropdownMenuGroup>
+                        {workerBots.map((bot) => (
+                          <DropdownMenuItem
+                            key={bot.id}
+                            onClick={() => mentionMember(bot.name)}
+                            className="gap-2 text-sm"
+                          >
+                            <span className="font-medium">@{bot.name}</span>
+                            <span className="text-xs text-muted-foreground">{bot.role}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -1175,31 +1173,33 @@ export function PromptComposer() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground"
+                        size="icon-sm"
+                        aria-label="快捷指令"
+                        title="快捷指令（/）"
                       />
                     }
                   >
-                    <SlashIcon className="size-3.5" />
-                    指令
+                    <SlashIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" side="top" className="w-64">
-                    {slashCommands.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <DropdownMenuItem
-                          key={item.id}
-                          onClick={() => applySlashCommand(item)}
-                          className="gap-2 text-sm"
-                        >
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="font-medium">{item.cmd}</span>
-                          <span className="ml-auto truncate text-xs text-muted-foreground">
-                            {item.label}
-                          </span>
-                        </DropdownMenuItem>
-                      );
-                    })}
+                    <DropdownMenuGroup>
+                      {slashCommands.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <DropdownMenuItem
+                            key={item.id}
+                            onClick={() => applySlashCommand(item)}
+                            className="gap-2 text-sm"
+                          >
+                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="font-medium">{item.cmd}</span>
+                            <span className="ml-auto truncate text-xs text-muted-foreground">
+                              {item.label}
+                            </span>
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1236,7 +1236,7 @@ export function PromptComposer() {
                 <Button
                   type="button"
                   size="icon-sm"
-                  className="size-7 shrink-0 rounded-lg"
+                  className="size-7 shrink-0 rounded-full"
                   onClick={handleSubmit}
                   title={offline ? "连接恢复后即可发送" : hasUnreadyAttachments ? "请先完成附件上传" : "发送消息"}
                   disabled={!canSend || sending || needsModel}
